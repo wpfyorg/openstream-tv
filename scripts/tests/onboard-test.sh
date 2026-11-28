@@ -38,6 +38,7 @@ case "${1:-}" in
     echo "  ost airtel login"
     echo "  ost tataplay login"
     echo "  ost admin password"
+    echo "  ost tls trust | tls untrust"
     echo "  ost provider use <id>"
     ;;
   login)
@@ -105,6 +106,9 @@ case "${1:-}" in
   epg)
     echo "epg $2" >>"$OPENSTREAM_TEST_STUB_LOG"
     if [ "$2" = on ]; then echo "EPG enabled permanently."; fi
+    ;;
+  tls)
+    echo "certificate trusted"
     ;;
   autostart)
     echo "service installation unavailable" >&2
@@ -202,6 +206,7 @@ wait_for "Turn on the programme guide (EPG)?" "$tmp/out"; enter
 wait_for "Mobile number registered with JioTV" "$tmp/out"; send '9999999999'; enter
 wait_for "Enter the OTP" "$tmp/out"; send '123456'; enter
 wait_for "Choose an admin password" "$tmp/out"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out"; enter
 wait_for "Installation complete" "$tmp/out"
 finish_flow
 
@@ -212,6 +217,7 @@ grep -F "guide     off" "$tmp/out" >/dev/null
 # it differs from localhost.
 grep -F "browser   https://localhost:5443/" "$tmp/out" >/dev/null
 grep -F "network   https://192.168.1.9:5443/" "$tmp/out" >/dev/null
+grep -F "Certificate trusted for this device" "$tmp/out" >/dev/null
 if grep -F "epg" "$OPENSTREAM_TEST_STUB_LOG" >/dev/null; then
   echo "declining the programme guide on a fresh install changed the EPG setting" >&2
   exit 1
@@ -234,6 +240,7 @@ wait_for "Turn on the programme guide (EPG)?" "$tmp/out-epg"; enter
 wait_for "Mobile number registered with JioTV" "$tmp/out-epg"; send '9999999999'; enter
 wait_for "Enter the OTP" "$tmp/out-epg"; send '123456'; enter
 wait_for "Choose an admin password" "$tmp/out-epg"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out-epg"; enter
 wait_for "Installation complete" "$tmp/out-epg"
 finish_flow
 
@@ -265,6 +272,7 @@ wait_for "Turn on the programme guide (EPG)?" "$tmp/out-airtel"; enter
 wait_for "Airtel mobile number" "$tmp/out-airtel"; send '+91 98765 43210'; enter
 wait_for "Enter the OTP" "$tmp/out-airtel"; send '135790'; enter
 wait_for "Choose an admin password" "$tmp/out-airtel"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out-airtel"; enter
 wait_for "Installation complete" "$tmp/out-airtel"
 finish_flow
 if [ "${OPENSTREAM_TEST_SHOW:-0}" = 1 ]; then sed 's/\r$//' "$tmp/out-airtel"; fi
@@ -289,6 +297,7 @@ wait_for "Turn on the programme guide (EPG)?" "$tmp/out-playbox"; enter
 wait_for "PlayboxTV mobile number" "$tmp/out-playbox"; send '9876543210'; enter
 wait_for "Enter the OTP" "$tmp/out-playbox"; send '246810'; enter
 wait_for "Choose an admin password" "$tmp/out-playbox"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out-playbox"; enter
 wait_for "Installation complete" "$tmp/out-playbox"
 finish_flow
 if [ "${OPENSTREAM_TEST_SHOW:-0}" = 1 ]; then sed 's/\r$//' "$tmp/out-playbox"; fi
@@ -309,6 +318,7 @@ wait_for "This machine's address" "$tmp/out-vzy"; send '192.168.1.9'; enter
 wait_for "Open OpenStream TV beyond your LAN?" "$tmp/out-vzy"; enter
 wait_for "Turn on the programme guide (EPG)?" "$tmp/out-vzy"; enter
 wait_for "Choose an admin password" "$tmp/out-vzy"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out-vzy"; enter
 wait_for "Installation complete" "$tmp/out-vzy"
 finish_flow
 if [ "${OPENSTREAM_TEST_SHOW:-0}" = 1 ]; then sed 's/\r$//' "$tmp/out-vzy"; fi
@@ -333,6 +343,7 @@ wait_for "Tata Play mobile number" "$tmp/out-tataplay"; send '9876543210'; enter
 wait_for "Account number" "$tmp/out-tataplay"; send '2'; enter
 wait_for "Enter the OTP" "$tmp/out-tataplay"; send '112233'; enter
 wait_for "Choose an admin password" "$tmp/out-tataplay"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out-tataplay"; enter
 wait_for "Installation complete" "$tmp/out-tataplay"
 finish_flow
 if [ "${OPENSTREAM_TEST_SHOW:-0}" = 1 ]; then sed 's/\r$//' "$tmp/out-tataplay"; fi
@@ -385,6 +396,7 @@ wait_for "Turn on the programme guide (EPG)?" "$tmp/out3"; enter
 wait_for "Mobile number registered to the fibre account" "$tmp/out3"; send '9999999999'; enter
 wait_for "Enter the OTP" "$tmp/out3"; send '123456'; enter
 wait_for "Choose an admin password" "$tmp/out3"; send 'secret'; enter
+wait_for "Trust the HTTPS certificate" "$tmp/out3"; enter
 wait_for "Installation complete" "$tmp/out3"
 finish_flow
 unset OPENSTREAM_STUB_NO_CONNECTIONS

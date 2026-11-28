@@ -23,7 +23,7 @@ use crate::api::KeyPrefix;
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -337,6 +337,63 @@ where
     }
 }
 
+/// A top-level browser navigation (typed URL, reload, link click). Modern
+/// browsers mark these with `Sec-Fetch-Mode: navigate`; older ones fall back to
+/// `Accept: text/html`. IPTV clients send neither, so their playlist and
+/// stream requests keep using the plain-HTTP listener.
+fn is_browser_navigation(req: &Request) -> bool {
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        return false;
+    }
+    match req
+        .headers()
+        .get("sec-fetch-mode")
+        .and_then(|v| v.to_str().ok())
+    {
+        Some(mode) => mode.eq_ignore_ascii_case("navigate"),
+        None => req
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(|accept| accept.contains("text/html"))
+            .unwrap_or(false),
+    }
+}
+
+/// Strip a port from a `Host` header value, keeping IPv6 brackets.
+fn host_without_port(host: &str) -> &str {
+    let host = host.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        return match rest.find(']') {
+            Some(end) => &host[..end + 2],
+            None => host,
+        };
+    }
+    match host.rfind(':') {
+        Some(i) if !host[..i].contains(':') => &host[..i],
+        _ => host,
+    }
+}
+
+/// The `https://` location for a browser navigation on the HTTP listener, or
+/// `None` when TLS is not enabled (so there is nowhere to send it).
+fn https_redirect_uri(state: &AppState, req: &Request) -> Option<String> {
+    let tls_port = state.listen.get()?.tls?;
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(host_without_port)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("localhost");
+    let path = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/");
+    Some(format!("https://{host}:{tls_port}{path}"))
+}
+
 /// The access gate: `/k/<key>/...` needs a matching key, some paths are
 /// always open, and everything else (the admin UI's own API surface) needs a
 /// valid session cookie once a password is set. See
@@ -344,6 +401,15 @@ where
 /// mirrors its `openPaths` list.
 async fn route_request(state: Arc<AppState>, router: &mut Router, mut req: Request) -> Response {
     let path = req.uri().path().to_string();
+
+    // Send browser navigations to the HTTPS listener so the page is a secure
+    // context (DRM, Web Crypto). Playlist and stream clients are not
+    // navigations and keep using this plain-HTTP listener.
+    if req.extensions().get::<crate::tls::Https>().is_none() && is_browser_navigation(&req) {
+        if let Some(target) = https_redirect_uri(&state, &req) {
+            return Redirect::temporary(&target).into_response();
+        }
+    }
 
     if let Some(rest) = path.strip_prefix(crate::access::KEY_PREFIX) {
         let (given, tail) = rest.split_once('/').unwrap_or((rest, ""));
@@ -1225,5 +1291,98 @@ mod tests {
         let body = body_text(resp).await;
         assert!(!body.contains(PATH_EXTRACTION_FAILURE));
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn host_without_port_keeps_ipv6_brackets() {
+        assert_eq!(host_without_port("192.168.1.9:5001"), "192.168.1.9");
+        assert_eq!(host_without_port("example.com"), "example.com");
+        assert_eq!(host_without_port("[::1]:5001"), "[::1]");
+        assert_eq!(host_without_port("[::1]"), "[::1]");
+        assert_eq!(host_without_port("example.com:5001"), "example.com");
+    }
+
+    async fn request(state: Arc<AppState>, req: Request) -> Response {
+        let mut svc = GatedService::new(state);
+        svc.ready().await.unwrap();
+        svc.call(req).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn browser_navigation_on_http_is_redirected_to_https() {
+        let state = test_state();
+        state
+            .listen
+            .set(crate::state::ListenPorts {
+                http: 5001,
+                tls: Some(5443),
+            })
+            .unwrap();
+
+        // A modern browser navigation.
+        let resp = request(
+            state.clone(),
+            Request::builder()
+                .uri("/channels?type=m3u")
+                .header(header::HOST, "192.168.1.9:5001")
+                .header("sec-fetch-mode", "navigate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "https://192.168.1.9:5443/channels?type=m3u"
+        );
+
+        // An older browser with no Sec-Fetch header but an HTML Accept.
+        let resp = request(
+            state.clone(),
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, "192.168.1.9:5001")
+                .header(header::ACCEPT, "text/html,application/xhtml+xml")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+
+        // An IPTV client fetching the playlist is not a navigation.
+        let resp = request(
+            state,
+            Request::builder()
+                .uri("/k/whatever/playlist.m3u")
+                .header(header::HOST, "192.168.1.9:5001")
+                .header(header::ACCEPT, "*/*")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+    }
+
+    #[tokio::test]
+    async fn no_https_redirect_without_tls() {
+        let state = test_state();
+        state
+            .listen
+            .set(crate::state::ListenPorts {
+                http: 5001,
+                tls: None,
+            })
+            .unwrap();
+        let resp = request(
+            state,
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, "192.168.1.9:5001")
+                .header("sec-fetch-mode", "navigate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
     }
 }

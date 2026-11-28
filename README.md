@@ -17,7 +17,7 @@ Run it on a laptop, a Raspberry Pi, a NAS or an OpenWrt router, open `http://loc
 | **Web interface** | Svelte UI served by the same binary: home rows, channel grid, guide, player, settings. |
 | **Protected playback** | DASH and Widevine handling for DRM streams, with the provider's own error surfaced instead of a black screen. |
 | **On demand** | Supported provider catalogues and OTT playback, where the provider exposes them. |
-| **Remote access** | Optional TLS with a self-signed certificate, or a Cloudflare tunnel with one command. |
+| **Remote access** | Optional TLS with a self-signed certificate (trust it once with `ost tls trust`), or a Cloudflare tunnel with one command. |
 | **Multi-provider** | Sign in to several providers at once and choose which catalogue is active. |
 
 ---
@@ -107,7 +107,7 @@ It listens on `http://localhost:5001` by default and keeps its credentials in `~
 | `--host` | `localhost` | Bind address. |
 | `--port` / `-p` | `5001` | HTTP port. |
 | `--public` | off | Listen on every interface so other devices on your network can reach it. |
-| `--tls` | off | Also serve HTTPS on `--tls-port` (5443) with a generated certificate. |
+| `--tls` | off | Also serve HTTPS on `--tls-port` (5443) with a generated certificate; `ost tls trust` trusts it for the browser. Browser visits to the HTTP port redirect to HTTPS; IPTV clients keep using HTTP. |
 | `--tunnel` | off | Start a Cloudflare tunnel so you can watch from outside your network. |
 
 ### 🔑 Step 2: Set the admin password

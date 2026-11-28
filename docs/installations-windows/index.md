@@ -90,7 +90,7 @@ ost serve --host 0.0.0.0 --tls
 
 | Where to open it | URL |
 | :--- | :--- |
-| On this PC | `https://localhost:5443/` (accept the self-signed warning) |
+| On this PC | `https://localhost:5443/` (run `ost tls trust`, or accept the warning) |
 | Other trusted LAN devices | `https://<this-PC-ip>:5443/` (`ipconfig` shows the address) |
 | IPTV players | The authenticated playlist URL printed by the installer; the guide URL prints below it when the guide is on |
 

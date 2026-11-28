@@ -27,6 +27,7 @@ Run `ost --help` to see the installed binary's command list. These commands are 
 | `ost background start` / `ost background stop` | Start or stop a detached server process. |
 | `ost update` | Check/install a release. `--version vX.Y.Z` requests a specific release. |
 | `ost autostart` / `ost autostart remove` | Install/remove supported startup integration (systemd; Termux shell startup). |
+| `ost tls trust` / `ost tls untrust` | Trust or untrust the generated HTTPS certificate for the current user, so the browser has a secure context for DRM. macOS uses the login keychain, Windows the user Root store, Linux the per-user NSS database (`libnss3-tools`). `--host` seeds the certificate names, matching `serve --tls`. |
 | `ost tunnel setup --domain example.com --subdomain tv [--port 5001]` | Guided Cloudflare API tunnel creation with a scoped `CLOUDFLARE_API_TOKEN`. Saves the connector token and hostname privately. |
 
 All commands accept `--config PATH`. `--skip-update-check` suppresses the startup version check.
@@ -50,6 +51,6 @@ All commands accept `--config PATH`. `--skip-update-check` suppresses the startu
 
 For manually managed proxy hostnames or named tunnels, set `OPENSTREAM_PUBLIC_ORIGIN=https://tv.example.com` (legacy `JIOTV_PUBLIC_ORIGIN` also works) or `public_origin = "https://tv.example.com"` in TOML. This keeps M3U stream, EPG and DRM license links HTTPS when the public hostname requests them. Saved and quick tunnel modes set the public origin automatically.
 
-Example: `ost serve --host 127.0.0.1 --port 5001 --tls`. This serves HTTP on 5001 and HTTPS on 5443. When no certificate files are supplied, the server generates a self-signed certificate; browsers may show a warning until you trust it.
+Example: `ost serve --host 127.0.0.1 --port 5001 --tls`. This serves HTTP on 5001 and HTTPS on 5443. When no certificate files are supplied, the server generates a self-signed certificate; run `ost tls trust` once so the browser stops warning. With `--tls`, browser navigations to the HTTP port redirect to HTTPS; IPTV playlist and stream clients keep using plain HTTP.
 
 **Avoid exposing the service publicly** without strong controls. The access key and login are not a substitute for a network security plan. See [Network and HTTPS](../configuration-network-security/index.md).

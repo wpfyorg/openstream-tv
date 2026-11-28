@@ -20,7 +20,7 @@ When the listener is bound to an IPv4 wildcard such as `0.0.0.0`, the server als
 
 ## HTTPS and protected browser playback
 
-Run `ost serve --tls` to add HTTPS on port **5443** while retaining the HTTP IPTV listener on **5001**. Browsers may require a secure origin for DRM/Widevine or encrypted media APIs. The generated certificate is self-signed, so plan for proper trust on each viewing device or provide `--tls-cert` and `--tls-key`. Supplying certificate flags alone, without `--tls`, has no effect.
+Run `ost serve --tls` to add HTTPS on port **5443** while retaining the HTTP IPTV listener on **5001**. Browsers may require a secure origin for DRM/Widevine or encrypted media APIs. The generated certificate is self-signed; run `ost tls trust` once on the viewing device to trust it for your user (macOS login keychain, Windows user Root store, Linux per-user NSS database), or provide `--tls-cert` and `--tls-key`. `ost tls untrust` reverses it. With `--tls` enabled, a browser navigation to the plain-HTTP port is redirected to the HTTPS port; IPTV playlist and stream clients, which are not navigations, keep using HTTP. Supplying certificate flags alone, without `--tls`, has no effect.
 
 When you open **Settings → IPTV playlist**, the UI offers plain-HTTP playlist/EPG links when accessed over OpenStream TV's HTTPS listener because some IPTV players do not trust a self-signed certificate.
 

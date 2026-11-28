@@ -39,6 +39,10 @@ pub enum Command {
         args: String,
     },
     AutostartRemove,
+    TlsTrust {
+        host: String,
+    },
+    TlsUntrust,
     TunnelSetup {
         domain: String,
         subdomain: String,
@@ -232,6 +236,15 @@ pub fn parse() -> anyhow::Result<Args> {
                 Some("remove") | Some("disable") | Some("uninstall") => Command::AutostartRemove,
                 Some(other) => anyhow::bail!(
                     "usage: ost autostart [--args \"...\"] | autostart remove (got {other})"
+                ),
+            },
+            Some("tls") => match positionals.get(1).map(String::as_str) {
+                Some("trust") => Command::TlsTrust {
+                    host: serve.host.clone(),
+                },
+                Some("untrust") | Some("remove") => Command::TlsUntrust,
+                other => anyhow::bail!(
+                    "usage: ost tls trust [--host H] | tls untrust (got {other:?})"
                 ),
             },
             Some(other) => anyhow::bail!("unknown command: {other}"),

@@ -747,6 +747,29 @@ ob_admin_password() {
   fi
 }
 
+# The browser UI needs a trusted HTTPS certificate to be a secure context (DRM,
+# Web Crypto). Offer to trust the generated one on desktop installs; OpenWrt is
+# reached from another device, so trusting it on the router is pointless.
+ob_trust_certificate() {
+  ob_bin=$1
+  [ "$variant" = full ] || return 0
+  [ "$install_tls" = 1 ] || return 0
+  [ "$openwrt" = true ] && return 0
+  ob_binary_supports "$ob_bin" 'tls trust' || return 0
+  ui_step "Trust the HTTPS certificate"
+  ui_note "The browser needs HTTPS for DRM. Trusting the generated"
+  ui_note "certificate here removes the self-signed warning."
+  if ui_confirm "Trust the certificate on this device now?" yes; then
+    if "$ob_bin" tls trust --host "${public_host:-localhost}" >/dev/null 2>&1; then
+      ui_ok "Certificate trusted for this device"
+    else
+      ui_warn "Could not trust the certificate; run 'ost tls trust' later"
+    fi
+  else
+    ui_note "Skipped; run 'ost tls trust' later to remove the browser warning."
+  fi
+}
+
 # Sign-in is part of the flow, so a failure is retried before the install is
 # reported as incomplete rather than silently left half-configured.
 ob_credentials() {
@@ -1513,6 +1536,7 @@ if onboard_enabled; then
   if ob_credentials "$ost_bin"; then
     ob_activate_provider "$ost_bin"
     ob_admin_password "$ost_bin"
+    ob_trust_certificate "$ost_bin"
     ob_install_service "$ost_bin"
     ob_summary "$ost_bin"
     [ "$start_service" = 1 ] || ob_stopped_service=

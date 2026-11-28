@@ -343,6 +343,157 @@ pub async fn serve<S, F>(
     while conns.join_next().await.is_some() {}
 }
 
+/// The generated certificate's path inside a data directory.
+pub fn generated_cert_path(data_dir: &str) -> PathBuf {
+    PathBuf::from(data_dir).join("tls").join("cert.pem")
+}
+
+/// Creates the self-signed certificate if the data directory has none yet and
+/// returns its path. `host` seeds the subject alternative names exactly as
+/// `serve --tls` would, so a certificate trusted here matches what the server
+/// later loads instead of regenerating.
+pub fn ensure_generated_cert(data_dir: &str, host: &str) -> anyhow::Result<PathBuf> {
+    let dir = PathBuf::from(data_dir).join("tls");
+    let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
+    if !(cert_path.exists() && key_path.exists()) {
+        generate_self_signed(&cert_path, &key_path, &certificate_names(host))?;
+    }
+    Ok(cert_path)
+}
+
+/// Operating systems whose trust store this command can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrustOs {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl TrustOs {
+    pub fn current() -> TrustOs {
+        if cfg!(target_os = "macos") {
+            TrustOs::Macos
+        } else if cfg!(target_os = "windows") {
+            TrustOs::Windows
+        } else {
+            TrustOs::Linux
+        }
+    }
+}
+
+/// A program and arguments for a trust change, kept as data so the
+/// platform-specific shape is testable without touching a real keychain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl CommandSpec {
+    pub fn run(&self) -> anyhow::Result<()> {
+        let status = std::process::Command::new(&self.program)
+            .args(&self.args)
+            .status()
+            .with_context(|| {
+                format!(
+                    "running `{}` (not found, or its package is not installed)",
+                    self.program
+                )
+            })?;
+        if !status.success() {
+            bail!("`{}` exited with {status}", self.program);
+        }
+        Ok(())
+    }
+}
+
+const CERT_COMMON_NAME: &str = "OpenStream TV";
+
+fn macos_login_keychain(home: &Path) -> String {
+    let dir = home.join("Library").join("Keychains");
+    let modern = dir.join("login.keychain-db");
+    if modern.exists() {
+        return modern.display().to_string();
+    }
+    let legacy = dir.join("login.keychain");
+    if legacy.exists() {
+        return legacy.display().to_string();
+    }
+    modern.display().to_string()
+}
+
+fn nss_db(home: &Path) -> String {
+    format!("sql:{}", home.join(".pki").join("nssdb").display())
+}
+
+/// The native command that makes the generated certificate trusted for the
+/// current user: the login keychain on macOS, the user Root store on Windows,
+/// and the per-user NSS database Chromium/Firefox read on Linux.
+pub fn trust_command(os: TrustOs, cert: &Path, home: &Path) -> CommandSpec {
+    let cert = cert.display().to_string();
+    match os {
+        TrustOs::Macos => CommandSpec {
+            program: "security".into(),
+            args: vec![
+                "add-trusted-cert".into(),
+                "-r".into(),
+                "trustRoot".into(),
+                "-k".into(),
+                macos_login_keychain(home),
+                cert,
+            ],
+        },
+        TrustOs::Windows => CommandSpec {
+            program: "certutil".into(),
+            args: vec!["-addstore".into(), "-user".into(), "Root".into(), cert],
+        },
+        TrustOs::Linux => CommandSpec {
+            program: "certutil".into(),
+            args: vec![
+                "-d".into(),
+                nss_db(home),
+                "-A".into(),
+                "-t".into(),
+                "C,,".into(),
+                "-n".into(),
+                CERT_COMMON_NAME.into(),
+                "-i".into(),
+                cert,
+            ],
+        },
+    }
+}
+
+/// The reverse of [`trust_command`].
+pub fn untrust_command(os: TrustOs, cert: &Path, home: &Path) -> CommandSpec {
+    let cert = cert.display().to_string();
+    match os {
+        TrustOs::Macos => CommandSpec {
+            program: "security".into(),
+            args: vec!["remove-trusted-cert".into(), cert],
+        },
+        TrustOs::Windows => CommandSpec {
+            program: "certutil".into(),
+            args: vec![
+                "-delstore".into(),
+                "-user".into(),
+                "Root".into(),
+                CERT_COMMON_NAME.into(),
+            ],
+        },
+        TrustOs::Linux => CommandSpec {
+            program: "certutil".into(),
+            args: vec![
+                "-d".into(),
+                nss_db(home),
+                "-D".into(),
+                "-n".into(),
+                CERT_COMMON_NAME.into(),
+            ],
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -433,5 +584,66 @@ mod tests {
             assert!(n.iter().any(|x| x == want), "missing {want}");
         }
         assert!(!certificate_names("[::]").iter().any(|x| x == "::"));
+    }
+
+    #[test]
+    fn macos_trust_targets_the_login_keychain_and_stays_reversible() {
+        let home = Path::new("/Users/example");
+        let cert = Path::new("/data/tls/cert.pem");
+        let trust = trust_command(TrustOs::Macos, cert, home);
+        assert_eq!(trust.program, "security");
+        assert_eq!(trust.args[0], "add-trusted-cert");
+        assert!(trust.args.contains(&"-r".to_string()));
+        assert!(trust
+            .args
+            .contains(&"/Users/example/Library/Keychains/login.keychain-db".to_string()));
+        assert_eq!(trust.args.last().unwrap(), "/data/tls/cert.pem");
+
+        let untrust = untrust_command(TrustOs::Macos, cert, home);
+        assert_eq!(untrust.program, "security");
+        assert_eq!(untrust.args, vec!["remove-trusted-cert", "/data/tls/cert.pem"]);
+    }
+
+    #[test]
+    fn windows_trust_uses_the_user_root_store() {
+        let trust = trust_command(
+            TrustOs::Windows,
+            Path::new(r"C:\data\tls\cert.pem"),
+            Path::new(r"C:\Users\example"),
+        );
+        assert_eq!(trust.program, "certutil");
+        assert_eq!(trust.args[0], "-addstore");
+        assert!(trust.args.contains(&"-user".to_string()));
+        assert!(trust.args.contains(&"Root".to_string()));
+        assert_eq!(trust.args.last().unwrap(), r"C:\data\tls\cert.pem");
+    }
+
+    #[test]
+    fn linux_trust_uses_the_per_user_nss_database_by_name() {
+        let home = Path::new("/home/example");
+        let trust = trust_command(TrustOs::Linux, Path::new("/d/tls/cert.pem"), home);
+        assert_eq!(trust.program, "certutil");
+        assert!(trust.args.contains(&"sql:/home/example/.pki/nssdb".to_string()));
+        assert!(trust.args.contains(&"-n".to_string()));
+        assert!(trust.args.contains(&CERT_COMMON_NAME.to_string()));
+        assert_eq!(trust.args.last().unwrap(), "/d/tls/cert.pem");
+
+        let untrust = untrust_command(TrustOs::Linux, Path::new("/d/tls/cert.pem"), home);
+        assert_eq!(untrust.args[0], "-d");
+        assert!(untrust.args.contains(&"-D".to_string()));
+        assert!(untrust.args.contains(&CERT_COMMON_NAME.to_string()));
+    }
+
+    #[test]
+    fn ensure_generated_cert_creates_once_and_reuses() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        let first = ensure_generated_cert(d, "localhost").unwrap();
+        assert!(first.exists());
+        let stamp = std::fs::metadata(&first).unwrap().modified().unwrap();
+        let second = ensure_generated_cert(d, "localhost").unwrap();
+        assert_eq!(first, second);
+        let again = std::fs::metadata(&second).unwrap().modified().unwrap();
+        assert_eq!(stamp, again, "an existing certificate must not be rewritten");
     }
 }

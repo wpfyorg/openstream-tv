@@ -143,6 +143,8 @@ fn main() -> anyhow::Result<()> {
             autostart::install(&serve_args, args.config.as_deref(), &path_prefix)
         }
         cli::Command::AutostartRemove => autostart::remove(),
+        cli::Command::TlsTrust { host } => tls_trust(&path_prefix, &host),
+        cli::Command::TlsUntrust => tls_untrust(&path_prefix),
         cli::Command::TunnelSetup {
             domain,
             subdomain,
@@ -557,6 +559,32 @@ fn home_dir() -> Option<String> {
     }
     #[cfg(not(windows))]
     None
+}
+
+/// Trust the generated HTTPS certificate in this user's trust store so the
+/// browser stops warning and the UI keeps a secure context for DRM playback.
+fn tls_trust(path_prefix: &str, host: &str) -> anyhow::Result<()> {
+    let cert = tls::ensure_generated_cert(path_prefix, host)?;
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
+    let spec = tls::trust_command(tls::TrustOs::current(), &cert, std::path::Path::new(&home));
+    println!("Trusting {} ...", cert.display());
+    spec.run()?;
+    println!("Certificate trusted for this user. Restart the browser to clear the warning.");
+    Ok(())
+}
+
+/// Remove the trust setting added by `tls trust`.
+fn tls_untrust(path_prefix: &str) -> anyhow::Result<()> {
+    let cert = tls::generated_cert_path(path_prefix);
+    if !cert.exists() {
+        println!("No generated certificate at {}.", cert.display());
+        return Ok(());
+    }
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
+    let spec = tls::untrust_command(tls::TrustOs::current(), &cert, std::path::Path::new(&home));
+    spec.run()?;
+    println!("Removed the trust setting for {}.", cert.display());
+    Ok(())
 }
 
 fn init_logging(cfg: &config::Config) {
@@ -1500,6 +1528,7 @@ fn help_text() -> String {
          background start [--args \"...\"] | background stop\n  \
          update [--version vX.Y.Z]      (needs OPENSTREAM_UPDATE_TOKEN for a private repo)\n  \
          autostart [--args \"...\"] | autostart remove   (systemd service; Termux: shell rc)\n  \
+         tls trust [--host H] | tls untrust   (trust the generated HTTPS certificate for this user)\n  \
          tunnel setup --domain example.com --subdomain tv [--port 5001]\n",
         state::PROVIDER_IDS.replace('|', ", ")
     ));
