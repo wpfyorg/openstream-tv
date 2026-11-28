@@ -757,8 +757,8 @@ ob_trust_certificate() {
   [ "$openwrt" = true ] && return 0
   ob_binary_supports "$ob_bin" 'tls trust' || return 0
   ui_step "Trust the HTTPS certificate"
-  ui_note "The browser needs HTTPS for DRM. Trusting the generated"
-  ui_note "certificate here removes the self-signed warning."
+  ui_note "A browser that opens this device's network address over HTTPS needs"
+  ui_note "the generated certificate trusted. Each device trusts it for itself."
   if ui_confirm "Trust the certificate on this device now?" yes; then
     if "$ob_bin" tls trust --host "${public_host:-localhost}" >/dev/null 2>&1; then
       ui_ok "Certificate trusted for this device"
@@ -1106,25 +1106,26 @@ ob_summary() {
     *) printf '  %saccount%s   JioTV\n' "$ui_dim" "$ui_reset" ;;
   esac
   if [ "$variant" = full ]; then
+    # The network URL is HTTPS when TLS is on, because an IP needs a secure
+    # context for DRM. This machine uses localhost over plain HTTP, which is
+    # already a secure context and avoids the self-signed warning.
     if [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
-      ob_browser_scheme=https
-      ob_browser_port=$ob_https
+      ob_net_scheme=https
+      ob_net_port=$ob_https
     else
-      ob_browser_scheme=http
-      ob_browser_port=$ob_http
+      ob_net_scheme=http
+      ob_net_port=$ob_http
     fi
     if [ "$openwrt" = true ]; then
       # The browser is on another device; localhost would name that device.
       printf '  %sbrowser%s   %s%s://%s:%s/%s\n' \
-        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_ip" "$ob_browser_port" "$ui_reset"
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_ip" "$ob_net_port" "$ui_reset"
     else
-      # This machine reaches the UI through localhost; the network address is
-      # only useful from other devices.
-      printf '  %sbrowser%s   %s%s://localhost:%s/%s  %s(this device)%s\n' \
-        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_browser_port" "$ui_reset" "$ui_grey" "$ui_reset"
+      printf '  %sbrowser%s   %shttp://localhost:%s/%s  %s(this device)%s\n' \
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_http" "$ui_reset" "$ui_grey" "$ui_reset"
       if [ "$ob_ip" != localhost ]; then
         printf '  %snetwork%s   %s%s://%s:%s/%s  %s(other devices)%s\n' \
-          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_ip" "$ob_browser_port" "$ui_reset" "$ui_grey" "$ui_reset"
+          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_ip" "$ob_net_port" "$ui_reset" "$ui_grey" "$ui_reset"
       fi
     fi
   fi

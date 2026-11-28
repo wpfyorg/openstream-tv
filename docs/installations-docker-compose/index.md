@@ -53,7 +53,7 @@ docker compose ps
 docker compose logs --tail 50 openstream
 ```
 
-**Expected result:** `docker compose ps` shows a running `openstream` service. Open `https://localhost:5443/` on the host, or `https://<docker-host-ip>:5443/` from a trusted network device. A warning about the generated self-signed certificate is expected.
+**Expected result:** `docker compose ps` shows a running `openstream` service. Open `http://localhost:5001/` on the host, or `https://<docker-host-ip>:5443/` from a trusted network device. A warning about the generated self-signed certificate is expected on the other device.
 
 ---
 

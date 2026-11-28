@@ -32,8 +32,8 @@ The container starts the server on all interfaces with HTTPS enabled.
 
 | Where to open it | URL |
 | :--- | :--- |
-| On the Docker host | `https://localhost:5443/` (accept the self-signed warning) |
-| From a trusted LAN device | `https://<docker-host-ip>:5443/` |
+| On the Docker host | `http://localhost:5001/` |
+| From a trusted LAN device | `https://<docker-host-ip>:5443/` (run `ost tls trust` there, or accept the warning) |
 | IPTV players | The HTTP playlist on port `5001` |
 
 > [!IMPORTANT]

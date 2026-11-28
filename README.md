@@ -107,7 +107,7 @@ It listens on `http://localhost:5001` by default and keeps its credentials in `~
 | `--host` | `localhost` | Bind address. |
 | `--port` / `-p` | `5001` | HTTP port. |
 | `--public` | off | Listen on every interface so other devices on your network can reach it. |
-| `--tls` | off | Also serve HTTPS on `--tls-port` (5443) with a generated certificate; `ost tls trust` trusts it for the browser. Browser visits to the HTTP port redirect to HTTPS; IPTV clients keep using HTTP. |
+| `--tls` | off | Also serve HTTPS on `--tls-port` (5443) with a generated certificate; `ost tls trust` trusts it for the browser. Non-localhost browser visits to the HTTP port redirect to HTTPS; IPTV clients and localhost keep using HTTP. |
 | `--tunnel` | off | Start a Cloudflare tunnel so you can watch from outside your network. |
 
 ### 🔑 Step 2: Set the admin password

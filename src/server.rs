@@ -375,8 +375,22 @@ fn host_without_port(host: &str) -> &str {
     }
 }
 
+/// True for names that resolve to this machine. These keep the plain-HTTP
+/// listener: `http://localhost` is already a secure context, and avoiding TLS
+/// avoids the self-signed warning entirely.
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim();
+    let h = h.strip_prefix('[').unwrap_or(h);
+    let h = h.strip_suffix(']').unwrap_or(h);
+    h.eq_ignore_ascii_case("localhost")
+        || h == "127.0.0.1"
+        || h == "::1"
+        || h == "0:0:0:0:0:0:0:1"
+}
+
 /// The `https://` location for a browser navigation on the HTTP listener, or
-/// `None` when TLS is not enabled (so there is nowhere to send it).
+/// `None` when TLS is not enabled or the request is for this machine itself
+/// (`localhost`/loopback, which stays on HTTP).
 fn https_redirect_uri(state: &AppState, req: &Request) -> Option<String> {
     let tls_port = state.listen.get()?.tls?;
     let host = req
@@ -386,6 +400,9 @@ fn https_redirect_uri(state: &AppState, req: &Request) -> Option<String> {
         .map(host_without_port)
         .filter(|h| !h.is_empty())
         .unwrap_or("localhost");
+    if is_loopback_host(host) {
+        return None;
+    }
     let path = req
         .uri()
         .path_and_query()
@@ -402,9 +419,10 @@ fn https_redirect_uri(state: &AppState, req: &Request) -> Option<String> {
 async fn route_request(state: Arc<AppState>, router: &mut Router, mut req: Request) -> Response {
     let path = req.uri().path().to_string();
 
-    // Send browser navigations to the HTTPS listener so the page is a secure
-    // context (DRM, Web Crypto). Playlist and stream clients are not
-    // navigations and keep using this plain-HTTP listener.
+    // Send non-localhost browser navigations to the HTTPS listener so the page
+    // is a secure context (DRM, Web Crypto). Playlist and stream clients are
+    // not navigations, and this machine keeps localhost over plain HTTP, so
+    // both stay on this listener.
     if req.extensions().get::<crate::tls::Https>().is_none() && is_browser_navigation(&req) {
         if let Some(target) = https_redirect_uri(&state, &req) {
             return Redirect::temporary(&target).into_response();
@@ -1349,6 +1367,20 @@ mod tests {
         .await;
         assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
 
+        // This machine's own browser stays on HTTP: localhost is already a
+        // secure context, and no certificate warning is needed.
+        let resp = request(
+            state.clone(),
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, "localhost:5001")
+                .header("sec-fetch-mode", "navigate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+
         // An IPTV client fetching the playlist is not a navigation.
         let resp = request(
             state,
@@ -1361,6 +1393,16 @@ mod tests {
         )
         .await;
         assert_ne!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+    }
+
+    #[test]
+    fn loopback_hosts_are_detected() {
+        for h in ["localhost", "LOCALHOST", "127.0.0.1", "[::1]", "::1", "0:0:0:0:0:0:0:1"] {
+            assert!(is_loopback_host(h), "{h} should be loopback");
+        }
+        for h in ["192.168.1.9", "[::2]", "example.com", "0.0.0.0"] {
+            assert!(!is_loopback_host(h), "{h} should not be loopback");
+        }
     }
 
     #[tokio::test]

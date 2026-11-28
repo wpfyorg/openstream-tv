@@ -55,7 +55,7 @@ Keep Termux open while the foreground server runs.
 
 | Where to open it | URL |
 | :--- | :--- |
-| On the phone | `https://localhost:5443/` |
+| On the phone | `http://localhost:5001/` |
 | Another trusted device | `https://<phone-lan-address>:5443/` |
 
 > [!NOTE]

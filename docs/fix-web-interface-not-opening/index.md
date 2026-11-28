@@ -15,9 +15,9 @@ The server is stopped, the address or port is wrong, the process listens only on
 
 ## Diagnosis
 1. On the server, run `ost serve` in a terminal if it is not running as a service. Look for startup or port-binding errors.
-2. Open `http://localhost:5001/` on that same machine using the default listener. With `--tls`, a browser navigation is redirected to `https://localhost:5443/`.
+2. Open `http://localhost:5001/` on that same machine using the default listener. This stays on HTTP because localhost is already a secure context.
 3. For another LAN device, check whether the server was started with `--host 0.0.0.0` and whether its firewall permits the chosen port.
-4. When `--tls` is enabled, use `https://<server-address>:5443/` for the HTTPS listener. Plain HTTP remains on port 5001 for IPTV clients.
+4. When `--tls` is enabled, that other device uses `https://<server-address>:5443/` for the HTTPS listener; a non-localhost browser navigation to port 5001 redirects there. Plain HTTP remains on port 5001 for IPTV clients.
 
 ## Solution
 1. Start the server and use its configured host and port. For an occupied port, choose an unused one such as `ost serve --port 5002`.

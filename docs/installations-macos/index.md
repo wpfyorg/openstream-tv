@@ -76,7 +76,7 @@ ost admin password
 ost serve --host 127.0.0.1 --tls
 ```
 
-Run `ost tls trust` once, then open `https://localhost:5443/`; without it, accept the one-time self-signed certificate warning. For other devices on your home network, bind with `--host 0.0.0.0` and use your Mac's LAN address — and keep access to a trusted network. The `slim` build has no browser interface; use the playlist URL the server prints instead.
+On this Mac open `http://localhost:5001/` (already a secure context, so DRM works and there is no certificate warning). For other devices on your home network, bind with `--host 0.0.0.0` and use `https://<mac-lan-address>:5443/`; run `ost tls trust` once on each viewing device to silence the self-signed warning, and keep access to a trusted network. The `slim` build has no browser interface; use the playlist URL the server prints instead.
 
 For boot-time service setup see [Background service](../maintenance-background-service/index.md); for updates [How to Update OpenStream TV](../maintenance-update/index.md); for removal [Uninstall OpenStream TV Safely](../maintenance-update-uninstall/index.md).
 

@@ -83,8 +83,8 @@ Enter the OTP when prompted. Fastway asks for its username and password. The adm
 
 | Where to open it | URL |
 | :--- | :--- |
-| On the server | `https://localhost:5443/` (run `ost tls trust`, or accept the warning) |
-| From a trusted LAN device | `https://<server-ip>:5443/` |
+| On the server | `http://localhost:5001/` |
+| From a trusted LAN device | `https://<server-ip>:5443/` (run `ost tls trust` there, or accept the warning) |
 | IPTV clients | The HTTP playlist on port `5001` |
 
 The `slim` build has no browser interface.

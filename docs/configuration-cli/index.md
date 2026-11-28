@@ -51,6 +51,6 @@ All commands accept `--config PATH`. `--skip-update-check` suppresses the startu
 
 For manually managed proxy hostnames or named tunnels, set `OPENSTREAM_PUBLIC_ORIGIN=https://tv.example.com` (legacy `JIOTV_PUBLIC_ORIGIN` also works) or `public_origin = "https://tv.example.com"` in TOML. This keeps M3U stream, EPG and DRM license links HTTPS when the public hostname requests them. Saved and quick tunnel modes set the public origin automatically.
 
-Example: `ost serve --host 127.0.0.1 --port 5001 --tls`. This serves HTTP on 5001 and HTTPS on 5443. When no certificate files are supplied, the server generates a self-signed certificate; run `ost tls trust` once so the browser stops warning. With `--tls`, browser navigations to the HTTP port redirect to HTTPS; IPTV playlist and stream clients keep using plain HTTP.
+Example: `ost serve --host 127.0.0.1 --port 5001 --tls`. This serves HTTP on 5001 and HTTPS on 5443. On this machine use `http://localhost:5001/` (already a secure context); from other devices use `https://<this-machine-ip>:5443/` and run `ost tls trust` there once so the browser stops warning. With `--tls`, non-localhost browser navigations to the HTTP port redirect to HTTPS; IPTV playlist and stream clients, and localhost, keep using plain HTTP.
 
 **Avoid exposing the service publicly** without strong controls. The access key and login are not a substitute for a network security plan. See [Network and HTTPS](../configuration-network-security/index.md).
