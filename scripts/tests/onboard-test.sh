@@ -208,6 +208,10 @@ finish_flow
 grep -F "Signed in to JioTV" "$tmp/out" >/dev/null
 grep -F "http://192.168.1.9:5001/k/secret-key/playlist.m3u" "$tmp/out" >/dev/null
 grep -F "guide     off" "$tmp/out" >/dev/null
+# The summary names localhost for this machine and the network address only when
+# it differs from localhost.
+grep -F "browser   https://localhost:5443/" "$tmp/out" >/dev/null
+grep -F "network   https://192.168.1.9:5443/" "$tmp/out" >/dev/null
 if grep -F "epg" "$OPENSTREAM_TEST_STUB_LOG" >/dev/null; then
   echo "declining the programme guide on a fresh install changed the EPG setting" >&2
   exit 1

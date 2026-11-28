@@ -1084,9 +1084,25 @@ ob_summary() {
   esac
   if [ "$variant" = full ]; then
     if [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
-      printf '  %sbrowser%s   %shttps://%s:%s/%s\n' "$ui_dim" "$ui_reset" "$ui_bold" "$ob_ip" "$ob_https" "$ui_reset"
+      ob_browser_scheme=https
+      ob_browser_port=$ob_https
     else
-      printf '  %sbrowser%s   %shttp://%s:%s/%s\n' "$ui_dim" "$ui_reset" "$ui_bold" "$ob_ip" "$ob_http" "$ui_reset"
+      ob_browser_scheme=http
+      ob_browser_port=$ob_http
+    fi
+    if [ "$openwrt" = true ]; then
+      # The browser is on another device; localhost would name that device.
+      printf '  %sbrowser%s   %s%s://%s:%s/%s\n' \
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_ip" "$ob_browser_port" "$ui_reset"
+    else
+      # This machine reaches the UI through localhost; the network address is
+      # only useful from other devices.
+      printf '  %sbrowser%s   %s%s://localhost:%s/%s  %s(this device)%s\n' \
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_browser_port" "$ui_reset" "$ui_grey" "$ui_reset"
+      if [ "$ob_ip" != localhost ]; then
+        printf '  %snetwork%s   %s%s://%s:%s/%s  %s(other devices)%s\n' \
+          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_browser_scheme" "$ob_ip" "$ob_browser_port" "$ui_reset" "$ui_grey" "$ui_reset"
+      fi
     fi
   fi
   if "$ob_bin" key show >"$tmp/playlist-path" 2>/dev/null; then
@@ -1122,7 +1138,7 @@ ob_summary() {
     fi
   fi
   if [ "$variant" = full ]; then
-    printf '  Open the address above and sign in with the admin password.\n'
+    printf '  Open the browser address above and sign in with the admin password.\n'
   else
     printf '  The slim build has no browser interface; use the playlist above in your IPTV app.\n'
   fi
