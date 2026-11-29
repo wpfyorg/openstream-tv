@@ -230,6 +230,10 @@ pub struct AppState {
     pub listen: std::sync::OnceLock<ListenPorts>,
     /// HTTPS origin learned from the cloudflared process or saved guided setup.
     pub tunnel_origin: std::sync::OnceLock<String>,
+    /// The certificate loaded by the running HTTPS listener, captured at
+    /// startup so onboarding describes the served certificate rather than the
+    /// current files after a regeneration.
+    pub served_tls: std::sync::OnceLock<crate::tls::ServedTls>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -825,6 +829,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 
@@ -857,6 +862,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 

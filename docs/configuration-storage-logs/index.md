@@ -17,7 +17,9 @@ Files may include:
 | `epg.xml.gz` | Generated XMLTV guide when enabled. |
 | `epg.xml.gz.context.json` | Identity metadata for current account/source EPG cache. |
 | `.openstream.pid` | PID from `background start`; `.jiotv.pid` is still recognized for migration. |
-| `tls/` | Generated self-signed certificate and key when HTTPS is enabled. |
+| `tls/cert.pem` | Generated self-signed **public** server certificate for HTTPS. Safe to export to a viewing device; never copy the key. |
+| `tls/key.pem` | Matching private key, mode `0600` on Unix (Windows uses its own file ACLs). **Sensitive**; never share, export or commit it. |
+| `tls/names` | Recorded identities (SANs) covered by the generated certificate. |
 
 ## Collect logs
 

@@ -42,6 +42,16 @@ pub struct Config {
     pub proxy: String,
     /// HTTPS origin published by a known reverse proxy or named tunnel.
     pub public_origin: String,
+    /// Redirect non-localhost browser navigations from the HTTP listener to
+    /// the HTTPS listener. Off by default: a generated self-signed certificate
+    /// may not be trusted yet, so a forced redirect would hide the HTTP
+    /// onboarding page and ordinary HTTP streaming.
+    pub redirect_http_to_https: bool,
+    /// Extra identities for the generated HTTPS certificate, as a
+    /// comma-separated list of IP addresses or DNS names. Needed where the
+    /// access address cannot be discovered (for example a Docker host's LAN
+    /// IP). Applied when the certificate is generated or regenerated.
+    pub tls_extra_sans: String,
     pub path_prefix: String,
     pub log_path: String,
     #[serde(default = "default_true")]
@@ -74,6 +84,8 @@ impl Default for Config {
             disable_url_encryption: false,
             proxy: String::new(),
             public_origin: String::new(),
+            redirect_http_to_https: false,
+            tls_extra_sans: String::new(),
             path_prefix: String::new(),
             log_path: String::new(),
             log_to_stdout: true,
@@ -104,6 +116,7 @@ impl Config {
         if !cfg.public_origin.is_empty() {
             cfg.public_origin = crate::public_origin::validate(&cfg.public_origin)?;
         }
+        cfg.tls_extra_sans = crate::tls::parse_extra_sans(&cfg.tls_extra_sans)?;
         Ok(cfg)
     }
 
@@ -173,6 +186,12 @@ impl Config {
             "JIOTV_PUBLIC_ORIGIN",
             "OPENSTREAM_PUBLIC_ORIGIN"
         );
+        env_bool!(
+            redirect_http_to_https,
+            "",
+            "OPENSTREAM_REDIRECT_HTTP_TO_HTTPS"
+        );
+        env_str!(tls_extra_sans, "", "OPENSTREAM_TLS_EXTRA_SANS");
         env_str!(path_prefix, "JIOTV_PATH_PREFIX", "OPENSTREAM_PATH_PREFIX");
         env_str!(log_path, "JIOTV_LOG_PATH", "OPENSTREAM_LOG_PATH");
         env_bool!(
@@ -234,6 +253,30 @@ mod tests {
 
     // env::set_var is process-global; serialize tests that touch it.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Restores an environment variable to its pre-test value on every exit
+    /// path, including a failed assertion.
+    struct EnvVar {
+        name: &'static str,
+        saved: Option<String>,
+    }
+
+    impl EnvVar {
+        fn take(name: &'static str) -> EnvVar {
+            let saved = std::env::var(name).ok();
+            std::env::remove_var(name);
+            EnvVar { name, saved }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match &self.saved {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
 
     #[test]
     fn default_drm_is_true() {
@@ -407,6 +450,52 @@ mod tests {
         assert!(Config::load(Some(path.to_str().unwrap())).is_err());
         std::env::remove_var("OPENSTREAM_PUBLIC_ORIGIN");
         std::env::remove_var("JIOTV_PUBLIC_ORIGIN");
+    }
+
+    #[test]
+    fn redirect_http_to_https_is_read_from_env_and_toml() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVar::take("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jiotv_go.toml");
+        std::fs::write(&path, "redirect_http_to_https = true\n").unwrap();
+        assert!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .redirect_http_to_https
+        );
+        std::env::set_var("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS", "false");
+        assert!(
+            !Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .redirect_http_to_https
+        );
+        assert!(!Config::default().redirect_http_to_https);
+    }
+
+    #[test]
+    fn tls_extra_sans_is_read_from_env_and_toml() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVar::take("OPENSTREAM_TLS_EXTRA_SANS");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jiotv_go.toml");
+        std::fs::write(&path, "tls_extra_sans = \"192.168.1.1,nas.home\"\n").unwrap();
+        assert_eq!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .tls_extra_sans,
+            "192.168.1.1,nas.home"
+        );
+        std::env::set_var("OPENSTREAM_TLS_EXTRA_SANS", "");
+        assert_eq!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .tls_extra_sans,
+            ""
+        );
+        assert_eq!(Config::default().tls_extra_sans, "");
+        std::env::set_var("OPENSTREAM_TLS_EXTRA_SANS", "bad name");
+        assert!(Config::load(Some(path.to_str().unwrap())).is_err());
     }
 
     #[test]

@@ -25,8 +25,10 @@ By default the installer enables and starts the service.
 
 | Where to open it | URL |
 | :--- | :--- |
-| Browser interface | `https://<router-ip>:5443/` (accept the self-signed warning) |
+| Browser interface | `https://<router-ip>:5443/` (import the router certificate, below) |
 | IPTV players | `http://<router-ip>:5001/` |
+
+The generated certificate covers the router's LAN interfaces, including `br-lan`, but not its WAN address. A viewing device on the LAN exports nothing itself: run `ost tls export --output openstream.crt` on the router, copy **only** `openstream.crt` (never `key.pem`) to the device, then run `ost tls trust --cert openstream.crt` there or import the file into its trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The certificate persists under `/etc/openstream` (its `tls/` directory) across reboots and package upgrades. Redirecting non-localhost browser visits from HTTP to HTTPS is opt-in with `redirect_http_to_https` and is off by default.
 
 The normal package is `full`. For headless installations set `OPENSTREAM_VARIANT=slim` before running the script; the slim package has no web interface and needs terminal provider sign-in.
 

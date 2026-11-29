@@ -24,6 +24,7 @@ Prerelease tags do not publish Docker images, so the beta providers cannot be pu
 ```sh
 docker run -d --name openstream --restart unless-stopped \
   -p 5001:5001 -p 5443:5443 \
+  -e OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip> \
   -v openstream-data:/app/.openstream-tv \
   ghcr.io/wpfyorg/openstream-tv:latest
 ```
@@ -32,12 +33,14 @@ The container starts the server on all interfaces with HTTPS enabled.
 
 | Where to open it | URL |
 | :--- | :--- |
-| On the Docker host | `https://localhost:5443/` (accept the self-signed warning) |
-| From a trusted LAN device | `https://<docker-host-ip>:5443/` |
+| On the Docker host | `http://localhost:5001/` |
+| From a trusted LAN device | `https://<docker-host-ip>:5443/` (import the server certificate, below) |
 | IPTV players | The HTTP playlist on port `5001` |
 
 > [!IMPORTANT]
 > Keep the container and the volume private: the volume contains credentials and the generated TLS key.
+
+The generated certificate covers the container's own interfaces, not the Docker host IP a browser uses to reach it, so add that address with `OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip>` before first start. To import it on a viewing device, export the **public** certificate with `ost tls export` inside the container (then copy the file out with `docker cp`), copy **only** `openstream.crt` (never `key.pem`) to the device, and run `ost tls trust --cert openstream.crt` there or import the file into its trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The certificate is part of the `openstream-data` volume and persists across container recreation. Adding the variable after first start does not change the existing certificate: regenerate it with `docker exec openstream ost tls regenerate --host <docker-host-ip> --yes`, then `docker restart openstream`, and re-export and re-trust the new public certificate on each device.
 
 ---
 

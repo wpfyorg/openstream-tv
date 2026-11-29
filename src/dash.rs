@@ -1190,6 +1190,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 
@@ -1322,6 +1323,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 

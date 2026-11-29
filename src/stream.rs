@@ -2143,6 +2143,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         };
         use wiremock::matchers::{header, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2697,6 +2698,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         };
         let body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nchild.m3u8\n";
         let out = render_replace(
@@ -2766,6 +2768,7 @@ mod tests {
             unlock_limiter: std::sync::Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 

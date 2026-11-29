@@ -1083,10 +1083,36 @@ ob_summary() {
     *) printf '  %saccount%s   JioTV\n' "$ui_dim" "$ui_reset" ;;
   esac
   if [ "$variant" = full ]; then
-    if [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
-      printf '  %sbrowser%s   %shttps://%s:%s/%s\n' "$ui_dim" "$ui_reset" "$ui_bold" "$ob_ip" "$ob_https" "$ui_reset"
+    # The network URL is HTTPS when TLS is on, because an IP needs a secure
+    # context for DRM. On OpenWrt the service setting is authoritative; a
+    # desktop install follows OPENSTREAM_INSTALL_TLS. This machine uses
+    # localhost over plain HTTP, which is already a secure context.
+    if [ "$openwrt" = true ]; then
+      if [ "${ob_tls:-1}" = 1 ]; then
+        ob_net_scheme=https
+        ob_net_port=$ob_https
+      else
+        ob_net_scheme=http
+        ob_net_port=$ob_http
+      fi
+    elif [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
+      ob_net_scheme=https
+      ob_net_port=$ob_https
     else
-      printf '  %sbrowser%s   %shttp://%s:%s/%s\n' "$ui_dim" "$ui_reset" "$ui_bold" "$ob_ip" "$ob_http" "$ui_reset"
+      ob_net_scheme=http
+      ob_net_port=$ob_http
+    fi
+    if [ "$openwrt" = true ]; then
+      # The browser is on another device; localhost would name that device.
+      printf '  %sbrowser%s   %s%s://%s:%s/%s\n' \
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_url_ip" "$ob_net_port" "$ui_reset"
+    else
+      printf '  %sbrowser%s   %shttp://localhost:%s/%s  %s(this device)%s\n' \
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_http" "$ui_reset" "$ui_grey" "$ui_reset"
+      if [ "$ob_ip" != localhost ]; then
+        printf '  %snetwork%s   %s%s://%s:%s/%s  %s(other devices)%s\n' \
+          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_url_ip" "$ob_net_port" "$ui_reset" "$ui_grey" "$ui_reset"
+      fi
     fi
   fi
   if "$ob_bin" key show >"$tmp/playlist-path" 2>/dev/null; then
@@ -1122,7 +1148,7 @@ ob_summary() {
     fi
   fi
   if [ "$variant" = full ]; then
-    printf '  Open the address above and sign in with the admin password.\n'
+    printf '  Open the browser address above and sign in with the admin password.\n'
   else
     printf '  The slim build has no browser interface; use the playlist above in your IPTV app.\n'
   fi
