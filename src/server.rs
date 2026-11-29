@@ -80,6 +80,9 @@ async fn tls_status(State(state): State<Arc<AppState>>) -> Response {
         "httpPort": ports.map(|p| p.http),
         "tlsPort": ports.and_then(|p| p.tls),
         "fingerprint": served.map(|s| s.identity.sha256.clone()),
+        "generated": served.map(|s| s.generated),
+        "validFrom": served.and_then(|s| s.validity.as_ref().map(|v| v.0.clone())),
+        "validTo": served.and_then(|s| s.validity.as_ref().map(|v| v.1.clone())),
         "dnsSans": dns,
         "ipSans": ips,
     }))
@@ -435,10 +438,7 @@ fn is_loopback_host(host: &str) -> bool {
     let h = host.trim();
     let h = h.strip_prefix('[').unwrap_or(h);
     let h = h.strip_suffix(']').unwrap_or(h);
-    h.eq_ignore_ascii_case("localhost")
-        || h == "127.0.0.1"
-        || h == "::1"
-        || h == "0:0:0:0:0:0:0:1"
+    h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1" || h == "0:0:0:0:0:0:0:1"
 }
 
 /// The configured or tunnel-discovered public HTTPS origin, if any.
@@ -464,7 +464,8 @@ fn https_redirect_uri(state: &AppState, req: &Request) -> Option<String> {
     if let Some(origin) = configured_public_origin(state) {
         // Forwarded headers are untrusted; `for_request` returns the external
         // origin only for an exact Host match.
-        if crate::public_origin::for_request(false, req.headers(), Some(origin)).starts_with("https://")
+        if crate::public_origin::for_request(false, req.headers(), Some(origin))
+            .starts_with("https://")
         {
             return None;
         }
@@ -971,7 +972,8 @@ mod tests {
         let key = state.access.key().unwrap();
         let tls_dir = temp.path().join("tls");
         let material =
-            crate::tls::load_or_create("", "", tls_dir.to_str().unwrap(), "127.0.0.1", &[]).unwrap();
+            crate::tls::load_or_create("", "", tls_dir.to_str().unwrap(), "127.0.0.1", &[])
+                .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         Arc::get_mut(&mut state).unwrap().config.public_origin =
@@ -1051,7 +1053,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let material =
-            crate::tls::load_or_create("", "", dir.path().to_str().unwrap(), "127.0.0.1", &[]).unwrap();
+            crate::tls::load_or_create("", "", dir.path().to_str().unwrap(), "127.0.0.1", &[])
+                .unwrap();
         let cert_pem = std::fs::read(dir.path().join("tls/cert.pem")).unwrap();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1413,7 +1416,10 @@ mod tests {
                 tls: Some(5443),
             })
             .unwrap();
-        Arc::get_mut(&mut state).unwrap().config.redirect_http_to_https = true;
+        Arc::get_mut(&mut state)
+            .unwrap()
+            .config
+            .redirect_http_to_https = true;
 
         // A modern browser navigation.
         let resp = request(
@@ -1475,7 +1481,14 @@ mod tests {
 
     #[test]
     fn loopback_hosts_are_detected() {
-        for h in ["localhost", "LOCALHOST", "127.0.0.1", "[::1]", "::1", "0:0:0:0:0:0:0:1"] {
+        for h in [
+            "localhost",
+            "LOCALHOST",
+            "127.0.0.1",
+            "[::1]",
+            "::1",
+            "0:0:0:0:0:0:0:1",
+        ] {
             assert!(is_loopback_host(h), "{h} should be loopback");
         }
         for h in ["192.168.1.9", "[::2]", "example.com", "0.0.0.0"] {
@@ -1493,7 +1506,10 @@ mod tests {
                 tls: None,
             })
             .unwrap();
-        Arc::get_mut(&mut state).unwrap().config.redirect_http_to_https = true;
+        Arc::get_mut(&mut state)
+            .unwrap()
+            .config
+            .redirect_http_to_https = true;
         let resp = request(
             state,
             Request::builder()
@@ -1540,7 +1556,10 @@ mod tests {
                 tls: Some(5443),
             })
             .unwrap();
-        Arc::get_mut(&mut state).unwrap().config.redirect_http_to_https = true;
+        Arc::get_mut(&mut state)
+            .unwrap()
+            .config
+            .redirect_http_to_https = true;
         Arc::get_mut(&mut state).unwrap().config.public_origin =
             "https://tv.example.com".to_string();
 
@@ -1585,6 +1604,8 @@ mod tests {
             pem: pem.clone(),
             identity,
             names: crate::tls::generated_cert_names(&prefix),
+            generated: true,
+            validity: Some(("2020-01-01".into(), "9999-12-31".into())),
         });
 
         let resp = request(
@@ -1604,7 +1625,10 @@ mod tests {
         let cert_path = crate::tls::generated_cert_path(&prefix);
         let expected = std::fs::read_to_string(&cert_path).unwrap();
         let expected_fp = crate::tls::identity(&cert_path).unwrap().sha256;
-        assert_eq!(body, expected, "the endpoint must serve the exact certificate file");
+        assert_eq!(
+            body, expected,
+            "the endpoint must serve the exact certificate file"
+        );
         assert!(!body.contains("PRIVATE KEY"));
 
         let resp = request(
@@ -1617,7 +1641,10 @@ mod tests {
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_text(resp).await;
-        assert!(body.contains(&expected_fp), "status fingerprint must match the file");
+        assert!(
+            body.contains(&expected_fp),
+            "status fingerprint must match the file"
+        );
         assert!(!body.contains("PRIVATE"));
     }
 
@@ -1635,6 +1662,8 @@ mod tests {
             pem: served_pem.clone(),
             identity: served_id,
             names: crate::tls::generated_cert_names(&prefix),
+            generated: true,
+            validity: Some(("2020-01-01".into(), "9999-12-31".into())),
         });
 
         // Regenerate on disk; the running listener still serves the snapshot.
@@ -1669,5 +1698,84 @@ mod tests {
         let body = body_text(resp).await;
         assert!(body.contains(&served_fp));
         assert!(!body.contains(&new_fp));
+    }
+
+    #[tokio::test]
+    async fn tls_cert_endpoint_never_serves_a_combined_private_key() {
+        let mut state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        crate::tls::load_or_create("", "", d, "localhost", &[]).unwrap();
+        let cert = std::fs::read(dir.path().join("tls/cert.pem")).unwrap();
+        let key = std::fs::read(dir.path().join("tls/key.pem")).unwrap();
+        let combined = dir.path().join("combined.pem");
+        let mut bytes = cert.clone();
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&key);
+        std::fs::write(&combined, &bytes).unwrap();
+        let c = combined.to_str().unwrap();
+        let material = crate::tls::load_or_create(c, c, d, "localhost", &[]).unwrap();
+        Arc::get_mut(&mut state).unwrap().path_prefix = format!("{d}/");
+        let _ = state.served_tls.set(crate::tls::ServedTls {
+            pem: material.public_pem.clone(),
+            identity: material.identity.clone(),
+            names: material.names.clone(),
+            generated: false,
+            validity: None,
+        });
+
+        // No session: the open onboarding route must still expose only certs.
+        let resp = request(
+            state,
+            Request::builder()
+                .uri("/tls/cert.pem")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_text(resp).await;
+        assert!(body.contains("BEGIN CERTIFICATE"));
+        assert!(!body.contains("PRIVATE KEY"));
+        assert_eq!(body, String::from_utf8(material.public_pem).unwrap());
+    }
+
+    #[tokio::test]
+    async fn served_snapshot_survives_certificate_file_removal() {
+        let state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        let material = crate::tls::load_or_create("", "", d, "localhost", &[]).unwrap();
+        let cert_path = crate::tls::generated_cert_path(d);
+        let pem = material.public_pem.clone();
+        let fp = material.identity.sha256.clone();
+        let _ = state.served_tls.set(crate::tls::ServedTls {
+            pem: pem.clone(),
+            identity: material.identity,
+            names: material.names,
+            generated: material.generated,
+            validity: material.validity,
+        });
+        std::fs::remove_dir_all(dir.path().join("tls")).unwrap();
+        assert!(!cert_path.exists());
+
+        let resp = request(
+            state.clone(),
+            Request::builder()
+                .uri("/tls/cert.pem")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(body_text(resp).await, String::from_utf8(pem).unwrap());
+        let resp = request(
+            state,
+            Request::builder()
+                .uri("/tls/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert!(body_text(resp).await.contains(&fp));
     }
 }

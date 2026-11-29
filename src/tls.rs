@@ -18,6 +18,8 @@ use std::time::Duration;
 use anyhow::{bail, Context};
 use axum::body::Body;
 use axum::http::Request;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -38,13 +40,25 @@ const NAMES_FILE: &str = "names";
 #[derive(Clone, Copy, Debug)]
 pub struct Https;
 
-/// A ready-to-serve TLS configuration plus the leaf certificate fingerprint.
+/// A ready-to-serve TLS configuration plus the sanitized public certificate
+/// and the leaf identity, all derived from the same successful load.
 pub struct Material {
     pub config: Arc<rustls::ServerConfig>,
     /// Upper-case, colon-separated SHA-256 of the leaf certificate (DER).
     pub fingerprint: String,
     /// True when a new self-signed certificate was written by this call.
     pub generated: bool,
+    /// Public certificate chain only; never contains private-key blocks.
+    pub public_pem: Vec<u8>,
+    pub identity: CertIdentity,
+    /// Recorded identities for a generated certificate, when available.
+    pub names: Option<Vec<String>>,
+    /// Validity of a generated self-signed certificate.
+    pub validity: Option<(String, String)>,
+}
+
+fn generated_validity() -> Option<(String, String)> {
+    Some(("2020-01-01".to_string(), "9999-12-31".to_string()))
 }
 
 /// Resolves the certificate to serve.
@@ -62,12 +76,16 @@ pub fn load_or_create(
 ) -> anyhow::Result<Material> {
     match (cert.is_empty(), key.is_empty()) {
         (false, false) => {
-            let (config, fingerprint) = load(Path::new(cert), Path::new(key))
+            let loaded = load(Path::new(cert), Path::new(key))
                 .with_context(|| format!("loading --tls-cert {cert} / --tls-key {key}"))?;
             Ok(Material {
-                config,
-                fingerprint,
+                config: loaded.config,
+                fingerprint: loaded.identity.sha256.clone(),
                 generated: false,
+                public_pem: loaded.public_pem,
+                identity: loaded.identity,
+                names: None,
+                validity: None,
             })
         }
         (true, true) => {
@@ -75,11 +93,16 @@ pub fn load_or_create(
             let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
             if cert_path.exists() && key_path.exists() {
                 match load(&cert_path, &key_path) {
-                    Ok((config, fingerprint)) => {
+                    Ok(loaded) => {
+                        let names = read_names(&dir, &loaded.identity.sha256);
                         return Ok(Material {
-                            config,
-                            fingerprint,
+                            config: loaded.config,
+                            fingerprint: loaded.identity.sha256.clone(),
                             generated: false,
+                            public_pem: loaded.public_pem,
+                            identity: loaded.identity,
+                            names,
+                            validity: generated_validity(),
                         })
                     }
                     Err(e) => eprintln!(
@@ -89,27 +112,44 @@ pub fn load_or_create(
                 }
             }
             generate_self_signed(&cert_path, &key_path, &certificate_names(host, extra))?;
-            let (config, fingerprint) = load(&cert_path, &key_path)
+            let loaded = load(&cert_path, &key_path)
                 .context("loading the freshly generated TLS certificate")?;
+            let names = read_names(&dir, &loaded.identity.sha256);
             Ok(Material {
-                config,
-                fingerprint,
+                config: loaded.config,
+                fingerprint: loaded.identity.sha256.clone(),
                 generated: true,
+                public_pem: loaded.public_pem,
+                identity: loaded.identity,
+                names,
+                validity: generated_validity(),
             })
         }
         _ => bail!("--tls-cert and --tls-key must be given together (or neither, for a self-signed certificate)"),
     }
 }
 
-fn load(cert_path: &Path, key_path: &Path) -> anyhow::Result<(Arc<rustls::ServerConfig>, String)> {
-    let certs = CertificateDer::pem_file_iter(cert_path)
-        .with_context(|| format!("reading {}", cert_path.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .with_context(|| format!("parsing {}", cert_path.display()))?;
-    let leaf = certs
-        .first()
-        .with_context(|| format!("no certificate in {}", cert_path.display()))?;
-    let fingerprint = fingerprint(leaf.as_ref());
+struct Loaded {
+    config: Arc<rustls::ServerConfig>,
+    public_pem: Vec<u8>,
+    identity: CertIdentity,
+}
+
+fn load(cert_path: &Path, key_path: &Path) -> anyhow::Result<Loaded> {
+    let pem =
+        std::fs::read(cert_path).with_context(|| format!("reading {}", cert_path.display()))?;
+    let certs = parse_certificate_blocks(&pem);
+    anyhow::ensure!(
+        !certs.is_empty(),
+        "no certificate in {}",
+        cert_path.display()
+    );
+    let leaf = &certs[0];
+    let identity = CertIdentity {
+        sha256: fingerprint(leaf.as_ref()),
+        sha1: sha1_thumbprint(leaf.as_ref()),
+    };
+    let public_pem = encode_certificates(&certs);
     let key = PrivateKeyDer::from_pem_file(key_path)
         .with_context(|| format!("reading the private key {}", key_path.display()))?;
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
@@ -120,7 +160,63 @@ fn load(cert_path: &Path, key_path: &Path) -> anyhow::Result<(Arc<rustls::Server
     .with_single_cert(certs, key)
     .context("the certificate and private key do not match or are unsupported")?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((Arc::new(config), fingerprint))
+    Ok(Loaded {
+        config: Arc::new(config),
+        public_pem,
+        identity,
+    })
+}
+
+/// The single authoritative parser for certificate PEM data. It reads only
+/// X.509 `CERTIFICATE` blocks, validates each with the existing TLS PEM
+/// parser, and ignores every other block (private keys, requests, junk).
+fn parse_certificate_blocks(pem: &[u8]) -> Vec<CertificateDer<'static>> {
+    let text = String::from_utf8_lossy(pem);
+    let mut blocks = Vec::new();
+    let mut current: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed == "-----BEGIN CERTIFICATE-----" {
+            current = Some(String::from("-----BEGIN CERTIFICATE-----\n"));
+        } else if trimmed == "-----END CERTIFICATE-----" {
+            if let Some(mut block) = current.take() {
+                block.push_str("-----END CERTIFICATE-----\n");
+                if let Ok(cert) = CertificateDer::from_pem_slice(block.as_bytes()) {
+                    blocks.push(cert.into_owned());
+                }
+            }
+        } else if let Some(block) = current.as_mut() {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    blocks
+}
+
+fn encode_certificates(certs: &[CertificateDer<'_>]) -> Vec<u8> {
+    let mut out = String::new();
+    for cert in certs {
+        out.push_str("-----BEGIN CERTIFICATE-----\n");
+        let encoded = BASE64.encode(cert.as_ref());
+        for chunk in encoded.as_bytes().chunks(64) {
+            out.push_str(std::str::from_utf8(chunk).expect("base64 is ASCII"));
+            out.push('\n');
+        }
+        out.push_str("-----END CERTIFICATE-----\n");
+    }
+    out.into_bytes()
+}
+
+/// Extracts only the public X.509 certificate blocks from arbitrary PEM data
+/// and re-encodes them in their original order. Private keys and unknown
+/// blocks are never included.
+pub fn public_certificate_pem(pem: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let certs = parse_certificate_blocks(pem);
+    if certs.is_empty() {
+        bail!("no certificate found in the supplied PEM");
+    }
+    Ok(encode_certificates(&certs))
 }
 
 pub fn fingerprint(der: &[u8]) -> String {
@@ -232,7 +328,15 @@ fn interface_ips() -> Vec<IpAddr> {
 pub(crate) fn is_tunnel_like_interface(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
-        "ppp", "wg", "tun", "utun", "tap", "ipsec", "wwan", "rmnet", "tailscale",
+        "ppp",
+        "wg",
+        "tun",
+        "utun",
+        "tap",
+        "ipsec",
+        "wwan",
+        "rmnet",
+        "tailscale",
     ]
     .iter()
     .any(|prefix| name.starts_with(prefix))
@@ -380,8 +484,9 @@ fn generate_self_signed(cert_path: &Path, key_path: &Path, names: &[String]) -> 
         .unwrap_or_else(|| PathBuf::from("."));
     let names_path = dir.join(NAMES_FILE);
     let key_pem = key_pair.serialize_pem();
+    let cert_fingerprint = fingerprint(cert.der().as_ref());
     let cert_pem = cert.pem();
-    let names_text = names.join("\n");
+    let names_text = format!("sha256={cert_fingerprint}\n{}", names.join("\n"));
     // Publish key, certificate and identity record as one set so a failure
     // never leaves a new key beside an old certificate (or stale identities).
     write_artifacts(&[
@@ -451,10 +556,7 @@ fn write_artifacts(items: &[(&Path, &[u8])]) -> anyhow::Result<()> {
                 for t in &temps {
                     let _ = std::fs::remove_file(t);
                 }
-                return Err(anyhow::anyhow!(
-                    "backing up {}: {e}",
-                    targets[i].display()
-                ));
+                return Err(anyhow::anyhow!("backing up {}: {e}", targets[i].display()));
             }
             had_old[i] = true;
         }
@@ -575,10 +677,14 @@ fn generated_cert_dir(data_dir: &str) -> PathBuf {
     PathBuf::from(data_dir).join("tls")
 }
 
-fn read_names(dir: &Path) -> Option<Vec<String>> {
+fn read_names(dir: &Path, expected_sha256: &str) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(dir.join(NAMES_FILE)).ok()?;
-    let names: Vec<String> = text
-        .lines()
+    let mut lines = text.lines();
+    let recorded = lines.next()?.strip_prefix("sha256=")?;
+    if recorded != expected_sha256 {
+        return None;
+    }
+    let names: Vec<String> = lines
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(str::to_string)
@@ -587,18 +693,20 @@ fn read_names(dir: &Path) -> Option<Vec<String>> {
 }
 
 /// Whether the generated certificate records `host` among its identities.
-/// `None` when the certificate predates the identity record, so coverage
-/// cannot be verified.
+/// `None` when the certificate predates the identity record or the record does
+/// not belong to the certificate on disk, so coverage cannot be verified.
 pub fn generated_cert_covers(data_dir: &str, host: &str) -> Option<bool> {
-    let names = read_names(&generated_cert_dir(data_dir))?;
+    let expected = identity(&generated_cert_path(data_dir)).ok()?.sha256;
+    let names = read_names(&generated_cert_dir(data_dir), &expected)?;
     let want = canonical_name(host);
     Some(names.iter().any(|n| canonical_name(n) == want))
 }
 
 /// The identities recorded for the generated certificate, or `None` when the
-/// record is missing.
+/// record is missing or belongs to a different certificate.
 pub fn generated_cert_names(data_dir: &str) -> Option<Vec<String>> {
-    read_names(&generated_cert_dir(data_dir))
+    let expected = identity(&generated_cert_path(data_dir)).ok()?.sha256;
+    read_names(&generated_cert_dir(data_dir), &expected)
 }
 
 /// Ensures a usable self-signed certificate exists and covers `host`, creating
@@ -612,7 +720,8 @@ pub fn ensure_generated_cert(
 ) -> anyhow::Result<PathBuf> {
     let dir = generated_cert_dir(data_dir);
     let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
-    let pair_usable = cert_path.exists() && key_path.exists() && load(&cert_path, &key_path).is_ok();
+    let pair_usable =
+        cert_path.exists() && key_path.exists() && load(&cert_path, &key_path).is_ok();
     if !pair_usable {
         generate_self_signed(&cert_path, &key_path, &certificate_names(host, extra))?;
     }
@@ -681,33 +790,39 @@ pub fn identity_from_pem(pem: &[u8]) -> anyhow::Result<CertIdentity> {
 /// served, even when the files have since been regenerated.
 #[derive(Clone, Debug)]
 pub struct ServedTls {
+    /// Sanitized public certificate chain; never contains private-key blocks.
     pub pem: Vec<u8>,
     pub identity: CertIdentity,
     pub names: Option<Vec<String>>,
+    pub generated: bool,
+    pub validity: Option<(String, String)>,
 }
 
 fn cert_der_from_file(path: &Path) -> anyhow::Result<Vec<u8>> {
-    let der = CertificateDer::pem_file_iter(path)
-        .with_context(|| format!("reading certificate {}", path.display()))?
+    let pem =
+        std::fs::read(path).with_context(|| format!("reading certificate {}", path.display()))?;
+    first_certificate(&pem)
+        .map(|cert| cert.as_ref().to_vec())
+        .with_context(|| format!("no certificate in {}", path.display()))
+}
+
+fn first_certificate(pem: &[u8]) -> anyhow::Result<CertificateDer<'static>> {
+    parse_certificate_blocks(pem)
+        .into_iter()
         .next()
-        .transpose()
-        .with_context(|| format!("parsing certificate {}", path.display()))?
-        .with_context(|| format!("no certificate in {}", path.display()))?;
-    Ok(der.as_ref().to_vec())
+        .context("no certificate in PEM data")
 }
 
 fn cert_der_from_pem(pem: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let der = CertificateDer::pem_slice_iter(pem)
-        .next()
-        .transpose()
-        .context("parsing certificate")?
-        .context("no certificate in PEM data")?;
-    Ok(der.as_ref().to_vec())
+    first_certificate(pem).map(|cert| cert.as_ref().to_vec())
 }
 
 fn sha1_thumbprint(der: &[u8]) -> String {
     use sha1::{Digest, Sha1};
-    Sha1::digest(der).iter().map(|b| format!("{b:02X}")).collect()
+    Sha1::digest(der)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect()
 }
 
 /// Operating systems whose trust store this command can change.
@@ -1128,7 +1243,10 @@ mod tests {
         let untrust = untrust_commands(TrustOs::Macos, cert, &id, home);
         assert_eq!(untrust.len(), 1);
         assert_eq!(untrust[0].program, "security");
-        assert_eq!(untrust[0].args, vec!["remove-trusted-cert", "/data/tls/cert.pem"]);
+        assert_eq!(
+            untrust[0].args,
+            vec!["remove-trusted-cert", "/data/tls/cert.pem"]
+        );
     }
 
     #[test]
@@ -1187,7 +1305,14 @@ mod tests {
 
     #[test]
     fn tunnel_and_wan_interfaces_are_not_identities() {
-        for name in ["pppoe-wan", "wgexit", "tun0", "utun3", "tailscale0", "wwan0"] {
+        for name in [
+            "pppoe-wan",
+            "wgexit",
+            "tun0",
+            "utun3",
+            "tailscale0",
+            "wwan0",
+        ] {
             assert!(is_tunnel_like_interface(name), "{name}");
         }
         for name in ["br-lan", "eth0", "en0", "wlan0", "lan"] {
@@ -1233,5 +1358,141 @@ mod tests {
         );
         std::fs::create_dir_all(home.path().join(".pki/nssdb")).unwrap();
         assert_eq!(chromium_nss_db(home.path()), home.path().join(".pki/nssdb"));
+    }
+
+    fn der_blocks(pem: &[u8]) -> Vec<Vec<u8>> {
+        parse_certificate_blocks(pem)
+            .into_iter()
+            .map(|cert| cert.as_ref().to_vec())
+            .collect()
+    }
+
+    fn generated_pair(dir: &Path) -> (Vec<u8>, Vec<u8>) {
+        load_or_create("", "", dir.to_str().unwrap(), "localhost", &[]).unwrap();
+        (
+            std::fs::read(dir.join("tls/cert.pem")).unwrap(),
+            std::fs::read(dir.join("tls/key.pem")).unwrap(),
+        )
+    }
+
+    #[test]
+    fn public_certificate_extraction_keeps_only_the_chain_in_order() {
+        let a = data_dir();
+        let b = data_dir();
+        let (ca, _) = generated_pair(a.path());
+        let (cb, _) = generated_pair(b.path());
+        let (_, key) = generated_pair(a.path());
+        let mut combined = ca.clone();
+        combined.push(b'\n');
+        combined.extend_from_slice(&cb);
+        combined.push(b'\n');
+        combined.extend_from_slice(&key);
+
+        let public = public_certificate_pem(&combined).unwrap();
+        let got = der_blocks(&public);
+        let want: Vec<Vec<u8>> = der_blocks(&ca).into_iter().chain(der_blocks(&cb)).collect();
+        assert_eq!(got, want, "chain order and contents must be preserved");
+        assert!(!String::from_utf8_lossy(&public).contains("PRIVATE KEY"));
+    }
+
+    #[test]
+    fn public_certificate_extraction_drops_every_non_certificate_block() {
+        let dir = data_dir();
+        let (cert, _) = generated_pair(dir.path());
+        let mut input = cert.clone();
+        for label in [
+            "PRIVATE KEY",
+            "RSA PRIVATE KEY",
+            "EC PRIVATE KEY",
+            "ENCRYPTED PRIVATE KEY",
+            "OPENSSH PRIVATE KEY",
+            "CERTIFICATE REQUEST",
+            "UNKNOWN BLOCK",
+        ] {
+            input.extend_from_slice(
+                format!("\n-----BEGIN {label}-----\nQUJDRA==\n-----END {label}-----\n").as_bytes(),
+            );
+        }
+        let public = String::from_utf8(public_certificate_pem(&input).unwrap()).unwrap();
+        assert_eq!(public.matches("BEGIN CERTIFICATE").count(), 1);
+        for label in [
+            "PRIVATE KEY",
+            "RSA PRIVATE KEY",
+            "EC PRIVATE KEY",
+            "OPENSSH",
+            "REQUEST",
+            "UNKNOWN",
+        ] {
+            assert!(!public.contains(label), "leaked {label}");
+        }
+    }
+
+    #[test]
+    fn public_certificate_extraction_fails_safely() {
+        assert!(public_certificate_pem(b"").is_err());
+        assert!(public_certificate_pem(b"not a pem").is_err());
+        assert!(public_certificate_pem(
+            b"-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
+        )
+        .is_err());
+        assert!(public_certificate_pem(
+            b"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn combined_pem_loads_and_keeps_the_leaf_identity() {
+        let dir = data_dir();
+        let (cert, key) = generated_pair(dir.path());
+        let mut combined = cert.clone();
+        combined.push(b'\n');
+        combined.extend_from_slice(&key);
+        let path = dir.path().join("combined.pem");
+        std::fs::write(&path, &combined).unwrap();
+        let path = path.to_str().unwrap();
+
+        let material = load_or_create(path, path, "/nonexistent", "localhost", &[]).unwrap();
+        assert!(!material.generated);
+        let public = String::from_utf8(material.public_pem.clone()).unwrap();
+        assert!(!public.contains("PRIVATE KEY"));
+        assert_eq!(
+            material.fingerprint,
+            identity(Path::new(path)).unwrap().sha256
+        );
+        assert_eq!(
+            public_certificate_pem(&material.public_pem).unwrap(),
+            material.public_pem,
+            "sanitized material must be stable"
+        );
+    }
+
+    #[test]
+    fn recorded_identities_must_match_the_certificate() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        load_or_create("", "", d, "localhost", &[]).unwrap();
+        std::fs::write(
+            dir.path().join("tls/names"),
+            "sha256=DEADBEEF\nbogus.example\n",
+        )
+        .unwrap();
+        assert_eq!(generated_cert_names(d), None);
+        assert_eq!(generated_cert_covers(d, "bogus.example"), None);
+        assert_eq!(generated_cert_covers(d, "localhost"), None);
+    }
+
+    #[test]
+    fn generated_material_public_pem_has_the_leaf_fingerprint() {
+        let dir = data_dir();
+        let (cert, _) = generated_pair(dir.path());
+        let material =
+            load_or_create("", "", dir.path().to_str().unwrap(), "localhost", &[]).unwrap();
+        let public = public_certificate_pem(&cert).unwrap();
+        assert_eq!(der_blocks(&public), der_blocks(&material.public_pem));
+        assert_eq!(
+            identity_from_pem(&material.public_pem).unwrap().sha256,
+            material.fingerprint
+        );
     }
 }

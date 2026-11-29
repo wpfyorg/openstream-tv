@@ -191,11 +191,7 @@ impl Config {
             "",
             "OPENSTREAM_REDIRECT_HTTP_TO_HTTPS"
         );
-        env_str!(
-            tls_extra_sans,
-            "",
-            "OPENSTREAM_TLS_EXTRA_SANS"
-        );
+        env_str!(tls_extra_sans, "", "OPENSTREAM_TLS_EXTRA_SANS");
         env_str!(path_prefix, "JIOTV_PATH_PREFIX", "OPENSTREAM_PATH_PREFIX");
         env_str!(log_path, "JIOTV_LOG_PATH", "OPENSTREAM_LOG_PATH");
         env_bool!(

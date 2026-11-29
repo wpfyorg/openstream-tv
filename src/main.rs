@@ -143,9 +143,12 @@ fn main() -> anyhow::Result<()> {
             autostart::install(&serve_args, args.config.as_deref(), &path_prefix)
         }
         cli::Command::AutostartRemove => autostart::remove(),
-        cli::Command::TlsTrust { host, cert } => {
-            tls_trust(&path_prefix, &host, &cert, &tls::extra_sans(&cfg.tls_extra_sans))
-        }
+        cli::Command::TlsTrust { host, cert } => tls_trust(
+            &path_prefix,
+            &host,
+            &cert,
+            &tls::extra_sans(&cfg.tls_extra_sans),
+        ),
         cli::Command::TlsUntrust { cert } => tls_untrust(&path_prefix, &cert),
         cli::Command::TlsInfo { cert } => tls_info(&path_prefix, &cert),
         cli::Command::TlsExport {
@@ -153,9 +156,12 @@ fn main() -> anyhow::Result<()> {
             output,
             force,
         } => tls_export(&path_prefix, &cert, &output, force),
-        cli::Command::TlsRegenerate { host, yes } => {
-            tls_regenerate(&path_prefix, &host, &tls::extra_sans(&cfg.tls_extra_sans), yes)
-        }
+        cli::Command::TlsRegenerate { host, yes } => tls_regenerate(
+            &path_prefix,
+            &host,
+            &tls::extra_sans(&cfg.tls_extra_sans),
+            yes,
+        ),
         cli::Command::TunnelSetup {
             domain,
             subdomain,
@@ -572,6 +578,19 @@ fn home_dir() -> Option<String> {
     None
 }
 
+/// Writes only the public certificate blocks of `cert_path` to a temporary
+/// file, so a trust-store command never receives private-key blocks from a
+/// combined certificate/key PEM.
+fn public_cert_file(cert_path: &std::path::Path) -> anyhow::Result<tempfile::NamedTempFile> {
+    let raw = std::fs::read(cert_path)
+        .map_err(|e| anyhow::anyhow!("reading {}: {e}", cert_path.display()))?;
+    let public = tls::public_certificate_pem(&raw)?;
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(&public)?;
+    file.flush()?;
+    Ok(file)
+}
+
 /// Trust an HTTPS certificate in this user's trust store so the browser stops
 /// warning and the UI keeps a secure context for DRM playback. With `cert`
 /// empty, the generated certificate for this installation is used after its
@@ -584,7 +603,9 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
     } else {
         (std::path::PathBuf::from(cert), false)
     };
-    let id = tls::identity(&cert_path)?;
+    let public = public_cert_file(&cert_path)?;
+    let trust_path = public.path();
+    let id = tls::identity(trust_path)?;
     println!(
         "Certificate {} ({})",
         cert_path.display(),
@@ -593,7 +614,7 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
     println!("SHA-256     {}", id.sha256);
     let specs = tls::trust_commands(
         tls::TrustOs::current(),
-        &cert_path,
+        trust_path,
         &id,
         std::path::Path::new(&home),
     );
@@ -608,7 +629,10 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
     }
     if !failures.is_empty() {
         if updated == 0 {
-            anyhow::bail!("no certificate store could be updated: {}", failures.join("; "));
+            anyhow::bail!(
+                "no certificate store could be updated: {}",
+                failures.join("; ")
+            );
         }
         eprintln!(
             "Warning: some stores were not updated: {}",
@@ -631,12 +655,14 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
         println!("No certificate at {}.", cert_path.display());
         return Ok(());
     }
-    let id = tls::identity(&cert_path)?;
+    let public = public_cert_file(&cert_path)?;
+    let trust_path = public.path();
+    let id = tls::identity(trust_path)?;
     println!("Removing trust for {} ({})", cert_path.display(), id.sha256);
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
     let specs = tls::untrust_commands(
         tls::TrustOs::current(),
-        &cert_path,
+        trust_path,
         &id,
         std::path::Path::new(&home),
     );
@@ -706,12 +732,13 @@ fn tls_info(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
                 println!("dns          {}", dns.join(", "));
                 println!("ip           {}", ips.join(", "));
             }
-            None => println!(
-                "identities   not recorded; run 'ost tls regenerate' to record them"
-            ),
+            None => println!("identities   not recorded; run 'ost tls regenerate' to record them"),
         }
     }
-    println!("https port   {} (default; see --tls-port)", tls::DEFAULT_TLS_PORT);
+    println!(
+        "https port   {} (default; see --tls-port)",
+        tls::DEFAULT_TLS_PORT
+    );
     if generated {
         println!(
             "note         a running server keeps serving the certificate it loaded at startup; restart it after 'ost tls regenerate'"
@@ -738,11 +765,16 @@ fn tls_export(path_prefix: &str, cert: &str, output: &str, force: bool) -> anyho
     }
     let out = std::path::PathBuf::from(output);
     if out.exists() && !force {
-        anyhow::bail!("{} already exists; pass --force to overwrite", out.display());
+        anyhow::bail!(
+            "{} already exists; pass --force to overwrite",
+            out.display()
+        );
     }
-    let id = tls::identity(&cert_path)?;
-    std::fs::copy(&cert_path, &out)
-        .map_err(|e| anyhow::anyhow!("writing {}: {e}", out.display()))?;
+    let raw = std::fs::read(&cert_path)
+        .map_err(|e| anyhow::anyhow!("reading {}: {e}", cert_path.display()))?;
+    let public = tls::public_certificate_pem(&raw)?;
+    let id = tls::identity_from_pem(&public)?;
+    std::fs::write(&out, &public).map_err(|e| anyhow::anyhow!("writing {}: {e}", out.display()))?;
     println!("Exported the public certificate to {}", out.display());
     println!("sha256 {}", id.sha256);
     println!("The private key is never exported.");
@@ -751,7 +783,12 @@ fn tls_export(path_prefix: &str, cert: &str, output: &str, force: bool) -> anyho
 }
 
 /// Replace the generated certificate. Destructive: warns unless `yes`.
-fn tls_regenerate(path_prefix: &str, host: &str, extra: &[String], yes: bool) -> anyhow::Result<()> {
+fn tls_regenerate(
+    path_prefix: &str,
+    host: &str,
+    extra: &[String],
+    yes: bool,
+) -> anyhow::Result<()> {
     let cert_path = tls::generated_cert_path(path_prefix);
     if cert_path.exists() && !yes {
         eprintln!(
@@ -768,7 +805,10 @@ fn tls_regenerate(path_prefix: &str, host: &str, extra: &[String], yes: bool) ->
     }
     let new = tls::regenerate(path_prefix, host, extra)?;
     let id = tls::identity(&new)?;
-    println!("Generated a new self-signed certificate at {}", new.display());
+    println!(
+        "Generated a new self-signed certificate at {}",
+        new.display()
+    );
     println!("sha256 {}", id.sha256);
     println!("Devices that trusted the previous certificate must trust this one again.");
     println!("Restart the server to serve it.");
@@ -922,36 +962,22 @@ async fn serve(
         if args.tls_port == args.port {
             anyhow::bail!("--tls-port must differ from --port");
         }
-        let material =
-            tls::load_or_create(
-                &args.tls_cert,
-                &args.tls_key,
-                &path_prefix,
-                &args.host,
-                &tls::extra_sans(&cfg.tls_extra_sans),
-            )?;
-        // Snapshot the certificate the listener will actually serve, so the
-        // onboarding endpoints do not drift if the files are regenerated
-        // before the next restart.
-        let served_cert_path = if args.tls_cert.is_empty() {
-            tls::generated_cert_path(&path_prefix)
-        } else {
-            std::path::PathBuf::from(&args.tls_cert)
-        };
-        if let Ok(pem) = std::fs::read(&served_cert_path) {
-            if let Ok(identity) = tls::identity_from_pem(&pem) {
-                let names = if args.tls_cert.is_empty() {
-                    tls::generated_cert_names(&path_prefix)
-                } else {
-                    None
-                };
-                let _ = state.served_tls.set(tls::ServedTls {
-                    pem,
-                    identity,
-                    names,
-                });
-            }
-        }
+        let material = tls::load_or_create(
+            &args.tls_cert,
+            &args.tls_key,
+            &path_prefix,
+            &args.host,
+            &tls::extra_sans(&cfg.tls_extra_sans),
+        )?;
+        // The loaded material is the single source of truth for the listener and
+        // the onboarding snapshot. Never reread the certificate file here.
+        let _ = state.served_tls.set(tls::ServedTls {
+            pem: material.public_pem.clone(),
+            identity: material.identity.clone(),
+            names: material.names.clone(),
+            generated: material.generated,
+            validity: material.validity.clone(),
+        });
         let tls_listener =
             tokio::net::TcpListener::bind(format!("{}:{}", args.host, args.tls_port)).await?;
         let origin = format!("https://{}:{}", reachable_host(&args.host), args.tls_port);
@@ -1270,7 +1296,10 @@ fn is_wildcard_host(host: &str) -> bool {
 /// True when `host` is a concrete IP address (not a wildcard bind or a name),
 /// so a certificate-coverage warning about it is meaningful.
 fn concrete_host(host: &str) -> bool {
-    match host.trim_matches(|c| c == '[' || c == ']').parse::<IpAddr>() {
+    match host
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<IpAddr>()
+    {
         Ok(ip) => !ip.is_unspecified(),
         Err(_) => false,
     }
@@ -2036,5 +2065,30 @@ mod tests {
             let error = validate_saved_tunnel_listener(address.parse().unwrap()).unwrap_err();
             assert!(error.to_string().contains("--host 127.0.0.1"));
         }
+    }
+
+    #[test]
+    fn tls_export_writes_only_public_certificates() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        crate::tls::load_or_create("", "", d, "localhost", &[]).unwrap();
+        let cert = std::fs::read(dir.path().join("tls/cert.pem")).unwrap();
+        let key = std::fs::read(dir.path().join("tls/key.pem")).unwrap();
+        let combined = dir.path().join("combined.pem");
+        let mut bytes = cert.clone();
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&key);
+        std::fs::write(&combined, &bytes).unwrap();
+        let out = dir.path().join("public.crt");
+        super::tls_export(d, combined.to_str().unwrap(), out.to_str().unwrap(), true).unwrap();
+        let exported = std::fs::read_to_string(&out).unwrap();
+        assert!(exported.contains("BEGIN CERTIFICATE"));
+        assert!(!exported.contains("PRIVATE KEY"));
+        assert_eq!(
+            crate::tls::identity_from_pem(exported.as_bytes())
+                .unwrap()
+                .sha256,
+            crate::tls::identity_from_pem(&cert).unwrap().sha256
+        );
     }
 }
