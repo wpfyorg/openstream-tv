@@ -212,6 +212,30 @@ public final class MainActivity extends Activity {
         selectedProvider = providerFromPrefs();
         // Phone dashboard: one scrollable column of rounded cards. Android TV has
         // its own layout in renderTv() and never reaches this branch.
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(PHONE_BG);
+
+        // Title and status are pinned above the scroll area so results from
+        // say() stay visible even when the login or config card is on screen.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(18), dp(22), dp(18), dp(6));
+        screen.addView(header);
+
+        TextView title = new TextView(this);
+        title.setText("Openstream TV Slim");
+        title.setTextColor(PHONE_ACCENT);
+        title.setTextSize(26);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        header.addView(title, spacedParams(0, 2));
+        status = new TextView(this);
+        status.setText("Starting...");
+        status.setTextColor(PHONE_MUTED);
+        status.setTextSize(14);
+        status.setLineSpacing(dp(2), 1f);
+        header.addView(status, spacedParams(0, 0));
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
@@ -219,21 +243,10 @@ public final class MainActivity extends Activity {
         scroll.setBackgroundColor(PHONE_BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(22), dp(18), dp(28));
+        root.setPadding(dp(18), dp(8), dp(18), dp(28));
         root.setFocusableInTouchMode(true);
         scroll.addView(root);
-
-        TextView title = new TextView(this);
-        title.setText("Openstream TV Slim");
-        title.setTextColor(PHONE_ACCENT);
-        title.setTextSize(26);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        root.addView(title, spacedParams(0, 2));
-        status = new TextView(this);
-        status.setText("Starting...");
-        status.setTextColor(PHONE_MUTED);
-        status.setTextSize(14);
-        root.addView(status, spacedParams(0, 8));
+        screen.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout serverCard = card(root);
         cardTitle(serverCard, "Local server");
@@ -305,7 +318,7 @@ public final class MainActivity extends Activity {
         importConfigButton = button(configCard, "Import TOML config"); importConfigButton.setOnClickListener(v -> pickFile("application/toml", PICK_CONFIG));
         exportConfigButton = button(configCard, "Export TOML config"); exportConfigButton.setOnClickListener(v -> createConfigDocument());
         importStoreButton = button(configCard, "Import login store backup"); importStoreButton.setOnClickListener(v -> pickFile("application/toml", PICK_STORE));
-        setContentView(scroll);
+        setContentView(screen);
         if (television) configureTvFocus(scroll);
         refreshPermissionButtons();
     }
