@@ -20,6 +20,7 @@
     sourceResolutionFailure,
     widevineCapability,
   } from "../lib/shakaPlayer.js";
+  import { deriveTlsOnboarding } from "../lib/tlsOnboarding.js";
 
   let { id } = $props();
 
@@ -27,9 +28,9 @@
   // Public HTTPS readiness from GET /tls/status, used to point the
   // insecure-context error at a working HTTPS address when one exists.
   let tlsInfo = $state(null);
-  const secureUrl = $derived(
-    tlsInfo?.tls && tlsInfo.tlsPort ? `https://${location.hostname}:${tlsInfo.tlsPort}/` : null,
-  );
+  // Proxy-aware HTTPS address for the insecure-context message. External
+  // HTTPS keeps its own origin; never substitute the internal TLS port.
+  const secureUrl = $derived(deriveTlsOnboarding(location, null, tlsInfo).httpsUrl);
   let channel = $state(null);
   let allChannels = $state([]);
   let guide = $state([]);

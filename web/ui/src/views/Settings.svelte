@@ -9,6 +9,7 @@
   import AirtelLogin from "../lib/AirtelLogin.svelte";
   import TataPlayLogin from "../lib/TataPlayLogin.svelte";
   import { plainHttpOrigin } from "../lib/origin.js";
+  import { deriveTlsOnboarding } from "../lib/tlsOnboarding.js";
 
   let status = $state(null);
   let error = $state("");
@@ -18,11 +19,9 @@
   // it, so the HTTPS card stays hidden rather than showing stale info.
   let tlsInfo = $state(null);
 
-  // The address a viewing device should open over HTTPS. Built from the current
-  // hostname and the reported TLS port; null whenever HTTPS is off.
-  let httpsUrl = $derived(
-    tlsInfo?.tls && tlsInfo.tlsPort ? `https://${location.hostname}:${tlsInfo.tlsPort}/` : null,
-  );
+  // Proxy- and tunnel-aware onboarding plan. Reuses the server's public origin
+  // so an external HTTPS session never links to the internal TLS port.
+  let tlsCard = $derived.by(() => deriveTlsOnboarding(location, status, tlsInfo));
 
   const activeProvider = $derived.by(() => {
     const product = status?.catalogue?.activeProduct;
@@ -306,28 +305,47 @@
       </header>
       <div class="cols">
         <section class="card">
-          {#if httpsUrl}
-            <h2>HTTPS is available</h2>
-            <CopyField label="HTTPS address" value={httpsUrl} />
-            <p class="muted">The server uses a self-signed certificate, so a viewing device will warn until you trust it.</p>
-            {#if tlsInfo.fingerprint}
+          {#if tlsCard.mode === "external" || tlsCard.mode === "external-https"}
+            <h2>HTTPS is provided externally</h2>
+            <p class="muted">
+              This page is already secured by <strong>{tlsCard.httpsUrl}</strong>. No local certificate
+              needs to be installed or trusted for this address.
+            </p>
+            {#if tlsCard.mode === "external-https" && tlsInfo.tls}
+              <p class="muted note">
+                Direct LAN access over HTTPS is separate and may still need the server's certificate.
+              </p>
+            {/if}
+          {:else if tlsCard.mode === "off"}
+            <h2>HTTPS is off</h2>
+            <p class="muted">Start the server with <code>ost serve --tls</code> to serve the app over HTTPS, which protected playback in a browser needs.</p>
+          {:else}
+            <h2>{tlsCard.mode === "localhost-http" ? "HTTPS is optional on this device" : "HTTPS is available"}</h2>
+            <CopyField label="HTTPS address" value={tlsCard.httpsUrl} />
+            {#if tlsCard.mode === "localhost-http"}
+              <p class="muted">localhost over HTTP is already a secure context, so this HTTPS address is optional.</p>
+            {:else}
+              <p class="muted">The server uses a self-signed certificate, so a viewing device will warn until you trust it.</p>
+            {/if}
+            {#if tlsInfo.fingerprint && tlsCard.showDownload}
               <CopyField label="Certificate SHA-256 fingerprint" value={tlsInfo.fingerprint} />
             {/if}
             <div class="card-actions">
-              <a class="btn" href="/tls/cert.pem" download>Download certificate</a>
-              <a class="btn" href={httpsUrl}>Open HTTPS</a>
+              {#if tlsCard.showDownload}
+                <a class="btn" href="/tls/cert.pem" download>Download certificate</a>
+              {/if}
+              <a class="btn" href={tlsCard.httpsUrl}>Open HTTPS</a>
             </div>
-            <p class="muted note">
-              The device you watch on must trust this certificate (from the download above) before protected
-              playback works over HTTPS.
-            </p>
-            <p class="muted note">
-              To verify it, compare the fingerprint with <code>ost tls info</code> over a trusted channel such as
-              SSH. A page served over HTTP cannot authenticate the certificate by itself.
-            </p>
-          {:else}
-            <h2>HTTPS is off</h2>
-            <p class="muted">Start the server with <code>ost serve --tls</code> to serve the app over HTTPS, which protected playback in a browser needs.</p>
+            {#if tlsCard.showTrust}
+              <p class="muted note">
+                The device you watch on must trust this certificate (from the download above) before protected
+                playback works over HTTPS.
+              </p>
+              <p class="muted note">
+                To verify it, compare the fingerprint with <code>ost tls info</code> over a trusted channel such as
+                SSH. A page served over HTTP cannot authenticate the certificate by itself.
+              </p>
+            {/if}
           {/if}
         </section>
       </div>
