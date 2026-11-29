@@ -1594,7 +1594,10 @@ mod tests {
             "application/x-pem-file"
         );
         let body = body_text(resp).await;
-        assert!(body.contains("BEGIN CERTIFICATE"));
+        let cert_path = crate::tls::generated_cert_path(&prefix);
+        let expected = std::fs::read_to_string(&cert_path).unwrap();
+        let expected_fp = crate::tls::identity(&cert_path).unwrap().sha256;
+        assert_eq!(body, expected, "the endpoint must serve the exact certificate file");
         assert!(!body.contains("PRIVATE KEY"));
 
         let resp = request(
@@ -1607,7 +1610,7 @@ mod tests {
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_text(resp).await;
-        assert!(body.contains("fingerprint"));
+        assert!(body.contains(&expected_fp), "status fingerprint must match the file");
         assert!(!body.contains("PRIVATE"));
     }
 }
