@@ -306,11 +306,19 @@
       <div class="cols">
         <section class="card">
           {#if tlsCard.mode === "external" || tlsCard.mode === "external-https"}
-            <h2>HTTPS is provided externally</h2>
-            <p class="muted">
-              This page is already secured by <strong>{tlsCard.httpsUrl}</strong>. No local certificate
-              needs to be installed or trusted for this address.
-            </p>
+            {#if location.protocol === "http:"}
+              <h2>HTTPS is available externally</h2>
+              <p class="muted">
+                Open <a href={tlsCard.httpsUrl}>{tlsCard.httpsUrl}</a> for the secured public address.
+                No local certificate needs to be installed or trusted.
+              </p>
+            {:else}
+              <h2>HTTPS is provided externally</h2>
+              <p class="muted">
+                This page is already secured by <strong>{tlsCard.httpsUrl}</strong>. No local certificate
+                needs to be installed or trusted for this address.
+              </p>
+            {/if}
             {#if tlsCard.mode === "external-https" && tlsInfo.tls}
               <p class="muted note">
                 Direct LAN access over HTTPS is separate and may still need the server's certificate.

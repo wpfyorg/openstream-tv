@@ -254,6 +254,30 @@ mod tests {
     // env::set_var is process-global; serialize tests that touch it.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    /// Restores an environment variable to its pre-test value on every exit
+    /// path, including a failed assertion.
+    struct EnvVar {
+        name: &'static str,
+        saved: Option<String>,
+    }
+
+    impl EnvVar {
+        fn take(name: &'static str) -> EnvVar {
+            let saved = std::env::var(name).ok();
+            std::env::remove_var(name);
+            EnvVar { name, saved }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match &self.saved {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
     #[test]
     fn default_drm_is_true() {
         assert!(Config::default().drm);
@@ -430,7 +454,8 @@ mod tests {
 
     #[test]
     fn redirect_http_to_https_is_read_from_env_and_toml() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVar::take("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("jiotv_go.toml");
         std::fs::write(&path, "redirect_http_to_https = true\n").unwrap();
@@ -445,13 +470,13 @@ mod tests {
                 .unwrap()
                 .redirect_http_to_https
         );
-        std::env::remove_var("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS");
         assert!(!Config::default().redirect_http_to_https);
     }
 
     #[test]
     fn tls_extra_sans_is_read_from_env_and_toml() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVar::take("OPENSTREAM_TLS_EXTRA_SANS");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("jiotv_go.toml");
         std::fs::write(&path, "tls_extra_sans = \"192.168.1.1,nas.home\"\n").unwrap();
@@ -468,11 +493,9 @@ mod tests {
                 .tls_extra_sans,
             ""
         );
-        std::env::remove_var("OPENSTREAM_TLS_EXTRA_SANS");
         assert_eq!(Config::default().tls_extra_sans, "");
         std::env::set_var("OPENSTREAM_TLS_EXTRA_SANS", "bad name");
         assert!(Config::load(Some(path.to_str().unwrap())).is_err());
-        std::env::remove_var("OPENSTREAM_TLS_EXTRA_SANS");
     }
 
     #[test]

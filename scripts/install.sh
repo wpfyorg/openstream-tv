@@ -1084,9 +1084,18 @@ ob_summary() {
   esac
   if [ "$variant" = full ]; then
     # The network URL is HTTPS when TLS is on, because an IP needs a secure
-    # context for DRM. This machine uses localhost over plain HTTP, which is
-    # already a secure context and avoids the self-signed warning.
-    if [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
+    # context for DRM. On OpenWrt the service setting is authoritative; a
+    # desktop install follows OPENSTREAM_INSTALL_TLS. This machine uses
+    # localhost over plain HTTP, which is already a secure context.
+    if [ "$openwrt" = true ]; then
+      if [ "${ob_tls:-1}" = 1 ]; then
+        ob_net_scheme=https
+        ob_net_port=$ob_https
+      else
+        ob_net_scheme=http
+        ob_net_port=$ob_http
+      fi
+    elif [ "$install_tls" = 1 ] && [ "${ob_tls:-1}" = 1 ]; then
       ob_net_scheme=https
       ob_net_port=$ob_https
     else
