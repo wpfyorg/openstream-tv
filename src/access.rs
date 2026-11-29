@@ -42,6 +42,7 @@ pub const OPEN_PATHS: &[&str] = &[
     "/jtvposter/",
     "/api/auth/",
     "/ui/",
+    "/tls/",
     "/",
 ];
 

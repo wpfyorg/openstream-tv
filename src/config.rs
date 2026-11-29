@@ -42,6 +42,16 @@ pub struct Config {
     pub proxy: String,
     /// HTTPS origin published by a known reverse proxy or named tunnel.
     pub public_origin: String,
+    /// Redirect non-localhost browser navigations from the HTTP listener to
+    /// the HTTPS listener. Off by default: a generated self-signed certificate
+    /// may not be trusted yet, so a forced redirect would hide the HTTP
+    /// onboarding page and ordinary HTTP streaming.
+    pub redirect_http_to_https: bool,
+    /// Extra identities for the generated HTTPS certificate, as a
+    /// comma-separated list of IP addresses or DNS names. Needed where the
+    /// access address cannot be discovered (for example a Docker host's LAN
+    /// IP). Applied when the certificate is generated or regenerated.
+    pub tls_extra_sans: String,
     pub path_prefix: String,
     pub log_path: String,
     #[serde(default = "default_true")]
@@ -74,6 +84,8 @@ impl Default for Config {
             disable_url_encryption: false,
             proxy: String::new(),
             public_origin: String::new(),
+            redirect_http_to_https: false,
+            tls_extra_sans: String::new(),
             path_prefix: String::new(),
             log_path: String::new(),
             log_to_stdout: true,
@@ -104,6 +116,7 @@ impl Config {
         if !cfg.public_origin.is_empty() {
             cfg.public_origin = crate::public_origin::validate(&cfg.public_origin)?;
         }
+        cfg.tls_extra_sans = crate::tls::parse_extra_sans(&cfg.tls_extra_sans)?;
         Ok(cfg)
     }
 
@@ -172,6 +185,16 @@ impl Config {
             public_origin,
             "JIOTV_PUBLIC_ORIGIN",
             "OPENSTREAM_PUBLIC_ORIGIN"
+        );
+        env_bool!(
+            redirect_http_to_https,
+            "",
+            "OPENSTREAM_REDIRECT_HTTP_TO_HTTPS"
+        );
+        env_str!(
+            tls_extra_sans,
+            "",
+            "OPENSTREAM_TLS_EXTRA_SANS"
         );
         env_str!(path_prefix, "JIOTV_PATH_PREFIX", "OPENSTREAM_PATH_PREFIX");
         env_str!(log_path, "JIOTV_LOG_PATH", "OPENSTREAM_LOG_PATH");

@@ -62,7 +62,7 @@ mod vzy_state;
 mod ui_assets;
 
 use std::io::Write;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
@@ -143,8 +143,19 @@ fn main() -> anyhow::Result<()> {
             autostart::install(&serve_args, args.config.as_deref(), &path_prefix)
         }
         cli::Command::AutostartRemove => autostart::remove(),
-        cli::Command::TlsTrust { host } => tls_trust(&path_prefix, &host),
-        cli::Command::TlsUntrust => tls_untrust(&path_prefix),
+        cli::Command::TlsTrust { host, cert } => {
+            tls_trust(&path_prefix, &host, &cert, &tls::extra_sans(&cfg.tls_extra_sans))
+        }
+        cli::Command::TlsUntrust { cert } => tls_untrust(&path_prefix, &cert),
+        cli::Command::TlsInfo { cert } => tls_info(&path_prefix, &cert),
+        cli::Command::TlsExport {
+            cert,
+            output,
+            force,
+        } => tls_export(&path_prefix, &cert, &output, force),
+        cli::Command::TlsRegenerate { host, yes } => {
+            tls_regenerate(&path_prefix, &host, &tls::extra_sans(&cfg.tls_extra_sans), yes)
+        }
         cli::Command::TunnelSetup {
             domain,
             subdomain,
@@ -561,29 +572,161 @@ fn home_dir() -> Option<String> {
     None
 }
 
-/// Trust the generated HTTPS certificate in this user's trust store so the
-/// browser stops warning and the UI keeps a secure context for DRM playback.
-fn tls_trust(path_prefix: &str, host: &str) -> anyhow::Result<()> {
-    let cert = tls::ensure_generated_cert(path_prefix, host)?;
+/// Trust an HTTPS certificate in this user's trust store so the browser stops
+/// warning and the UI keeps a secure context for DRM playback. With `cert`
+/// empty, the generated certificate for this installation is used after its
+/// coverage of `host` is verified; with `cert` set, exactly that file is
+/// trusted (so a remote device can import the server's certificate).
+fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> anyhow::Result<()> {
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
-    let spec = tls::trust_command(tls::TrustOs::current(), &cert, std::path::Path::new(&home));
-    println!("Trusting {} ...", cert.display());
-    spec.run()?;
-    println!("Certificate trusted for this user. Restart the browser to clear the warning.");
+    let (cert_path, generated) = if cert.is_empty() {
+        (tls::ensure_generated_cert(path_prefix, host, extra)?, true)
+    } else {
+        (std::path::PathBuf::from(cert), false)
+    };
+    let id = tls::identity(&cert_path)?;
+    println!(
+        "Certificate {} ({})",
+        cert_path.display(),
+        if generated { "generated" } else { "supplied" }
+    );
+    println!("SHA-256     {}", id.sha256);
+    let specs = tls::trust_commands(
+        tls::TrustOs::current(),
+        &cert_path,
+        &id,
+        std::path::Path::new(&home),
+    );
+    for spec in &specs {
+        println!("Running: {} {}", spec.program, spec.args.join(" "));
+        spec.run()?;
+    }
+    println!(
+        "Trusted in {} store(s). Restart the browser to clear the warning.",
+        specs.len()
+    );
     Ok(())
 }
 
-/// Remove the trust setting added by `tls trust`.
-fn tls_untrust(path_prefix: &str) -> anyhow::Result<()> {
-    let cert = tls::generated_cert_path(path_prefix);
-    if !cert.exists() {
-        println!("No generated certificate at {}.", cert.display());
+/// Remove the trust setting added by `tls trust`, matching the certificate by
+/// its fingerprint. Certificate and key files are left in place.
+fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
+    let cert_path = if cert.is_empty() {
+        tls::generated_cert_path(path_prefix)
+    } else {
+        std::path::PathBuf::from(cert)
+    };
+    if !cert_path.exists() {
+        println!("No certificate at {}.", cert_path.display());
         return Ok(());
     }
+    let id = tls::identity(&cert_path)?;
+    println!("Removing trust for {} ({})", cert_path.display(), id.sha256);
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
-    let spec = tls::untrust_command(tls::TrustOs::current(), &cert, std::path::Path::new(&home));
-    spec.run()?;
-    println!("Removed the trust setting for {}.", cert.display());
+    for spec in tls::untrust_commands(
+        tls::TrustOs::current(),
+        &cert_path,
+        &id,
+        std::path::Path::new(&home),
+    ) {
+        spec.run()?;
+    }
+    println!("Removed the trust setting. The certificate and key files were left in place.");
+    Ok(())
+}
+
+/// Show the certificate's public details. Never prints key material.
+fn tls_info(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
+    let generated = cert.is_empty();
+    let cert_path = if generated {
+        tls::generated_cert_path(path_prefix)
+    } else {
+        std::path::PathBuf::from(cert)
+    };
+    if !cert_path.exists() {
+        anyhow::bail!("no certificate at {}", cert_path.display());
+    }
+    let id = tls::identity(&cert_path)?;
+    println!("certificate  {}", cert_path.display());
+    if generated {
+        println!("source       generated (self-signed)");
+        println!("subject      CN=OpenStream TV");
+        println!("issuer       CN=OpenStream TV");
+        println!("validity     2020-01-01 .. 9999-12-31");
+    } else {
+        println!("source       supplied (use openssl for subject and validity)");
+    }
+    println!("sha256       {}", id.sha256);
+    if generated {
+        match tls::generated_cert_names(path_prefix) {
+            Some(names) => {
+                let (dns, ips): (Vec<&str>, Vec<&str>) = names
+                    .iter()
+                    .map(String::as_str)
+                    .partition(|n| n.parse::<std::net::IpAddr>().is_err());
+                println!("dns          {}", dns.join(", "));
+                println!("ip           {}", ips.join(", "));
+            }
+            None => println!(
+                "identities   not recorded; run 'ost tls regenerate' to record them"
+            ),
+        }
+    }
+    println!("https port   {} (default; see --tls-port)", tls::DEFAULT_TLS_PORT);
+    Ok(())
+}
+
+/// Copy the public certificate out. The private key is never exported.
+fn tls_export(path_prefix: &str, cert: &str, output: &str, force: bool) -> anyhow::Result<()> {
+    if output.is_empty() {
+        anyhow::bail!("usage: ost tls export --output FILE");
+    }
+    let cert_path = if cert.is_empty() {
+        tls::generated_cert_path(path_prefix)
+    } else {
+        std::path::PathBuf::from(cert)
+    };
+    if !cert_path.exists() {
+        anyhow::bail!(
+            "no certificate at {}; start the server with --tls first",
+            cert_path.display()
+        );
+    }
+    let out = std::path::PathBuf::from(output);
+    if out.exists() && !force {
+        anyhow::bail!("{} already exists; pass --force to overwrite", out.display());
+    }
+    let id = tls::identity(&cert_path)?;
+    std::fs::copy(&cert_path, &out)
+        .map_err(|e| anyhow::anyhow!("writing {}: {e}", out.display()))?;
+    println!("Exported the public certificate to {}", out.display());
+    println!("sha256 {}", id.sha256);
+    println!("The private key is never exported.");
+    Ok(())
+}
+
+/// Replace the generated certificate. Destructive: warns unless `yes`.
+fn tls_regenerate(path_prefix: &str, host: &str, extra: &[String], yes: bool) -> anyhow::Result<()> {
+    let cert_path = tls::generated_cert_path(path_prefix);
+    if cert_path.exists() && !yes {
+        eprintln!(
+            "Replacing {} invalidates the trust every device already established for it.",
+            cert_path.display()
+        );
+        eprint!("Type 'yes' to continue: ");
+        let _ = std::io::Write::flush(&mut std::io::stderr());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line)?;
+        if line.trim() != "yes" {
+            anyhow::bail!("cancelled");
+        }
+    }
+    let new = tls::regenerate(path_prefix, host, extra)?;
+    let id = tls::identity(&new)?;
+    println!("Generated a new self-signed certificate at {}", new.display());
+    println!("sha256 {}", id.sha256);
+    println!("Devices that trusted the previous certificate must trust this one again.");
+    println!("Restart the server to serve it.");
     Ok(())
 }
 
@@ -735,12 +878,29 @@ async fn serve(
             anyhow::bail!("--tls-port must differ from --port");
         }
         let material =
-            tls::load_or_create(&args.tls_cert, &args.tls_key, &path_prefix, &args.host)?;
+            tls::load_or_create(
+                &args.tls_cert,
+                &args.tls_key,
+                &path_prefix,
+                &args.host,
+                &tls::extra_sans(&cfg.tls_extra_sans),
+            )?;
         let tls_listener =
             tokio::net::TcpListener::bind(format!("{}:{}", args.host, args.tls_port)).await?;
         let origin = format!("https://{}:{}", reachable_host(&args.host), args.tls_port);
         if material.generated {
             println!("Generated a self-signed TLS certificate in {path_prefix}tls/");
+        }
+        // A concrete bind IP that the certificate does not cover will keep
+        // showing a browser warning; point at the explicit fix instead.
+        if args.tls_cert.is_empty()
+            && concrete_host(&args.host)
+            && tls::generated_cert_covers(&path_prefix, &args.host) == Some(false)
+        {
+            eprintln!(
+                "Warning: the HTTPS certificate does not cover {}; run 'ost tls regenerate' so browsers accept the address you use.",
+                display_host(&args.host)
+            );
         }
         println!("HTTPS: {origin}/ (browser UI; IPTV clients should keep using plain HTTP)");
         println!("TLS certificate SHA-256: {}", material.fingerprint);
@@ -1037,6 +1197,15 @@ fn is_wildcard_host(host: &str) -> bool {
         host,
         "0.0.0.0" | "[::]" | "::" | "[::0]" | "0:0:0:0:0:0:0:0"
     )
+}
+
+/// True when `host` is a concrete IP address (not a wildcard bind or a name),
+/// so a certificate-coverage warning about it is meaningful.
+fn concrete_host(host: &str) -> bool {
+    match host.trim_matches(|c| c == '[' || c == ']').parse::<IpAddr>() {
+        Ok(ip) => !ip.is_unspecified(),
+        Err(_) => false,
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1528,7 +1697,10 @@ fn help_text() -> String {
          background start [--args \"...\"] | background stop\n  \
          update [--version vX.Y.Z]      (needs OPENSTREAM_UPDATE_TOKEN for a private repo)\n  \
          autostart [--args \"...\"] | autostart remove   (systemd service; Termux: shell rc)\n  \
-         tls trust [--host H] | tls untrust   (trust the generated HTTPS certificate for this user)\n  \
+         tls trust [--host H] [--cert FILE] | tls untrust [--cert FILE]\n  \
+         \x20                  trust or untrust an HTTPS certificate (a supplied FILE, or the\n  \
+         \x20                  generated one) in this user's trust store\n  \
+         tls info [--cert FILE] | tls export --output FILE [--force] | tls regenerate [--host H] [--yes]\n  \
          tunnel setup --domain example.com --subdomain tv [--port 5001]\n",
         state::PROVIDER_IDS.replace('|', ", ")
     ));

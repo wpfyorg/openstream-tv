@@ -31,6 +31,8 @@ use tower::Service;
 
 pub const DEFAULT_TLS_PORT: &str = "5443";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Identity record written beside a generated certificate.
+const NAMES_FILE: &str = "names";
 
 /// Request extension marking a request that arrived over TLS.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +58,7 @@ pub fn load_or_create(
     key: &str,
     data_dir: &str,
     host: &str,
+    extra: &[String],
 ) -> anyhow::Result<Material> {
     match (cert.is_empty(), key.is_empty()) {
         (false, false) => {
@@ -85,7 +88,7 @@ pub fn load_or_create(
                     ),
                 }
             }
-            generate_self_signed(&cert_path, &key_path, &certificate_names(host))?;
+            generate_self_signed(&cert_path, &key_path, &certificate_names(host, extra))?;
             let (config, fingerprint) = load(&cert_path, &key_path)
                 .context("loading the freshly generated TLS certificate")?;
             Ok(Material {
@@ -129,27 +132,24 @@ pub fn fingerprint(der: &[u8]) -> String {
 }
 
 /// Subject alternative names for the generated certificate: localhost, the
-/// loopback addresses, the machine hostname, the primary outbound local
-/// address of each IP family, and `--host` when it is a concrete IP.
-/// (Other interfaces are not enumerated; supply `--tls-cert/--tls-key` for
-/// a certificate covering additional names.)
-fn certificate_names(host: &str) -> Vec<String> {
-    let mut names: Vec<String> = vec!["localhost".into(), "127.0.0.1".into(), "::1".into()];
+/// loopback addresses, the machine hostname, the private address of every
+/// network interface (so a LAN bridge such as OpenWrt's `br-lan` is covered),
+/// the primary outbound address of each family when it is private, `host`
+/// when it is a concrete IP, and any explicitly configured extra names.
+///
+/// Wildcard bind addresses are never identities, and public addresses are
+/// excluded so a WAN address is never baked into the certificate.
+fn certificate_names(host: &str, extra: &[String]) -> Vec<String> {
+    let mut raw: Vec<String> = vec!["localhost".into(), "127.0.0.1".into(), "::1".into()];
     let mut push = |s: String| {
-        if !names.contains(&s) {
-            names.push(s);
+        if !raw.contains(&s) {
+            raw.push(s);
         }
     };
     if let Some(h) = hostname() {
         push(h);
     }
-    for ip in [
-        outbound_ip("0.0.0.0:0", "192.0.2.1:9"),
-        outbound_ip("[::]:0", "[2001:db8::1]:9"),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    for ip in private_candidate_ips() {
         push(ip.to_string());
     }
     if let Ok(ip) = host
@@ -160,7 +160,119 @@ fn certificate_names(host: &str) -> Vec<String> {
             push(ip.to_string());
         }
     }
-    names
+    for name in extra {
+        push(name.clone());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in raw {
+        let canonical = canonical_name(&name);
+        if !out.contains(&canonical) {
+            out.push(canonical);
+        }
+    }
+    out
+}
+
+/// Canonical form used for storage and comparison: an IP is normalised, a DNS
+/// name is lower-cased.
+fn canonical_name(name: &str) -> String {
+    match name.trim().parse::<IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => name.trim().to_ascii_lowercase(),
+    }
+}
+
+/// Addresses a client could actually use to reach this machine: the private
+/// IPv4 address of each interface, unique-local IPv6 addresses, and the
+/// primary outbound address when it is private. Public addresses are dropped.
+fn private_candidate_ips() -> Vec<IpAddr> {
+    let mut ips = interface_ips();
+    ips.extend(
+        [
+            outbound_ip("0.0.0.0:0", "192.0.2.1:9"),
+            outbound_ip("[::]:0", "[2001:db8::1]:9"),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    ips.retain(is_private_ip);
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
+fn is_private_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_loopback(),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn interface_ips() -> Vec<IpAddr> {
+    if_addrs::get_if_addrs()
+        .map(|list| list.into_iter().map(|iface| iface.ip()).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "android")]
+fn interface_ips() -> Vec<IpAddr> {
+    // Android API 21 lacks getifaddrs, so interface enumeration is unavailable
+    // there; the primary outbound address still seeds the identity set.
+    Vec::new()
+}
+
+/// Parses and validates a comma-separated list of extra certificate
+/// identities, returning the normalised, comma-joined form. Empty entries and
+/// malformed names are rejected with an actionable error.
+pub fn parse_extra_sans(raw: &str) -> anyhow::Result<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    let mut names = Vec::new();
+    for entry in raw.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            anyhow::bail!("OPENSTREAM_TLS_EXTRA_SANS has an empty entry in {raw:?}");
+        }
+        match entry.parse::<IpAddr>() {
+            Ok(ip) => names.push(ip.to_string()),
+            Err(_) => {
+                if !is_dns_name(entry) {
+                    anyhow::bail!(
+                        "OPENSTREAM_TLS_EXTRA_SANS entry {entry:?} is neither an IP address nor a DNS name"
+                    );
+                }
+                names.push(entry.to_ascii_lowercase());
+            }
+        }
+    }
+    Ok(names.join(","))
+}
+
+/// The extra SAN names from a normalised `tls_extra_sans` value.
+pub fn extra_sans(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn is_dns_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
 }
 
 /// The local address the OS would use for outbound traffic. A connected UDP
@@ -241,6 +353,12 @@ fn generate_self_signed(cert_path: &Path, key_path: &Path, names: &[String]) -> 
     }
     write_private(key_path, key_pair.serialize_pem().as_bytes())?;
     write_private(cert_path, cert.pem().as_bytes())?;
+    // Record the identities so later commands can check coverage without
+    // parsing the certificate. Written after the pair, so a missing record
+    // means "unknown", never "trusted".
+    if let Some(dir) = cert_path.parent() {
+        write_private(&dir.join(NAMES_FILE), names.join("\n").as_bytes())?;
+    }
     Ok(())
 }
 
@@ -345,20 +463,118 @@ pub async fn serve<S, F>(
 
 /// The generated certificate's path inside a data directory.
 pub fn generated_cert_path(data_dir: &str) -> PathBuf {
-    PathBuf::from(data_dir).join("tls").join("cert.pem")
+    generated_cert_dir(data_dir).join("cert.pem")
 }
 
-/// Creates the self-signed certificate if the data directory has none yet and
-/// returns its path. `host` seeds the subject alternative names exactly as
-/// `serve --tls` would, so a certificate trusted here matches what the server
-/// later loads instead of regenerating.
-pub fn ensure_generated_cert(data_dir: &str, host: &str) -> anyhow::Result<PathBuf> {
-    let dir = PathBuf::from(data_dir).join("tls");
+fn generated_cert_dir(data_dir: &str) -> PathBuf {
+    PathBuf::from(data_dir).join("tls")
+}
+
+fn read_names(dir: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(dir.join(NAMES_FILE)).ok()?;
+    let names: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
+/// Whether the generated certificate records `host` among its identities.
+/// `None` when the certificate predates the identity record, so coverage
+/// cannot be verified.
+pub fn generated_cert_covers(data_dir: &str, host: &str) -> Option<bool> {
+    let names = read_names(&generated_cert_dir(data_dir))?;
+    let want = canonical_name(host);
+    Some(names.iter().any(|n| canonical_name(n) == want))
+}
+
+/// The identities recorded for the generated certificate, or `None` when the
+/// record is missing.
+pub fn generated_cert_names(data_dir: &str) -> Option<Vec<String>> {
+    read_names(&generated_cert_dir(data_dir))
+}
+
+/// Ensures a usable self-signed certificate exists and covers `host`, creating
+/// or replacing the pair only when it is missing or unusable. A certificate
+/// whose identities cannot be verified, or that does not cover `host`, is
+/// reported with an actionable error rather than silently trusted.
+pub fn ensure_generated_cert(
+    data_dir: &str,
+    host: &str,
+    extra: &[String],
+) -> anyhow::Result<PathBuf> {
+    let dir = generated_cert_dir(data_dir);
     let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
-    if !(cert_path.exists() && key_path.exists()) {
-        generate_self_signed(&cert_path, &key_path, &certificate_names(host))?;
+    let pair_usable = cert_path.exists() && key_path.exists() && load(&cert_path, &key_path).is_ok();
+    if !pair_usable {
+        generate_self_signed(&cert_path, &key_path, &certificate_names(host, extra))?;
     }
+    match generated_cert_covers(data_dir, host) {
+        Some(true) => Ok(cert_path),
+        Some(false) => bail!(
+            "the certificate at {} does not cover {host}; run 'ost tls regenerate' to replace it, then trust again",
+            cert_path.display()
+        ),
+        None => bail!(
+            "cannot verify that the certificate at {} covers {host}; run 'ost tls regenerate' to record its identities, then trust again",
+            cert_path.display()
+        ),
+    }
+}
+
+/// Generates (or replaces) the self-signed certificate and key for `data_dir`,
+/// returning the certificate path. Each file is written via a temporary file
+/// and rename, so a failure leaves an existing usable pair untouched.
+pub fn regenerate(data_dir: &str, host: &str, extra: &[String]) -> anyhow::Result<PathBuf> {
+    let dir = generated_cert_dir(data_dir);
+    let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
+    generate_self_signed(&cert_path, &key_path, &certificate_names(host, extra))?;
     Ok(cert_path)
+}
+
+/// A certificate's public identity, used to target removal at exactly one
+/// certificate rather than by a shared display name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CertIdentity {
+    /// Upper-case, colon-separated SHA-256 of the DER certificate.
+    pub sha256: String,
+    /// Upper-case, colon-free SHA-1 thumbprint (Windows `certutil`).
+    pub sha1: String,
+}
+
+impl CertIdentity {
+    /// The NSS nickname: a human prefix plus a fingerprint suffix, so it is
+    /// unique per certificate and removal cannot hit an unrelated one.
+    pub fn nickname(&self) -> String {
+        let compact: String = self.sha256.chars().filter(|c| *c != ':').take(16).collect();
+        format!("OpenStream TV {compact}")
+    }
+}
+
+/// The public identity (fingerprints) of the certificate in `path`.
+pub fn identity(path: &Path) -> anyhow::Result<CertIdentity> {
+    let der = cert_der_from_file(path)?;
+    Ok(CertIdentity {
+        sha256: fingerprint(&der),
+        sha1: sha1_thumbprint(&der),
+    })
+}
+
+fn cert_der_from_file(path: &Path) -> anyhow::Result<Vec<u8>> {
+    let der = CertificateDer::pem_file_iter(path)
+        .with_context(|| format!("reading certificate {}", path.display()))?
+        .next()
+        .transpose()
+        .with_context(|| format!("parsing certificate {}", path.display()))?
+        .with_context(|| format!("no certificate in {}", path.display()))?;
+    Ok(der.as_ref().to_vec())
+}
+
+fn sha1_thumbprint(der: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    Sha1::digest(der).iter().map(|b| format!("{b:02X}")).collect()
 }
 
 /// Operating systems whose trust store this command can change.
@@ -407,8 +623,6 @@ impl CommandSpec {
     }
 }
 
-const CERT_COMMON_NAME: &str = "OpenStream TV";
-
 fn macos_login_keychain(home: &Path) -> String {
     let dir = home.join("Library").join("Keychains");
     let modern = dir.join("login.keychain-db");
@@ -422,17 +636,60 @@ fn macos_login_keychain(home: &Path) -> String {
     modern.display().to_string()
 }
 
-fn nss_db(home: &Path) -> String {
-    format!("sql:{}", home.join(".pki").join("nssdb").display())
+/// The NSS database Chromium reads: the legacy path when it already exists,
+/// otherwise the current default.
+fn chromium_nss_db(home: &Path) -> PathBuf {
+    let legacy = home.join(".pki").join("nssdb");
+    if legacy.exists() {
+        return legacy;
+    }
+    home.join(".local").join("share").join("pki").join("nssdb")
 }
 
-/// The native command that makes the generated certificate trusted for the
-/// current user: the login keychain on macOS, the user Root store on Windows,
-/// and the per-user NSS database Chromium/Firefox read on Linux.
-pub fn trust_command(os: TrustOs, cert: &Path, home: &Path) -> CommandSpec {
+/// Firefox stores certificates per profile in `cert9.db`, not in the shared
+/// NSS database, so each profile directory is targeted separately.
+fn firefox_nss_dbs(home: &Path) -> Vec<PathBuf> {
+    let root = home.join(".mozilla").join("firefox");
+    let mut dbs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && path.join("cert9.db").exists() {
+                dbs.push(path);
+            }
+        }
+    }
+    dbs.sort();
+    dbs.dedup();
+    dbs
+}
+
+/// Every NSS database to update on Linux, deduplicated. Always includes at
+/// least the Chromium default so a fresh install has a target.
+fn linux_nss_dbs(home: &Path) -> Vec<PathBuf> {
+    let mut dbs = vec![chromium_nss_db(home)];
+    dbs.extend(firefox_nss_dbs(home));
+    dbs.sort();
+    dbs.dedup();
+    dbs
+}
+
+fn nss_spec(path: &Path) -> String {
+    format!("sql:{}", path.display())
+}
+
+/// The native commands that make `cert` trusted for the current user: the
+/// login keychain on macOS, the user Root store on Windows, and every per-user
+/// NSS database (Chromium and each Firefox profile) on Linux.
+pub fn trust_commands(
+    os: TrustOs,
+    cert: &Path,
+    identity: &CertIdentity,
+    home: &Path,
+) -> Vec<CommandSpec> {
     let cert = cert.display().to_string();
     match os {
-        TrustOs::Macos => CommandSpec {
+        TrustOs::Macos => vec![CommandSpec {
             program: "security".into(),
             args: vec![
                 "add-trusted-cert".into(),
@@ -442,55 +699,67 @@ pub fn trust_command(os: TrustOs, cert: &Path, home: &Path) -> CommandSpec {
                 macos_login_keychain(home),
                 cert,
             ],
-        },
-        TrustOs::Windows => CommandSpec {
+        }],
+        TrustOs::Windows => vec![CommandSpec {
             program: "certutil".into(),
             args: vec!["-addstore".into(), "-user".into(), "Root".into(), cert],
-        },
-        TrustOs::Linux => CommandSpec {
-            program: "certutil".into(),
-            args: vec![
-                "-d".into(),
-                nss_db(home),
-                "-A".into(),
-                "-t".into(),
-                "C,,".into(),
-                "-n".into(),
-                CERT_COMMON_NAME.into(),
-                "-i".into(),
-                cert,
-            ],
-        },
+        }],
+        TrustOs::Linux => linux_nss_dbs(home)
+            .into_iter()
+            .map(|db| CommandSpec {
+                program: "certutil".into(),
+                args: vec![
+                    "-d".into(),
+                    nss_spec(&db),
+                    "-A".into(),
+                    "-t".into(),
+                    "C,,".into(),
+                    "-n".into(),
+                    identity.nickname(),
+                    "-i".into(),
+                    cert.clone(),
+                ],
+            })
+            .collect(),
     }
 }
 
-/// The reverse of [`trust_command`].
-pub fn untrust_command(os: TrustOs, cert: &Path, home: &Path) -> CommandSpec {
+/// The reverse of [`trust_commands`], matching the certificate by its unique
+/// fingerprint rather than by a shared display name.
+pub fn untrust_commands(
+    os: TrustOs,
+    cert: &Path,
+    identity: &CertIdentity,
+    home: &Path,
+) -> Vec<CommandSpec> {
     let cert = cert.display().to_string();
     match os {
-        TrustOs::Macos => CommandSpec {
+        TrustOs::Macos => vec![CommandSpec {
             program: "security".into(),
             args: vec!["remove-trusted-cert".into(), cert],
-        },
-        TrustOs::Windows => CommandSpec {
+        }],
+        TrustOs::Windows => vec![CommandSpec {
             program: "certutil".into(),
             args: vec![
                 "-delstore".into(),
                 "-user".into(),
                 "Root".into(),
-                CERT_COMMON_NAME.into(),
+                identity.sha1.clone(),
             ],
-        },
-        TrustOs::Linux => CommandSpec {
-            program: "certutil".into(),
-            args: vec![
-                "-d".into(),
-                nss_db(home),
-                "-D".into(),
-                "-n".into(),
-                CERT_COMMON_NAME.into(),
-            ],
-        },
+        }],
+        TrustOs::Linux => linux_nss_dbs(home)
+            .into_iter()
+            .map(|db| CommandSpec {
+                program: "certutil".into(),
+                args: vec![
+                    "-d".into(),
+                    nss_spec(&db),
+                    "-D".into(),
+                    "-n".into(),
+                    identity.nickname(),
+                ],
+            })
+            .collect(),
     }
 }
 
@@ -517,7 +786,7 @@ mod tests {
     fn generates_persists_and_reuses_a_self_signed_cert() {
         let dir = data_dir();
         let d = dir.path().to_str().unwrap();
-        let a = load_or_create("", "", d, "192.168.1.50").unwrap();
+        let a = load_or_create("", "", d, "192.168.1.50", &[]).unwrap();
         assert!(a.generated);
         let cert = dir.path().join("tls/cert.pem");
         let key = dir.path().join("tls/key.pem");
@@ -530,7 +799,7 @@ mod tests {
         }
         assert_eq!(a.fingerprint.split(':').count(), 32);
 
-        let b = load_or_create("", "", d, "192.168.1.50").unwrap();
+        let b = load_or_create("", "", d, "192.168.1.50", &[]).unwrap();
         assert!(!b.generated);
         assert_eq!(a.fingerprint, b.fingerprint);
     }
@@ -539,9 +808,9 @@ mod tests {
     fn regenerates_when_stored_cert_is_unparsable() {
         let dir = data_dir();
         let d = dir.path().to_str().unwrap();
-        let a = load_or_create("", "", d, "localhost").unwrap();
+        let a = load_or_create("", "", d, "localhost", &[]).unwrap();
         std::fs::write(dir.path().join("tls/cert.pem"), "garbage").unwrap();
-        let b = load_or_create("", "", d, "localhost").unwrap();
+        let b = load_or_create("", "", d, "localhost", &[]).unwrap();
         assert!(b.generated);
         assert_ne!(a.fingerprint, b.fingerprint);
     }
@@ -550,8 +819,8 @@ mod tests {
     fn explicit_pair_is_used_and_mismatch_or_partial_is_an_error() {
         let one = data_dir();
         let two = data_dir();
-        load_or_create("", "", one.path().to_str().unwrap(), "localhost").unwrap();
-        load_or_create("", "", two.path().to_str().unwrap(), "localhost").unwrap();
+        load_or_create("", "", one.path().to_str().unwrap(), "localhost", &[]).unwrap();
+        load_or_create("", "", two.path().to_str().unwrap(), "localhost", &[]).unwrap();
         let (c1, k1) = (
             one.path().join("tls/cert.pem"),
             one.path().join("tls/key.pem"),
@@ -563,87 +832,203 @@ mod tests {
             k2.to_str().unwrap(),
         );
 
-        let ok = load_or_create(c1s, k1s, "/nonexistent", "localhost").unwrap();
+        let ok = load_or_create(c1s, k1s, "/nonexistent", "localhost", &[]).unwrap();
         assert!(!ok.generated);
-        assert!(load_or_create(c1s, k2s, "/nonexistent", "localhost").is_err());
+        assert!(load_or_create(c1s, k2s, "/nonexistent", "localhost", &[]).is_err());
 
-        let err = load_or_create(c1s, "", "/nonexistent", "localhost")
+        let err = load_or_create(c1s, "", "/nonexistent", "localhost", &[])
             .err()
             .unwrap();
         assert!(err.to_string().contains("must be given together"));
-        let err = load_or_create("", k1s, "/nonexistent", "localhost")
+        let err = load_or_create("", k1s, "/nonexistent", "localhost", &[])
             .err()
             .unwrap();
         assert!(err.to_string().contains("must be given together"));
     }
 
     #[test]
-    fn names_include_loopback_and_concrete_host_ip() {
-        let n = certificate_names("10.1.2.3");
-        for want in ["localhost", "127.0.0.1", "::1", "10.1.2.3"] {
+    fn names_include_loopback_host_and_extra_sans() {
+        let extra = extra_sans("openstream.home.arpa,192.168.9.9");
+        let n = certificate_names("10.1.2.3", &extra);
+        for want in [
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "10.1.2.3",
+            "192.168.9.9",
+            "openstream.home.arpa",
+        ] {
             assert!(n.iter().any(|x| x == want), "missing {want}");
         }
-        assert!(!certificate_names("[::]").iter().any(|x| x == "::"));
+        // Wildcard bind addresses are never identities.
+        assert!(!certificate_names("[::]", &[]).iter().any(|x| x == "::"));
+        assert!(!certificate_names("0.0.0.0", &[])
+            .iter()
+            .any(|x| x == "0.0.0.0"));
+    }
+
+    #[test]
+    fn extra_sans_are_validated_and_normalised() {
+        assert_eq!(parse_extra_sans("").unwrap(), "");
+        assert_eq!(
+            parse_extra_sans(" 192.168.1.1 , NAS.Home ").unwrap(),
+            "192.168.1.1,nas.home"
+        );
+        assert!(parse_extra_sans("192.168.1.1,").is_err());
+        assert!(parse_extra_sans("bad name").is_err());
+        assert!(parse_extra_sans("http://x").is_err());
+    }
+
+    #[test]
+    fn coverage_is_unknown_without_a_record() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        assert_eq!(generated_cert_covers(d, "localhost"), None);
+        load_or_create("", "", d, "localhost", &[]).unwrap();
+        assert_eq!(generated_cert_covers(d, "localhost"), Some(true));
+        assert_eq!(generated_cert_covers(d, "192.168.77.77"), Some(false));
+    }
+
+    #[test]
+    fn ensure_generated_cert_refuses_to_trust_an_uncovered_host() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        let first = ensure_generated_cert(d, "localhost", &[]).unwrap();
+        assert!(first.exists());
+        let stamp = std::fs::metadata(&first).unwrap().modified().unwrap();
+        let again = ensure_generated_cert(d, "localhost", &[]).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(
+            stamp,
+            std::fs::metadata(&again).unwrap().modified().unwrap(),
+            "an existing covering certificate must not be rewritten"
+        );
+
+        let err = ensure_generated_cert(d, "10.9.8.7", &[]).unwrap_err();
+        assert!(err.to_string().contains("does not cover"), "{err}");
+    }
+
+    #[test]
+    fn ensure_generated_cert_recovers_a_broken_pair() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        let first = ensure_generated_cert(d, "localhost", &[]).unwrap();
+        std::fs::write(dir.path().join("tls/key.pem"), "broken").unwrap();
+        let again = ensure_generated_cert(d, "localhost", &[]).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(generated_cert_covers(d, "localhost"), Some(true));
+    }
+
+    #[test]
+    fn regenerate_replaces_the_recorded_identities() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        ensure_generated_cert(d, "localhost", &[]).unwrap();
+        regenerate(d, "10.1.2.3", &extra_sans("nas.home")).unwrap();
+        assert_eq!(generated_cert_covers(d, "10.1.2.3"), Some(true));
+        assert_eq!(generated_cert_covers(d, "nas.home"), Some(true));
+    }
+
+    #[test]
+    fn identity_is_stable_and_drives_the_nss_nickname() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        load_or_create("", "", d, "localhost", &[]).unwrap();
+        let cert = dir.path().join("tls/cert.pem");
+        let one = identity(&cert).unwrap();
+        let two = identity(&cert).unwrap();
+        assert_eq!(one, two);
+        assert_eq!(one.sha256.split(':').count(), 32);
+        assert_eq!(one.sha1.len(), 40);
+        assert!(one.nickname().starts_with("OpenStream TV "));
     }
 
     #[test]
     fn macos_trust_targets_the_login_keychain_and_stays_reversible() {
         let home = Path::new("/Users/example");
         let cert = Path::new("/data/tls/cert.pem");
-        let trust = trust_command(TrustOs::Macos, cert, home);
-        assert_eq!(trust.program, "security");
-        assert_eq!(trust.args[0], "add-trusted-cert");
-        assert!(trust.args.contains(&"-r".to_string()));
-        assert!(trust
+        let id = CertIdentity {
+            sha256: "AA:BB".into(),
+            sha1: "CC".into(),
+        };
+        let trust = trust_commands(TrustOs::Macos, cert, &id, home);
+        assert_eq!(trust.len(), 1);
+        assert_eq!(trust[0].program, "security");
+        assert_eq!(trust[0].args[0], "add-trusted-cert");
+        assert!(trust[0].args.contains(&"-r".to_string()));
+        assert!(trust[0]
             .args
             .contains(&"/Users/example/Library/Keychains/login.keychain-db".to_string()));
-        assert_eq!(trust.args.last().unwrap(), "/data/tls/cert.pem");
+        assert_eq!(trust[0].args.last().unwrap(), "/data/tls/cert.pem");
 
-        let untrust = untrust_command(TrustOs::Macos, cert, home);
-        assert_eq!(untrust.program, "security");
-        assert_eq!(untrust.args, vec!["remove-trusted-cert", "/data/tls/cert.pem"]);
+        let untrust = untrust_commands(TrustOs::Macos, cert, &id, home);
+        assert_eq!(untrust.len(), 1);
+        assert_eq!(untrust[0].program, "security");
+        assert_eq!(untrust[0].args, vec!["remove-trusted-cert", "/data/tls/cert.pem"]);
     }
 
     #[test]
-    fn windows_trust_uses_the_user_root_store() {
-        let trust = trust_command(
+    fn windows_trust_uses_the_user_root_store_and_thumbprint() {
+        let id = CertIdentity {
+            sha256: "AA".into(),
+            sha1: "DEADBEEF".into(),
+        };
+        let trust = trust_commands(
             TrustOs::Windows,
             Path::new(r"C:\data\tls\cert.pem"),
+            &id,
             Path::new(r"C:\Users\example"),
         );
-        assert_eq!(trust.program, "certutil");
-        assert_eq!(trust.args[0], "-addstore");
-        assert!(trust.args.contains(&"-user".to_string()));
-        assert!(trust.args.contains(&"Root".to_string()));
-        assert_eq!(trust.args.last().unwrap(), r"C:\data\tls\cert.pem");
+        assert_eq!(trust.len(), 1);
+        assert_eq!(trust[0].program, "certutil");
+        assert_eq!(trust[0].args[0], "-addstore");
+        assert!(trust[0].args.contains(&"-user".to_string()));
+        assert!(trust[0].args.contains(&"Root".to_string()));
+        assert_eq!(trust[0].args.last().unwrap(), r"C:\data\tls\cert.pem");
+
+        let untrust = untrust_commands(TrustOs::Windows, Path::new("x"), &id, Path::new("y"));
+        assert!(untrust[0].args.contains(&"DEADBEEF".to_string()));
     }
 
     #[test]
-    fn linux_trust_uses_the_per_user_nss_database_by_name() {
-        let home = Path::new("/home/example");
-        let trust = trust_command(TrustOs::Linux, Path::new("/d/tls/cert.pem"), home);
-        assert_eq!(trust.program, "certutil");
-        assert!(trust.args.contains(&"sql:/home/example/.pki/nssdb".to_string()));
-        assert!(trust.args.contains(&"-n".to_string()));
-        assert!(trust.args.contains(&CERT_COMMON_NAME.to_string()));
-        assert_eq!(trust.args.last().unwrap(), "/d/tls/cert.pem");
+    fn linux_trust_covers_chromium_and_each_firefox_profile() {
+        let home = tempfile::tempdir().unwrap();
+        let home_path = home.path();
+        std::fs::create_dir_all(home_path.join(".pki/nssdb")).unwrap();
+        for profile in ["a.default", "b.dev"] {
+            let dir = home_path.join(".mozilla/firefox").join(profile);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("cert9.db"), b"").unwrap();
+        }
+        let id = CertIdentity {
+            sha256: "ABCD:EF".into(),
+            sha1: "FF".into(),
+        };
+        let dbs = linux_nss_dbs(home_path);
+        assert!(dbs.contains(&home_path.join(".pki/nssdb")));
+        assert!(dbs.contains(&home_path.join(".mozilla/firefox/a.default")));
+        assert!(dbs.contains(&home_path.join(".mozilla/firefox/b.dev")));
 
-        let untrust = untrust_command(TrustOs::Linux, Path::new("/d/tls/cert.pem"), home);
-        assert_eq!(untrust.args[0], "-d");
-        assert!(untrust.args.contains(&"-D".to_string()));
-        assert!(untrust.args.contains(&CERT_COMMON_NAME.to_string()));
+        let trust = trust_commands(TrustOs::Linux, Path::new("/d/cert.pem"), &id, home_path);
+        assert_eq!(trust.len(), dbs.len());
+        for spec in &trust {
+            assert!(spec.args.contains(&id.nickname()));
+        }
+        let untrust = untrust_commands(TrustOs::Linux, Path::new("/d/cert.pem"), &id, home_path);
+        assert_eq!(untrust.len(), dbs.len());
+        for spec in &untrust {
+            assert!(spec.args.contains(&"-D".to_string()));
+        }
     }
 
     #[test]
-    fn ensure_generated_cert_creates_once_and_reuses() {
-        let dir = data_dir();
-        let d = dir.path().to_str().unwrap();
-        let first = ensure_generated_cert(d, "localhost").unwrap();
-        assert!(first.exists());
-        let stamp = std::fs::metadata(&first).unwrap().modified().unwrap();
-        let second = ensure_generated_cert(d, "localhost").unwrap();
-        assert_eq!(first, second);
-        let again = std::fs::metadata(&second).unwrap().modified().unwrap();
-        assert_eq!(stamp, again, "an existing certificate must not be rewritten");
+    fn chromium_db_falls_back_to_the_new_default() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(
+            chromium_nss_db(home.path()),
+            home.path().join(".local/share/pki/nssdb")
+        );
+        std::fs::create_dir_all(home.path().join(".pki/nssdb")).unwrap();
+        assert_eq!(chromium_nss_db(home.path()), home.path().join(".pki/nssdb"));
     }
 }
