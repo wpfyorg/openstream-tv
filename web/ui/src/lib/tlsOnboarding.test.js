@@ -96,3 +96,31 @@ test("TLS disabled without external termination reports off", () => {
   assert.equal(card.mode, "off");
   assert.equal(card.httpsUrl, null);
 });
+
+test("TLS off on localhost keeps the loopback exception", () => {
+  const card = deriveTlsOnboarding(loc("http://localhost:5001"), {}, tlsOff);
+  assert.equal(card.mode, "off");
+  assert.equal(card.loopback, true);
+});
+
+test("HTTP access to the configured public host uses its HTTPS origin", () => {
+  const status = { publicOrigin: "https://tv.example.com" };
+  const card = deriveTlsOnboarding(loc("http://tv.example.com"), status, tlsOn);
+  assert.equal(card.mode, "external");
+  assert.equal(card.httpsUrl, "https://tv.example.com");
+  assert.equal(card.showTrust, false);
+  assert.equal(card.showDownload, false);
+});
+
+test("HTTP access to a host with a custom public port uses the public origin", () => {
+  const status = { publicOrigin: "https://tv.example.com:8443" };
+  const card = deriveTlsOnboarding(loc("http://tv.example.com"), status, tlsOn);
+  assert.equal(card.httpsUrl, "https://tv.example.com:8443");
+});
+
+test("IPv6 public hosts match without bracket confusion", () => {
+  const status = { publicOrigin: "https://[2001:db8::1]" };
+  const card = deriveTlsOnboarding(loc("http://[2001:db8::1]"), status, tlsOn);
+  assert.equal(card.mode, "external");
+  assert.equal(card.httpsUrl, "https://[2001:db8::1]");
+});

@@ -6,15 +6,49 @@
 // running listener serves). Reuse this instead of building URLs from
 // location.hostname: behind Cloudflare Tunnel or an HTTPS reverse proxy that
 // would append the internal TLS port, which is not reachable externally.
+function normalizedHost(name) {
+  return (name || "").replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+function tryUrl(value) {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 export function deriveTlsOnboarding(loc, status, tlsInfo) {
   const publicOrigin = status?.publicOrigin || null;
+  const publicUrl = publicOrigin ? tryUrl(publicOrigin) : null;
   const tlsPort = tlsInfo?.tlsPort ?? null;
-  const external = !!publicOrigin && loc.origin === publicOrigin;
+  const loopback = ["localhost", "127.0.0.1", "::1"].includes(normalizedHost(loc.hostname));
 
-  if (external) {
-    // The browser is already on the trusted external HTTPS origin. Never send
-    // it to the backend TLS port, and never ask it to trust the backend cert.
-    return { mode: "external", httpsUrl: loc.origin, showTrust: false, showDownload: false };
+  // Exact external origin: the browser is already on the trusted HTTPS URL.
+  if (publicUrl && loc.origin === publicUrl.origin) {
+    return {
+      mode: "external",
+      httpsUrl: publicUrl.origin,
+      showTrust: false,
+      showDownload: false,
+      loopback,
+    };
+  }
+
+  // HTTP access to the configured public host: point at its HTTPS origin
+  // rather than the backend TLS port.
+  if (
+    publicUrl &&
+    loc.protocol === "http:" &&
+    normalizedHost(loc.hostname) === normalizedHost(publicUrl.hostname)
+  ) {
+    return {
+      mode: "external",
+      httpsUrl: publicUrl.origin,
+      showTrust: false,
+      showDownload: false,
+      loopback,
+    };
   }
 
   if (loc.protocol === "https:") {
@@ -28,15 +62,14 @@ export function deriveTlsOnboarding(loc, status, tlsInfo) {
       httpsUrl: loc.origin,
       showTrust: direct,
       showDownload: direct,
+      loopback,
     };
   }
 
   if (!tlsInfo?.tls || !tlsPort) {
-    return { mode: "off", httpsUrl: null, showTrust: false, showDownload: false };
+    return { mode: "off", httpsUrl: null, showTrust: false, showDownload: false, loopback };
   }
 
-  const host = (loc.hostname || "").replace(/^\[|\]$/g, "");
-  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
   const url = new URL(loc.origin);
   url.protocol = "https:";
   url.port = String(tlsPort);
@@ -46,5 +79,6 @@ export function deriveTlsOnboarding(loc, status, tlsInfo) {
     // localhost HTTP is already a secure context; it needs no certificate.
     showTrust: !loopback,
     showDownload: !loopback,
+    loopback,
   };
 }

@@ -318,14 +318,18 @@
             {/if}
           {:else if tlsCard.mode === "off"}
             <h2>HTTPS is off</h2>
-            <p class="muted">Start the server with <code>ost serve --tls</code> to serve the app over HTTPS, which protected playback in a browser needs.</p>
+            {#if tlsCard.loopback}
+              <p class="muted">localhost HTTP is already a secure context for protected playback. Start the server with <code>ost serve --tls</code> only when other devices need HTTPS.</p>
+            {:else}
+              <p class="muted">Start the server with <code>ost serve --tls</code> to serve the app over HTTPS, which protected playback in a browser needs.</p>
+            {/if}
           {:else}
             <h2>{tlsCard.mode === "localhost-http" ? "HTTPS is optional on this device" : "HTTPS is available"}</h2>
             <CopyField label="HTTPS address" value={tlsCard.httpsUrl} />
             {#if tlsCard.mode === "localhost-http"}
               <p class="muted">localhost over HTTP is already a secure context, so this HTTPS address is optional.</p>
             {:else}
-              <p class="muted">The server uses a self-signed certificate, so a viewing device will warn until you trust it.</p>
+              <p class="muted">The server presents its own certificate. A viewing device must trust it before protected playback works over HTTPS.</p>
             {/if}
             {#if tlsInfo.fingerprint && tlsCard.showDownload}
               <CopyField label="Certificate SHA-256 fingerprint" value={tlsInfo.fingerprint} />

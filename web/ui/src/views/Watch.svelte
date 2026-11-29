@@ -30,7 +30,7 @@
   let tlsInfo = $state(null);
   // Proxy-aware HTTPS address for the insecure-context message. External
   // HTTPS keeps its own origin; never substitute the internal TLS port.
-  const secureUrl = $derived(deriveTlsOnboarding(location, null, tlsInfo).httpsUrl);
+  const secureUrl = $derived(deriveTlsOnboarding(location, tlsInfo, tlsInfo).httpsUrl);
   let channel = $state(null);
   let allChannels = $state([]);
   let guide = $state([]);
