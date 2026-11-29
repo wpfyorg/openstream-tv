@@ -26,6 +26,8 @@ services:
     ports:
       - "5001:5001"
       - "5443:5443"
+    environment:
+      - OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip>
     volumes:
       - openstream-data:/app/.openstream-tv
 
@@ -55,7 +57,7 @@ docker compose logs --tail 50 openstream
 
 **Expected result:** `docker compose ps` shows a running `openstream` service. Open `http://localhost:5001/` on the host, or `https://<docker-host-ip>:5443/` from a trusted network device. A warning about the generated self-signed certificate is expected on the other device until it trusts the certificate.
 
-The generated certificate covers the container's own interfaces, not the host IP a browser uses to reach it; add that address with `OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip>` (as an `environment:` entry) before first start. To trust it on another device, export the **public** certificate with `ost tls export` inside the container, copy **only** `openstream.crt` (never `key.pem`) to the device, and run `ost tls trust --cert openstream.crt` there or import the file into its trust store; a plain `ost tls trust` on the device would trust the device's own certificate. The certificate lives in the `openstream-data` volume and persists across recreation.
+The generated certificate covers the container's own interfaces, not the host IP a browser uses to reach it; add that address with `OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip>` (as the `environment:` entry above) before first start. To trust it on another device, export the **public** certificate with `ost tls export` inside the container, copy **only** `openstream.crt` (never `key.pem`) to the device, and run `ost tls trust --cert openstream.crt` there or import the file into its trust store; a plain `ost tls trust` on the device would trust the device's own certificate. The certificate lives in the `openstream-data` volume and persists across recreation. Adding the variable after first start does not change the existing certificate: regenerate it with `docker compose exec openstream ost tls regenerate --host <docker-host-ip> --yes`, restart the service, and re-export and re-trust the new public certificate on each device.
 
 ---
 

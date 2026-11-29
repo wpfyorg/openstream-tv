@@ -374,21 +374,27 @@ fn generate_self_signed(cert_path: &Path, key_path: &Path, names: &[String]) -> 
     if let Some(dir) = cert_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    write_private(key_path, key_pair.serialize_pem().as_bytes())?;
-    write_private(cert_path, cert.pem().as_bytes())?;
-    // Record the identities so later commands can check coverage without
-    // parsing the certificate. Written after the pair, so a missing record
-    // means "unknown", never "trusted".
-    if let Some(dir) = cert_path.parent() {
-        write_private(&dir.join(NAMES_FILE), names.join("\n").as_bytes())?;
-    }
+    let dir = cert_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let names_path = dir.join(NAMES_FILE);
+    let key_pem = key_pair.serialize_pem();
+    let cert_pem = cert.pem();
+    let names_text = names.join("\n");
+    // Publish key, certificate and identity record as one set so a failure
+    // never leaves a new key beside an old certificate (or stale identities).
+    write_artifacts(&[
+        (key_path, key_pem.as_bytes()),
+        (cert_path, cert_pem.as_bytes()),
+        (&names_path, names_text.as_bytes()),
+    ])?;
     Ok(())
 }
 
-/// Writes via a temp file + rename; mode 0600 on unix.
-fn write_private(path: &Path, data: &[u8]) -> anyhow::Result<()> {
+/// Writes one file with 0600 permissions and fsyncs it, without renaming.
+fn write_private_at(path: &Path, data: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
-    let tmp = path.with_extension("pem.tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -396,10 +402,86 @@ fn write_private(path: &Path, data: &[u8]) -> anyhow::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut f = opts.open(&tmp)?;
+    let mut f = opts.open(path)?;
     f.write_all(data)?;
     f.sync_all()?;
-    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn staged_path(target: &Path, tag: &str) -> PathBuf {
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    target.with_file_name(format!(".{name}.{tag}.{}", std::process::id()))
+}
+
+/// Publishes every `(target, bytes)` as one set: each new file is staged and
+/// synced first, the previous files are moved aside, then the staged files are
+/// renamed into place. Any failure restores the previous set, so a replacement
+/// never leaves a mismatched key, certificate or identity record.
+fn write_artifacts(items: &[(&Path, &[u8])]) -> anyhow::Result<()> {
+    let count = items.len();
+    let mut targets: Vec<PathBuf> = Vec::with_capacity(count);
+    let mut temps: Vec<PathBuf> = Vec::with_capacity(count);
+    let mut backups: Vec<PathBuf> = Vec::with_capacity(count);
+    let mut had_old = vec![false; count];
+
+    for (target, bytes) in items {
+        let temp = staged_path(target, "new");
+        if let Err(e) = write_private_at(&temp, bytes) {
+            for t in &temps {
+                let _ = std::fs::remove_file(t);
+            }
+            return Err(e).map_err(|e| anyhow::anyhow!("staging {}: {e}", target.display()));
+        }
+        temps.push(temp);
+        backups.push(staged_path(target, "bak"));
+        targets.push((*target).to_path_buf());
+    }
+
+    for i in 0..count {
+        if targets[i].exists() {
+            if let Err(e) = std::fs::rename(&targets[i], &backups[i]) {
+                for j in 0..i {
+                    if had_old[j] {
+                        let _ = std::fs::rename(&backups[j], &targets[j]);
+                    }
+                }
+                for t in &temps {
+                    let _ = std::fs::remove_file(t);
+                }
+                return Err(anyhow::anyhow!(
+                    "backing up {}: {e}",
+                    targets[i].display()
+                ));
+            }
+            had_old[i] = true;
+        }
+    }
+
+    for (published, target) in targets.iter().enumerate() {
+        if let Err(e) = std::fs::rename(&temps[published], target) {
+            for done in &targets[..published] {
+                let _ = std::fs::remove_file(done);
+            }
+            for (i, target) in targets.iter().enumerate() {
+                if had_old[i] {
+                    let _ = std::fs::rename(&backups[i], target);
+                }
+            }
+            for t in temps.iter().skip(published) {
+                let _ = std::fs::remove_file(t);
+            }
+            return Err(anyhow::anyhow!("publishing {}: {e}", target.display()));
+        }
+    }
+
+    for i in 0..count {
+        if had_old[i] {
+            let _ = std::fs::remove_file(&backups[i]);
+        }
+    }
     Ok(())
 }
 
@@ -643,6 +725,30 @@ impl CommandSpec {
             bail!("`{}` exited with {status}", self.program);
         }
         Ok(())
+    }
+
+    /// Like [`run`], but captures stderr so callers can classify a failure
+    /// (for example, a certificate that is absent from one store during
+    /// removal) and keep going through the remaining stores.
+    pub fn run_captured(&self) -> anyhow::Result<()> {
+        let output = std::process::Command::new(&self.program)
+            .args(&self.args)
+            .output()
+            .with_context(|| {
+                format!(
+                    "running `{}` (not found, or its package is not installed)",
+                    self.program
+                )
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if stderr.is_empty() {
+            bail!("`{}` exited with {}", self.program, output.status);
+        }
+        bail!("`{}` exited with {}: {stderr}", self.program, output.status);
     }
 }
 
@@ -1052,6 +1158,35 @@ mod tests {
         for name in ["br-lan", "eth0", "en0", "wlan0", "lan"] {
             assert!(!is_tunnel_like_interface(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_failed_regeneration_preserves_the_existing_certificate() {
+        let dir = data_dir();
+        let d = dir.path().to_str().unwrap();
+        ensure_generated_cert(d, "localhost", &[]).unwrap();
+        let tls_dir = dir.path().join("tls");
+        let cert = tls_dir.join("cert.pem");
+        let key = tls_dir.join("key.pem");
+        let before_cert = std::fs::read(&cert).unwrap();
+        let before_key = std::fs::read(&key).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&tls_dir).unwrap().permissions();
+            perms.set_mode(0o500);
+            std::fs::set_permissions(&tls_dir, perms).unwrap();
+            assert!(
+                regenerate(d, "localhost", &[]).is_err(),
+                "staging into a read-only directory must fail"
+            );
+            let mut perms = std::fs::metadata(&tls_dir).unwrap().permissions();
+            perms.set_mode(0o700);
+            std::fs::set_permissions(&tls_dir, perms).unwrap();
+        }
+        assert_eq!(std::fs::read(&cert).unwrap(), before_cert);
+        assert_eq!(std::fs::read(&key).unwrap(), before_key);
+        assert_eq!(generated_cert_covers(d, "localhost"), Some(true));
     }
 
     #[test]

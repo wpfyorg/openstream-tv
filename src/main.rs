@@ -597,14 +597,25 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
         &id,
         std::path::Path::new(&home),
     );
+    let mut updated = 0;
+    let mut failures = Vec::new();
     for spec in &specs {
         println!("Running: {} {}", spec.program, spec.args.join(" "));
-        spec.run()?;
+        match spec.run() {
+            Ok(()) => updated += 1,
+            Err(e) => failures.push(e.to_string()),
+        }
     }
-    println!(
-        "Trusted in {} store(s). Restart the browser to clear the warning.",
-        specs.len()
-    );
+    if !failures.is_empty() {
+        if updated == 0 {
+            anyhow::bail!("no certificate store could be updated: {}", failures.join("; "));
+        }
+        eprintln!(
+            "Warning: some stores were not updated: {}",
+            failures.join("; ")
+        );
+    }
+    println!("Trusted in {updated} store(s). Restart the browser to clear the warning.");
     Ok(())
 }
 
@@ -623,15 +634,40 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
     let id = tls::identity(&cert_path)?;
     println!("Removing trust for {} ({})", cert_path.display(), id.sha256);
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot find your home directory"))?;
-    for spec in tls::untrust_commands(
+    let specs = tls::untrust_commands(
         tls::TrustOs::current(),
         &cert_path,
         &id,
         std::path::Path::new(&home),
-    ) {
-        spec.run()?;
+    );
+    let mut removed = 0;
+    let mut failures = Vec::new();
+    for spec in &specs {
+        match spec.run_captured() {
+            Ok(()) => removed += 1,
+            Err(e) => {
+                let text = e.to_string().to_ascii_lowercase();
+                // An absent certificate is already "not trusted".
+                if text.contains("not found")
+                    || text.contains("no certificate")
+                    || text.contains("bad database")
+                {
+                    removed += 1;
+                } else {
+                    failures.push(e.to_string());
+                }
+            }
+        }
     }
-    println!("Removed the trust setting. The certificate and key files were left in place.");
+    if !failures.is_empty() {
+        anyhow::bail!(
+            "could not remove trust from every store: {}",
+            failures.join("; ")
+        );
+    }
+    println!(
+        "Removed the trust setting from {removed} store(s). The certificate and key files were left in place."
+    );
     Ok(())
 }
 
