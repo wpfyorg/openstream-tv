@@ -91,8 +91,10 @@ ost serve --host 0.0.0.0 --tls
 | Where to open it | URL |
 | :--- | :--- |
 | On this PC | `http://localhost:5001/` |
-| Other trusted LAN devices | `https://<this-PC-ip>:5443/` (run `ost tls trust` there, or accept the warning; `ipconfig` shows the address) |
+| Other trusted LAN devices | `https://<this-PC-ip>:5443/` (import the server certificate, below; `ipconfig` shows the address) |
 | IPTV players | The authenticated playlist URL printed by the installer; the guide URL prints below it when the guide is on |
+
+To silence the self-signed warning on another device, export the server's **public** certificate with `ost tls export --output openstream.crt`, copy **only** `openstream.crt` (never `key.pem`) to the device, then run `ost tls trust --cert openstream.crt` there or import the file into its trust store. Windows trust uses the current-user Root store. A plain `ost tls trust` on the device would trust the device's own certificate. The generated certificate is kept in the data directory under `tls\` and is reused across restarts.
 
 The `slim` build has no browser interface.
 

@@ -84,8 +84,10 @@ Enter the OTP when prompted. Fastway asks for its username and password. The adm
 | Where to open it | URL |
 | :--- | :--- |
 | On the server | `http://localhost:5001/` |
-| From a trusted LAN device | `https://<server-ip>:5443/` (run `ost tls trust` there, or accept the warning) |
+| From a trusted LAN device | `https://<server-ip>:5443/` (import the server certificate, below) |
 | IPTV clients | The HTTP playlist on port `5001` |
+
+To silence the self-signed warning on another device, export the server's **public** certificate with `ost tls export --output openstream.crt`, copy **only** `openstream.crt` (never `key.pem`) to the device, then run `ost tls trust --cert openstream.crt` there or import the file into its trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The generated certificate persists under `~/.openstream-tv/tls/` and is reused across restarts.
 
 The `slim` build has no browser interface.
 

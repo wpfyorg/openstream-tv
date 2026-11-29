@@ -53,7 +53,9 @@ docker compose ps
 docker compose logs --tail 50 openstream
 ```
 
-**Expected result:** `docker compose ps` shows a running `openstream` service. Open `http://localhost:5001/` on the host, or `https://<docker-host-ip>:5443/` from a trusted network device. A warning about the generated self-signed certificate is expected on the other device.
+**Expected result:** `docker compose ps` shows a running `openstream` service. Open `http://localhost:5001/` on the host, or `https://<docker-host-ip>:5443/` from a trusted network device. A warning about the generated self-signed certificate is expected on the other device until it trusts the certificate.
+
+The generated certificate covers the container's own interfaces, not the host IP a browser uses to reach it; add that address with `OPENSTREAM_TLS_EXTRA_SANS=<docker-host-ip>` (as an `environment:` entry) before first start. To trust it on another device, export the **public** certificate with `ost tls export` inside the container, copy **only** `openstream.crt` (never `key.pem`) to the device, and run `ost tls trust --cert openstream.crt` there or import the file into its trust store; a plain `ost tls trust` on the device would trust the device's own certificate. The certificate lives in the `openstream-data` volume and persists across recreation.
 
 ---
 

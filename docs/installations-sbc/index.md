@@ -54,8 +54,10 @@ Then confirm the server answers:
 
 | Build | Check |
 | :--- | :--- |
-| **full** | Open `https://<sbc-lan-address>:5443/` from another device on the trusted network |
+| **full** | Open `https://<sbc-lan-address>:5443/` from another device on the trusted network, after importing the server certificate below |
 | **slim** | Request the playlist URL the server printed: `curl -s -o /dev/null -w '%{http_code}\n' http://<sbc-lan-address>:5001/k/<key>/playlist.m3u` should print `200` |
+
+The certificate covers the SBC's LAN interfaces (not a WAN address). On the SBC run `ost tls export --output openstream.crt`, copy **only** `openstream.crt` (never `key.pem`) to the viewing device, then run `ost tls trust --cert openstream.crt` there or import the file into its trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The certificate persists in the data directory under `tls/` and is reused across restarts.
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |

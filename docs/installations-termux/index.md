@@ -58,6 +58,8 @@ Keep Termux open while the foreground server runs.
 | On the phone | `http://localhost:5001/` |
 | Another trusted device | `https://<phone-lan-address>:5443/` |
 
+To reach it from another device, export the phone's **public** certificate with `ost tls export --output openstream.crt`, copy **only** `openstream.crt` (never `key.pem`) to that device, then run `ost tls trust --cert openstream.crt` there or import the file into its trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The generated certificate persists in the data directory under `tls/` and is reused across restarts.
+
 > [!NOTE]
 > Android may restrict background processes or network access when the app is idle.
 

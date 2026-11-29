@@ -763,10 +763,10 @@ ob_trust_certificate() {
     if "$ob_bin" tls trust --host "${public_host:-localhost}" >/dev/null 2>&1; then
       ui_ok "Certificate trusted for this device"
     else
-      ui_warn "Could not trust the certificate; run 'ost tls trust' later"
+      ui_warn "Could not trust the certificate automatically; run 'ost tls trust' or 'ost tls regenerate'"
     fi
   else
-    ui_note "Skipped; run 'ost tls trust' later to remove the browser warning."
+    ui_note "Skipped; other devices can import it after 'ost tls export'."
   fi
 }
 

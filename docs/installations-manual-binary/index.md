@@ -69,7 +69,7 @@ install -m 0755 "$asset" "$HOME/.local/bin/ost"
 "$HOME/.local/bin/ost" serve --host 127.0.0.1 --tls
 ```
 
-Choose an admin password and complete the OTP prompts for your own JioTV account, then open `http://localhost:5001/` on that machine (localhost is already a secure context). From another device, read [network configuration](../configuration-network-security/index.md) before changing the bind address; that device uses `https://<this-machine-ip>:5443/` and should run `ost tls trust` once. The server also listens on HTTP port 5001 for IPTV clients.
+Choose an admin password and complete the OTP prompts for your own JioTV account, then open `http://localhost:5001/` on that machine (localhost is already a secure context). From another device, read [network configuration](../configuration-network-security/index.md) before changing the bind address; that device uses `https://<this-machine-ip>:5443/` and imports the server's public certificate: run `ost tls export --output openstream.crt` on the server, copy **only** `openstream.crt` (never `key.pem`) to the device, then run `ost tls trust --cert openstream.crt` there or import it into the device's trust store. A plain `ost tls trust` on the device would trust the device's own certificate. The server also listens on HTTP port 5001 for IPTV clients.
 
 A **slim** binary serves no browser interface, so nothing opens on 5443. Verify it with the playlist URL it prints at startup instead — `curl -s -o /dev/null -w '%{http_code}\n' <playlist URL>` should print `200` — and give that URL to your IPTV client.
 

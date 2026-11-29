@@ -59,6 +59,8 @@ Save, start with `ost --config ./openstream.toml serve`, then open `http://local
 | `disable_url_encryption` | `JIOTV_DISABLE_URL_ENCRYPTION`, `OPENSTREAM_DISABLE_URL_ENCRYPTION` | `false` | Boolean. Disable encryption of local proxy parameters. Leave false. |
 | `proxy` | `JIOTV_PROXY`, `OPENSTREAM_PROXY` | `""` | Optional outgoing proxy URL. |
 | `public_origin` | `OPENSTREAM_PUBLIC_ORIGIN`, `JIOTV_PUBLIC_ORIGIN` | `""` | Trusted external HTTPS origin (for example `https://tv.example.com`). Must have no path, credentials, query or fragment. Used when the request's Host matches. LAN HTTP and direct TLS remain unchanged. |
+| `redirect_http_to_https` | `OPENSTREAM_REDIRECT_HTTP_TO_HTTPS` | `false` | Boolean. Redirect non-localhost browser navigations from the HTTP port to HTTPS. Off by default so an untrusted certificate never locks a device out of the HTTP onboarding page. Localhost and a configured `public_origin` are never redirected; IPTV, API and stream endpoints are never redirected. |
+| `tls_extra_sans` | `OPENSTREAM_TLS_EXTRA_SANS` | `""` | Comma-separated extra IPs/DNS names for the generated certificate, for example `192.168.1.1,openstream.home.arpa` (a Docker host IP). Applied when the certificate is generated or regenerated; a malformed entry is a configuration error. |
 | `path_prefix` | `JIOTV_PATH_PREFIX`, `OPENSTREAM_PATH_PREFIX` | `""` | Directory for OpenStream TV state. Empty uses the runtime's resolved default. |
 | `log_path` | `JIOTV_LOG_PATH`, `OPENSTREAM_LOG_PATH` | `""` | Reserved in this build; do not rely on file logging. |
 | `log_to_stdout` | `JIOTV_LOG_TO_STDOUT`, `OPENSTREAM_LOG_TO_STDOUT` | `true` | Boolean. Emit logs to process output. |
