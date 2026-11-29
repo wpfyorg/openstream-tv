@@ -1,0 +1,7 @@
+# CodeRabbit configuration.
+# Pause automatic reviews after the first reviewed commit so later pushes do not
+# start another review. Each push then waits for a manual trigger: click
+# "Resume reviews" in CodeRabbit's pause comment, or comment `@coderabbitai review`.
+reviews:
+  auto_review:
+    auto_pause_after_reviewed_commits: 1
