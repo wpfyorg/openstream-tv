@@ -1011,6 +1011,7 @@ mod tests {
             unlock_limiter: std::sync::Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         });
         let resp = web_epg_handler(Path(("pb_ch1".into(), "0".into())), State(state)).await;
         assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
@@ -1091,6 +1092,7 @@ mod tests {
             unlock_limiter: std::sync::Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         });
 
         let resp = web_epg_handler(Path(("vzy_1".into(), "0".into())), State(state)).await;
@@ -1214,6 +1216,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 

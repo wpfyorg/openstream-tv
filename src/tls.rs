@@ -667,6 +667,25 @@ pub fn identity(path: &Path) -> anyhow::Result<CertIdentity> {
     })
 }
 
+/// The public identity of a certificate held in memory.
+pub fn identity_from_pem(pem: &[u8]) -> anyhow::Result<CertIdentity> {
+    let der = cert_der_from_pem(pem)?;
+    Ok(CertIdentity {
+        sha256: fingerprint(&der),
+        sha1: sha1_thumbprint(&der),
+    })
+}
+
+/// The certificate actually loaded by the running HTTPS listener, captured at
+/// startup. The onboarding endpoints use it so they describe what clients are
+/// served, even when the files have since been regenerated.
+#[derive(Clone, Debug)]
+pub struct ServedTls {
+    pub pem: Vec<u8>,
+    pub identity: CertIdentity,
+    pub names: Option<Vec<String>>,
+}
+
 fn cert_der_from_file(path: &Path) -> anyhow::Result<Vec<u8>> {
     let der = CertificateDer::pem_file_iter(path)
         .with_context(|| format!("reading certificate {}", path.display()))?
@@ -674,6 +693,15 @@ fn cert_der_from_file(path: &Path) -> anyhow::Result<Vec<u8>> {
         .transpose()
         .with_context(|| format!("parsing certificate {}", path.display()))?
         .with_context(|| format!("no certificate in {}", path.display()))?;
+    Ok(der.as_ref().to_vec())
+}
+
+fn cert_der_from_pem(pem: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let der = CertificateDer::pem_slice_iter(pem)
+        .next()
+        .transpose()
+        .context("parsing certificate")?
+        .context("no certificate in PEM data")?;
     Ok(der.as_ref().to_vec())
 }
 

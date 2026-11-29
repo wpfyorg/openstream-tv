@@ -712,6 +712,11 @@ fn tls_info(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
         }
     }
     println!("https port   {} (default; see --tls-port)", tls::DEFAULT_TLS_PORT);
+    if generated {
+        println!(
+            "note         a running server keeps serving the certificate it loaded at startup; restart it after 'ost tls regenerate'"
+        );
+    }
     Ok(())
 }
 
@@ -741,6 +746,7 @@ fn tls_export(path_prefix: &str, cert: &str, output: &str, force: bool) -> anyho
     println!("Exported the public certificate to {}", out.display());
     println!("sha256 {}", id.sha256);
     println!("The private key is never exported.");
+    println!("A running server keeps serving the certificate it loaded until it restarts.");
     Ok(())
 }
 
@@ -924,6 +930,28 @@ async fn serve(
                 &args.host,
                 &tls::extra_sans(&cfg.tls_extra_sans),
             )?;
+        // Snapshot the certificate the listener will actually serve, so the
+        // onboarding endpoints do not drift if the files are regenerated
+        // before the next restart.
+        let served_cert_path = if args.tls_cert.is_empty() {
+            tls::generated_cert_path(&path_prefix)
+        } else {
+            std::path::PathBuf::from(&args.tls_cert)
+        };
+        if let Ok(pem) = std::fs::read(&served_cert_path) {
+            if let Ok(identity) = tls::identity_from_pem(&pem) {
+                let names = if args.tls_cert.is_empty() {
+                    tls::generated_cert_names(&path_prefix)
+                } else {
+                    None
+                };
+                let _ = state.served_tls.set(tls::ServedTls {
+                    pem,
+                    identity,
+                    names,
+                });
+            }
+        }
         let tls_listener =
             tokio::net::TcpListener::bind(format!("{}:{}", args.host, args.tls_port)).await?;
         let origin = format!("https://{}:{}", reachable_host(&args.host), args.tls_port);
@@ -1210,6 +1238,7 @@ fn build_app_state(
         unlock_limiter: Arc::new(unlock::AttemptLimiter::default()),
         listen: Default::default(),
         tunnel_origin: Default::default(),
+        served_tls: Default::default(),
     });
     // Adopt the provider + account this server starts with, then restore what
     // was learned for it (a fresh install writes the marker here).

@@ -38,10 +38,9 @@ use tower::Service;
 /// Serve the public certificate for onboarding. Never exposes the private key,
 /// and only the managed generated certificate is downloadable here.
 async fn tls_cert(State(state): State<Arc<AppState>>) -> Response {
-    let path = crate::tls::generated_cert_path(&state.path_prefix);
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => {
-            let mut resp = bytes.into_response();
+    match state.served_tls.get() {
+        Some(served) => {
+            let mut resp = served.pem.clone().into_response();
             resp.headers_mut().insert(
                 header::CONTENT_TYPE,
                 header::HeaderValue::from_static("application/x-pem-file"),
@@ -52,36 +51,35 @@ async fn tls_cert(State(state): State<Arc<AppState>>) -> Response {
             );
             resp
         }
-        Err(_) => (
+        None => (
             StatusCode::NOT_FOUND,
-            "no generated certificate; the configured certificate is not served here",
+            "HTTPS is not enabled on this server, or the certificate is not available",
         )
             .into_response(),
     }
 }
 
-/// Report HTTPS readiness for the onboarding panel. Public certificate details
-/// only; no key material and no authentication bypass.
+/// Report HTTPS readiness for the onboarding panel, describing the certificate
+/// the running listener actually serves. Public certificate details only; no
+/// key material and no authentication bypass.
 async fn tls_status(State(state): State<Arc<AppState>>) -> Response {
-    let generated = crate::tls::generated_cert_path(&state.path_prefix);
-    let fingerprint = crate::tls::identity(&generated).ok().map(|id| id.sha256);
-    let names = crate::tls::generated_cert_names(&state.path_prefix);
+    let served = state.served_tls.get();
     let (mut dns, mut ips) = (Vec::new(), Vec::new());
-    if let Some(names) = names {
+    if let Some(names) = served.and_then(|s| s.names.as_ref()) {
         for name in names {
             if name.parse::<std::net::IpAddr>().is_ok() {
-                ips.push(name);
+                ips.push(name.clone());
             } else {
-                dns.push(name);
+                dns.push(name.clone());
             }
         }
     }
     let ports = state.listen.get();
     axum::Json(serde_json::json!({
-        "tls": ports.and_then(|p| p.tls).is_some(),
+        "tls": served.is_some(),
         "httpPort": ports.map(|p| p.http),
         "tlsPort": ports.and_then(|p| p.tls),
-        "fingerprint": fingerprint,
+        "fingerprint": served.map(|s| s.identity.sha256.clone()),
         "dnsSans": dns,
         "ipSans": ips,
     }))
@@ -766,6 +764,7 @@ mod tests {
             unlock_limiter: Arc::new(crate::unlock::AttemptLimiter::default()),
             listen: Default::default(),
             tunnel_origin: Default::default(),
+            served_tls: Default::default(),
         })
     }
 
@@ -1579,6 +1578,14 @@ mod tests {
         let prefix = format!("{}/", dir.path().to_str().unwrap());
         Arc::get_mut(&mut state).unwrap().path_prefix = prefix.clone();
         crate::tls::load_or_create("", "", &prefix, "localhost", &[]).unwrap();
+        // The listener snapshots the certificate it will serve.
+        let pem = std::fs::read(crate::tls::generated_cert_path(&prefix)).unwrap();
+        let identity = crate::tls::identity_from_pem(&pem).unwrap();
+        let _ = state.served_tls.set(crate::tls::ServedTls {
+            pem: pem.clone(),
+            identity,
+            names: crate::tls::generated_cert_names(&prefix),
+        });
 
         let resp = request(
             state.clone(),
@@ -1612,5 +1619,55 @@ mod tests {
         let body = body_text(resp).await;
         assert!(body.contains(&expected_fp), "status fingerprint must match the file");
         assert!(!body.contains("PRIVATE"));
+    }
+
+    #[tokio::test]
+    async fn onboarding_describes_the_served_certificate_after_regeneration() {
+        let mut state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = format!("{}/", dir.path().to_str().unwrap());
+        Arc::get_mut(&mut state).unwrap().path_prefix = prefix.clone();
+        crate::tls::load_or_create("", "", &prefix, "localhost", &[]).unwrap();
+        let served_pem = std::fs::read(crate::tls::generated_cert_path(&prefix)).unwrap();
+        let served_id = crate::tls::identity_from_pem(&served_pem).unwrap();
+        let served_fp = served_id.sha256.clone();
+        let _ = state.served_tls.set(crate::tls::ServedTls {
+            pem: served_pem.clone(),
+            identity: served_id,
+            names: crate::tls::generated_cert_names(&prefix),
+        });
+
+        // Regenerate on disk; the running listener still serves the snapshot.
+        crate::tls::regenerate(&prefix, "localhost", &[]).unwrap();
+        let new_fp = crate::tls::identity(&crate::tls::generated_cert_path(&prefix))
+            .unwrap()
+            .sha256;
+        assert_ne!(served_fp, new_fp);
+
+        let resp = request(
+            state.clone(),
+            Request::builder()
+                .uri("/tls/cert.pem")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            body_text(resp).await,
+            String::from_utf8(served_pem).unwrap(),
+            "the download must be the served certificate, not the regenerated file"
+        );
+
+        let resp = request(
+            state,
+            Request::builder()
+                .uri("/tls/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let body = body_text(resp).await;
+        assert!(body.contains(&served_fp));
+        assert!(!body.contains(&new_fp));
     }
 }
