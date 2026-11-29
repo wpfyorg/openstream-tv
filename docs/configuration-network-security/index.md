@@ -24,6 +24,18 @@ Run `ost serve --tls` to add HTTPS on port **5443** while retaining the HTTP IPT
 
 OpenStream TV keeps **one persistent self-signed server certificate** — not a CA — in the data directory as `tls/cert.pem` with its private key `tls/key.pem`. It is reused across restarts and replaced only by `ost tls regenerate`, or when it is missing or unusable. The server loads the certificate at startup, so after `ost tls regenerate` restart it; the listener and the onboarding endpoints keep describing the certificate they loaded until then. On the server itself, `http://localhost:5001/` is already a secure context, so it stays on HTTP and needs no certificate.
 
+### Regenerating the certificate
+
+`ost tls regenerate` produces a new certificate identity and SHA-256 fingerprint. Trust in the previous certificate does not carry over:
+
+1. Restart OpenStream so the listener loads the replacement certificate.
+2. Export or download the new public certificate: `ost tls export --output openstream.crt`, or the **Download certificate** link on the HTTPS onboarding card.
+3. Verify its fingerprint independently with `ost tls info` over a trusted channel such as SSH.
+4. Trust the new certificate on every viewing device that relied on the old one: `ost tls trust --cert openstream.crt` where the `ost` binary is available, or import the file into that device's OS or browser trust store.
+5. Remove the previous trust entry where appropriate, for example in Keychain Access or with `ost tls untrust --cert` pointing at the previous certificate file if you still have it.
+
+Trusting a certificate is a one-time step for that specific certificate, not for the lifetime of the installation. A replacement certificate must be trusted again, and an old trust entry does not protect the new one.
+
 For another device, copy the server's **public** certificate there and trust it once. On the server run `ost tls export --output openstream.crt`, copy **only** `openstream.crt` (never `key.pem`) to the device, then run `ost tls trust --cert openstream.crt` on that device, or import the file into its OS or browser trust store. Running a plain `ost tls trust` on a different machine is wrong: it trusts that machine's own generated certificate, not the server's. `ost tls untrust` removes a trust entry matched by fingerprint and leaves the certificate and key files in place. Trust applies only where you install it; Android TV and some iOS/iPadOS setups cannot directly trust a self-signed server certificate, and clicking through a browser warning does not create a valid secure context. Where that matters, prefer a publicly trusted certificate (`--tls-cert`/`--tls-key`), a trusted hostname certificate with local DNS, a Cloudflare Tunnel, or an HTTPS-terminating reverse proxy. Never disable browser security.
 
 The certificate covers `localhost`, `127.0.0.1`, `::1`, the host name, the private IPv4 addresses of the LAN interfaces (including OpenWrt `br-lan`), unique-local IPv6, the concrete bind IP and any configured extras. Public/WAN addresses and wildcard binds (`0.0.0.0`, `::`) are excluded, and VPN/WAN-like interfaces (`ppp*`, `wg*`, `tun*`, `utun*`, `tap*`, `ipsec*`, `wwan*`, `rmnet*`, `tailscale*`) are skipped. Add more names with `tls_extra_sans` (`OPENSTREAM_TLS_EXTRA_SANS`), for example a Docker host IP; it applies on generate/regenerate.
