@@ -210,66 +210,115 @@ public final class MainActivity extends Activity {
         television = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION;
         if (television) { renderTv(); return; }
         selectedProvider = providerFromPrefs();
-        int inset = dp(television ? 32 : 24);
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS); scroll.setSmoothScrollingEnabled(true); LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(inset, dp(television ? 16 : 20), inset, dp(television ? 16 : 20)); root.setFocusableInTouchMode(!television); scroll.addView(root); scroll.setBackgroundColor(0xff101827); if (television) { root.setFocusable(false); scroll.setFocusable(false); }
-        addText(root, "Openstream TV Slim", television ? 28 : 28, 0xff43d9b0); status = addText(root, "Starting…", television ? 15 : 15, 0xffc5d0dd);
-        LinearLayout columns = new LinearLayout(this);
-        columns.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        root.addView(columns, spacedParams(0, 0));
-        LinearLayout left = column(); LinearLayout right = column();
-        if (television) {
-            LinearLayout.LayoutParams side = new LinearLayout.LayoutParams(0, -2, 1);
-            side.rightMargin = dp(12); columns.addView(left, side);
-            side = new LinearLayout.LayoutParams(0, -2, 1); side.leftMargin = dp(12); columns.addView(right, side);
-        } else { columns.addView(left); columns.addView(right); }
+        // Phone dashboard: one scrollable column of rounded cards. Android TV has
+        // its own layout in renderTv() and never reaches this branch.
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(PHONE_BG);
 
-        addText(left, "Server and provider", television ? 19 : 20, 0xffffffff);
-        service = button(left, "Start local server"); service.setOnClickListener(v -> toggleService());
-        bootPermission = button(left, "Enable auto-start"); bootPermission.setOnClickListener(v -> requestBootPermission());
-        adbSetupButton = button(left, "Setup startup permissions using ADB"); adbSetupButton.setOnClickListener(v -> runLocalAdbSetup());
-        shizukuButton = button(left, "Setup using Shizuku"); shizukuButton.setOnClickListener(v -> requestShizukuGrant());
-        disableAutostartButton = button(left, "Disable auto-start");
+        // Title and status are pinned above the scroll area so results from
+        // say() stay visible even when the login or config card is on screen.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(18), dp(22), dp(18), dp(6));
+        screen.addView(header);
+
+        TextView title = new TextView(this);
+        title.setText("Openstream TV Slim");
+        title.setTextColor(PHONE_ACCENT);
+        title.setTextSize(26);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        header.addView(title, spacedParams(0, 2));
+        status = new TextView(this);
+        status.setText("Starting...");
+        status.setTextColor(PHONE_MUTED);
+        status.setTextSize(14);
+        status.setLineSpacing(dp(2), 1f);
+        header.addView(status, spacedParams(0, 0));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        scroll.setSmoothScrollingEnabled(true);
+        scroll.setBackgroundColor(PHONE_BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(8), dp(18), dp(28));
+        root.setFocusableInTouchMode(true);
+        scroll.addView(root);
+        screen.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout serverCard = card(root);
+        cardTitle(serverCard, "Local server");
+        note(serverCard, "Start the server to use playlists, EPG and account login.");
+        service = button(serverCard, "Start local server"); service.setOnClickListener(v -> toggleService());
+        disableAutostartButton = button(serverCard, "Disable auto-start");
         disableAutostartButton.setOnClickListener(v -> {
             if (ServerService.setBootStartEnabled(this, false)) {
                 say("Auto-start disabled. The current server keeps running.");
                 refreshPermissionButtons();
             } else say("Could not save the auto-start setting.");
         });
-        addText(left, "Active provider", television ? 19 : 20, 0xffffffff);
-        addText(left, "Select a provider to switch channels or sign in.", television ? 13 : 13, 0xff91a0b3);
+        bootPermission = button(serverCard, "Enable auto-start"); bootPermission.setOnClickListener(v -> requestBootPermission());
+        adbSetupButton = button(serverCard, "Setup startup permissions using ADB"); adbSetupButton.setOnClickListener(v -> runLocalAdbSetup());
+        shizukuButton = button(serverCard, "Setup using Shizuku"); shizukuButton.setOnClickListener(v -> requestShizukuGrant());
+
+        LinearLayout providerCard = card(root);
+        cardTitle(providerCard, "Active provider");
+        note(providerCard, "Select a provider to switch channels or sign in.");
+        // A two-column grid keeps all seven providers compact on a phone screen.
+        LinearLayout providerRow = null;
         for (String[] provider : PROVIDERS) {
-            Button switchButton = button(left, provider[1]);
+            if (providerRow == null) {
+                providerRow = new LinearLayout(this);
+                providerRow.setOrientation(LinearLayout.HORIZONTAL);
+                providerCard.addView(providerRow, spacedParams(2, 2));
+            }
+            Button switchButton = button(providerRow, provider[1]);
             providerSwitches.put(provider[0], switchButton);
             switchButton.setOnClickListener(v -> onProviderSwitch(provider[0]));
+            switchButton.setBackground(phoneProviderBackground(false, provider[0].equals(selectedProvider)));
+            if (providerRow.getChildCount() == 2) providerRow = null;
         }
-        addText(left, "Playlist URL", television ? 18 : 20, 0xffffffff);
-        playlist = addText(left, "Start the server to get your keyed link.", television ? 14 : 14, 0xffc5d0dd);
-        LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL); left.addView(actions, spacedParams(0, 0));
+
+        LinearLayout playlistCard = card(root);
+        cardTitle(playlistCard, "Playlist URL");
+        playlist = new TextView(this);
+        playlist.setText("Start the server to get your keyed link.");
+        playlist.setTextColor(PHONE_TEXT);
+        playlist.setTextSize(14);
+        playlist.setLineSpacing(dp(2), 1f);
+        playlistCard.addView(playlist, spacedParams(0, 6));
+        LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL); playlistCard.addView(actions, spacedParams(2, 2));
         copyButton = button(actions, "Copy"); copyButton.setOnClickListener(v -> copyUrl());
         saveM3uButton = button(actions, "Save M3U"); saveM3uButton.setOnClickListener(v -> createPlaylistDocument());
-        openButton = button(left, "Open in IPTV app"); openButton.setOnClickListener(v -> openUrl());
+        openButton = button(playlistCard, "Open in IPTV app"); openButton.setOnClickListener(v -> openUrl());
 
-        phoneLoginHeading = addText(right, "Provider login", television ? 19 : 20, 0xffffffff);
-        phoneLoginHelper = addText(right, "Select a provider to sign in.", television ? 13 : 13, 0xff91a0b3);
-        number = field(right, "Mobile number"); number.setInputType(3); otp = field(right, "OTP"); otp.setInputType(2);
+        LinearLayout loginCard = card(root);
+        phoneLoginHeading = cardTitle(loginCard, "Provider login");
+        phoneLoginHelper = note(loginCard, "Select a provider to sign in.");
+        number = field(loginCard, "Mobile number"); number.setInputType(3); otp = field(loginCard, "OTP"); otp.setInputType(2);
         configureOtpIme();
-        LinearLayout loginActions = new LinearLayout(this); loginActions.setOrientation(LinearLayout.HORIZONTAL); right.addView(loginActions, spacedParams(0, 0));
+        LinearLayout loginActions = new LinearLayout(this); loginActions.setOrientation(LinearLayout.HORIZONTAL); loginCard.addView(loginActions, spacedParams(2, 2));
         send = button(loginActions, "Send OTP"); send.setOnClickListener(v -> otpRequest(false));
         verify = button(loginActions, "Verify OTP"); verify.setOnClickListener(v -> otpRequest(true));
-        logoutButton = button(right, "Log out"); logoutButton.setOnClickListener(v -> confirmLogoutProvider());
-        fastwayUserLabel = addText(right, "Fastway username", television ? 13 : 13, 0xff91a0b3);
-        fastwayUser = field(right, "Fastway username");
-        fastwayPassLabel = addText(right, "Fastway password", television ? 13 : 13, 0xff91a0b3);
-        fastwayPass = field(right, "Password"); fastwayPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        logoutButton = button(loginCard, "Log out"); logoutButton.setOnClickListener(v -> confirmLogoutProvider());
+        fastwayUserLabel = note(loginCard, "Fastway username");
+        fastwayUser = field(loginCard, "Fastway username");
+        fastwayPassLabel = note(loginCard, "Fastway password");
+        fastwayPass = field(loginCard, "Password"); fastwayPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         configureFastwayIme();
-        fastwayConnect = button(right, "Connect Fastway"); fastwayConnect.setOnClickListener(v -> fastwayLogin());
-        fastwayHint = addText(right, "", television ? 13 : 13, 0xff91a0b3);
-        vzyInfo = addText(right, "VZY free tier needs no account.", television ? 13 : 13, 0xff91a0b3);
-        addText(right, "Import", television ? 18 : 20, 0xffffffff);
-        importConfigButton = button(right, "Import TOML config"); importConfigButton.setOnClickListener(v -> pickFile("application/toml", PICK_CONFIG));
-        exportConfigButton = button(right, "Export TOML config"); exportConfigButton.setOnClickListener(v -> createConfigDocument());
-        importStoreButton = button(right, "Import login store backup"); importStoreButton.setOnClickListener(v -> pickFile("application/toml", PICK_STORE));
-        setContentView(scroll);
+        fastwayConnect = button(loginCard, "Connect Fastway"); fastwayConnect.setOnClickListener(v -> fastwayLogin());
+        fastwayHint = note(loginCard, "");
+        vzyInfo = note(loginCard, "VZY free tier needs no account.");
+
+        LinearLayout configCard = card(root);
+        cardTitle(configCard, "Config and backup");
+        note(configCard, "Import server settings, or restore a login store backup.");
+        importConfigButton = button(configCard, "Import TOML config"); importConfigButton.setOnClickListener(v -> pickFile("application/toml", PICK_CONFIG));
+        exportConfigButton = button(configCard, "Export TOML config"); exportConfigButton.setOnClickListener(v -> createConfigDocument());
+        importStoreButton = button(configCard, "Import login store backup"); importStoreButton.setOnClickListener(v -> pickFile("application/toml", PICK_STORE));
+        setContentView(screen);
         if (television) configureTvFocus(scroll);
         refreshPermissionButtons();
     }
@@ -740,6 +789,7 @@ public final class MainActivity extends Activity {
                 button.setText(provider[1] + (providerBeta(id) ? " (Beta)" : ""));
                 setProviderDot(button, 0xff4a5a6b);
                 if (television) button.setBackground(tvProviderSwitchSurface(false, id.equals(selectedProvider)));
+                else button.setBackground(phoneProviderBackground(false, id.equals(selectedProvider)));
                 continue;
             }
             if (!providerEnabled(status, id)) {
@@ -757,6 +807,7 @@ public final class MainActivity extends Activity {
             button.setFocusable(true);
             setProviderDot(button, isActive ? 0xff42d7ae : connected ? 0xff7fd7c0 : 0xff5f7387);
             if (television) button.setBackground(tvProviderSwitchSurface(isActive, id.equals(selectedProvider)));
+            else button.setBackground(phoneProviderBackground(isActive, id.equals(selectedProvider)));
         }
         if (television && tvCanvas != null) tvCanvas.post(this::updateTvFocusGraph);
     }
@@ -1299,7 +1350,6 @@ public final class MainActivity extends Activity {
         }
         return null;
     }
-    private LinearLayout column() { LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(television ? dp(14) : 0, television ? dp(10) : 0, television ? dp(14) : 0, television ? dp(10) : 0); return c; }
     private void pickFile(String type, int request) {
         rememberTvReturnFocus(request == PICK_CONFIG ? importConfigButton : importStoreButton);
         if (television && Build.VERSION.SDK_INT <= 32) {
@@ -1418,9 +1468,70 @@ public final class MainActivity extends Activity {
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams spacedParams(int top, int bottom) { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(top); lp.bottomMargin = dp(bottom); return lp; }
-    private TextView addText(LinearLayout p, String s, int size, int color) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); t.setPadding(0, dp(television ? 3 : 10), 0, dp(television ? 3 : 10)); p.addView(t, spacedParams(television ? 1 : 4, television ? 1 : 4)); return t; }
-    private EditText field(LinearLayout p, String hint) { EditText e = new EditText(this); e.setId(View.generateViewId()); e.setSingleLine(true); e.setHint(hint); e.setTextColor(0xffffffff); e.setHintTextColor(0xff91a0b3); e.setTextSize(television ? 20 : 16); e.setPadding(dp(16), dp(television ? 14 : 8), dp(16), dp(television ? 14 : 8)); e.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_field_background); p.addView(e, spacedParams(television ? 8 : 4, television ? 8 : 4)); return e; }
-    private Button button(LinearLayout p, String label) { Button b = new Button(this); b.setId(View.generateViewId()); b.setText(label); b.setAllCaps(false); b.setTextSize(television ? 18 : 14); b.setTextColor(getResources().getColorStateList(org.opebstreamstv.android.R.color.tv_button_text)); b.setMinHeight(dp(television ? 64 : 48)); b.setPadding(dp(20), dp(television ? 12 : 8), dp(20), dp(television ? 12 : 8)); b.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_button_background); b.setFocusable(true); b.setFocusableInTouchMode(false); LinearLayout.LayoutParams lp = p.getOrientation() == LinearLayout.HORIZONTAL ? new LinearLayout.LayoutParams(0, -2, 1) : spacedParams(television ? 8 : 4, television ? 8 : 4); if (p.getOrientation() == LinearLayout.HORIZONTAL) { lp.leftMargin = dp(4); lp.rightMargin = dp(4); } p.addView(b, lp); return b; }
+    private static final int PHONE_BG = 0xff0c1420, PHONE_PANEL = 0xff16222f, PHONE_BORDER = 0xff27394b,
+            PHONE_ACCENT = 0xff43d9b0, PHONE_TEXT = 0xffeef4f8, PHONE_MUTED = 0xff8ea0b2;
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(16));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(PHONE_PANEL);
+        background.setCornerRadius(dp(18));
+        background.setStroke(Math.max(1, dp(1)), PHONE_BORDER);
+        card.setBackground(background);
+        parent.addView(card, spacedParams(10, 2));
+        return card;
+    }
+    private TextView cardTitle(LinearLayout parent, String text) {
+        TextView heading = new TextView(this);
+        heading.setText(text);
+        heading.setTextColor(PHONE_TEXT);
+        heading.setTextSize(17);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        parent.addView(heading, spacedParams(0, 6));
+        return heading;
+    }
+    private TextView note(LinearLayout parent, String text) {
+        TextView hint = new TextView(this);
+        hint.setText(text);
+        hint.setTextColor(PHONE_MUTED);
+        hint.setTextSize(13);
+        hint.setLineSpacing(dp(2), 1f);
+        parent.addView(hint, spacedParams(0, 4));
+        return hint;
+    }
+    private GradientDrawable phoneSurface(int fill, int border) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(12));
+        drawable.setStroke(Math.max(1, dp(1)), border);
+        return drawable;
+    }
+    private StateListDrawable phoneButtonState() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled}, phoneSurface(0xff1b2634, 0xff2a3a49));
+        states.addState(new int[]{}, phoneSurface(0xff263447, 0xff3d5266));
+        return states;
+    }
+    private android.graphics.drawable.Drawable phoneButtonBackground() {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x3343d9b0), phoneButtonState(), null);
+    }
+    private StateListDrawable phoneProviderSurface(boolean active, boolean selected) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled}, phoneSurface(0xff1b2634, 0xff2a3a49));
+        states.addState(new int[]{android.R.attr.state_pressed}, phoneSurface(0xff1f3a44, PHONE_ACCENT));
+        states.addState(new int[]{}, phoneSurface(active ? 0xff173a33 : 0xff243447,
+                active ? 0xff2f8f74 : selected ? 0xff5b7fa6 : 0xff3d5266));
+        return states;
+    }
+    private android.graphics.drawable.Drawable phoneProviderBackground(boolean active, boolean selected) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x3343d9b0), phoneProviderSurface(active, selected), null);
+    }
+    private EditText field(LinearLayout p, String hint) { EditText e = new EditText(this); e.setId(View.generateViewId()); e.setSingleLine(true); e.setHint(hint); e.setTextColor(0xffffffff); e.setHintTextColor(0xff91a0b3); e.setTextSize(television ? 20 : 16); e.setPadding(dp(16), dp(14), dp(16), dp(14)); e.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_field_background); p.addView(e, spacedParams(television ? 8 : 4, television ? 8 : 4)); return e; }
+    private Button button(LinearLayout p, String label) { Button b = new Button(this); b.setId(View.generateViewId()); b.setText(label); b.setAllCaps(false); b.setTextSize(television ? 18 : 15); b.setTextColor(television ? getResources().getColorStateList(org.opebstreamstv.android.R.color.tv_button_text) : android.content.res.ColorStateList.valueOf(PHONE_TEXT)); b.setMinHeight(dp(television ? 64 : 52)); b.setPadding(dp(television ? 20 : 18), dp(television ? 12 : 12), dp(television ? 20 : 18), dp(television ? 12 : 12)); if (television) b.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_button_background); else b.setBackground(phoneButtonBackground()); b.setFocusable(true); b.setFocusableInTouchMode(false); LinearLayout.LayoutParams lp = p.getOrientation() == LinearLayout.HORIZONTAL ? new LinearLayout.LayoutParams(0, -2, 1) : spacedParams(television ? 8 : 4, television ? 8 : 4); if (p.getOrientation() == LinearLayout.HORIZONTAL) { lp.leftMargin = dp(4); lp.rightMargin = dp(4); } p.addView(b, lp); return b; }
     private void say(String s) { runOnUiThread(() -> { if (status != null) status.setText(s); }); }
     private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener = (requestCode, result) -> {
         if (requestCode != SHIZUKU_PERMISSION) return;
@@ -1654,7 +1765,7 @@ public final class MainActivity extends Activity {
         });
     }
     private JSONObject post(String path, JSONObject data) throws Exception { HttpURLConnection c=(HttpURLConnection)new URL(LocalServerEndpoint.baseUrl(this)+path).openConnection(); c.setRequestMethod("POST"); c.setConnectTimeout(8000); c.setReadTimeout(20000); c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json"); try(OutputStream o=c.getOutputStream()){o.write(data.toString().getBytes(StandardCharsets.UTF_8));} InputStream in=c.getResponseCode()<400?c.getInputStream():c.getErrorStream(); ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] buf=new byte[512]; int n; while((n=in.read(buf))!=-1) out.write(buf,0,n); return new JSONObject(out.toString("UTF-8")); }
-    private void copyUrl() { if(playlistUrl.isEmpty()) return; ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("JioTV playlist",playlistUrl)); say("Playlist URL copied"); }
+    private void copyUrl() { if(playlistUrl.isEmpty()) return; ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenStream TV playlist",playlistUrl)); say("Playlist URL copied"); }
     private void confirmLogoutProvider() {
         if (tvLogoutDisabled) { say("Logout is currently unavailable."); return; }
         final String provider = selectedProvider;
@@ -1736,7 +1847,7 @@ public final class MainActivity extends Activity {
     private void openUrl() {
         if (playlistUrl.isEmpty()) return;
         rememberTvReturnFocus(openButton);
-        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("JioTV playlist", playlistUrl));
+        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenStream TV playlist", playlistUrl));
 
         Intent tvPlayer = iptvLaunchIntent("ar.tvplayer.tv");
         Intent tubPlayer = iptvLaunchIntent("com.tubs.tubplayer");

@@ -13,7 +13,7 @@ The app bundles the OpenStream TV server with the web Settings UI. It provides s
 
 ## 📦 Step 1: Build and Install
 
-The Android project is in `android/`. The [Android TV and mobile app workflow](https://github.com/wpfyorg/openstream-tv/actions/workflows/android-app.yml) builds the full Rust server for ARM64, ARMv7 and x86_64, bundles it into one debug APK and uploads that APK as a workflow artifact. It is for sideloading and testing, not a signed store release; `android/README.md` lists build prerequisites and local build steps.
+The Android project is in `android/`. The [Android TV and mobile app workflow](https://github.com/wpfyorg/openstream-tv/actions/workflows/android-app.yml) builds the full Rust server for ARM64, ARMv7 and x86_64, bundles it into one debug APK and uploads that APK as a workflow artifact. Each tagged release also attaches the same app as `openstream-tv-android-app-<version>.apk`; download it from the [v1.7.0 release](https://github.com/wpfyorg/openstream-tv/releases/tag/v1.7.0) and sideload it. It is for sideloading and testing, not a signed store release; `android/README.md` lists build prerequisites and local build steps.
 
 Install the APK on a phone, tablet or Android TV device that permits sideloading, then open it. Android may ask you to permit notifications when the foreground server service starts.
 
@@ -50,7 +50,7 @@ Choose a provider in the **Provider** list; selecting it opens that provider's s
 
 A connected provider becomes active when selected, and only one is active at a time, so the playlist, EPG and streams follow that provider. The guide follows it too: PlayboxTV and Tata Play list channels without programmes because they return no usable programme times, and Airtel Xstream and VZY publish programmes only when their guide data includes them.
 
-**Where the list sits:** on phones it is at the top of the dashboard above the playlist fields, and the sign-in panel opens separately below it, so scroll up after changing server settings. On Android TV it is in the right-hand column beside the Local server and playlist controls, with the sign-in panel under it.
+**Where the list sits:** on phones it is at the top of the dashboard above the playlist fields, shown as a two-column grid, and the sign-in panel opens separately below it, so scroll up after changing server settings. On Android TV it is in the right-hand column beside the Local server and playlist controls, with the sign-in panel under it.
 
 ---
 
