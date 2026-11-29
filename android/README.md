@@ -16,7 +16,7 @@ cd android
 gradle assembleDebug
 ```
 
-The helper builds the root crate with `--features full` so the bundled server can serve the Settings UI, and installs three Android executables into the app JNI library directories using the agreed filename. Set `ANDROID_API_LEVEL` to change the NDK linker API (default 23). The generated binary files are build inputs; they are not checked into source control. CI runs this helper before Gradle.
+The helper builds the root crate with `--features full,beta` so the bundled server can serve the Settings UI and compile in the beta providers (PlayboxTV, VZY, Airtel Xstream, Tata Play), and installs three Android executables into the app JNI library directories using the agreed filename. Set `ANDROID_API_LEVEL` to change the NDK linker API (default 23). The generated binary files are build inputs; they are not checked into source control. CI runs this helper before Gradle.
 
 ## Release APK
 
