@@ -535,6 +535,9 @@ fn write_artifacts(items: &[(&Path, &[u8])]) -> anyhow::Result<()> {
     for (target, bytes) in items {
         let temp = staged_path(target, "new");
         if let Err(e) = write_private_at(&temp, bytes) {
+            // The file may have been created (and partially written) before the
+            // failure; remove it as well, not just earlier staged files.
+            let _ = std::fs::remove_file(&temp);
             for t in &temps {
                 let _ = std::fs::remove_file(t);
             }
@@ -698,15 +701,21 @@ fn read_names(dir: &Path, expected_sha256: &str) -> Option<Vec<String>> {
 pub fn generated_cert_covers(data_dir: &str, host: &str) -> Option<bool> {
     let expected = identity(&generated_cert_path(data_dir)).ok()?.sha256;
     let names = read_names(&generated_cert_dir(data_dir), &expected)?;
-    let want = canonical_name(host);
-    Some(names.iter().any(|n| canonical_name(n) == want))
+    Some(names_cover(&names, host))
 }
 
-/// The identities recorded for the generated certificate, or `None` when the
-/// record is missing or belongs to a different certificate.
-pub fn generated_cert_names(data_dir: &str) -> Option<Vec<String>> {
-    let expected = identity(&generated_cert_path(data_dir)).ok()?.sha256;
-    read_names(&generated_cert_dir(data_dir), &expected)
+/// The recorded identities only when they belong to the certificate with
+/// `sha256`. Lets callers that already hold a fingerprint avoid mixing a
+/// record from another generation.
+pub fn names_for_certificate(data_dir: &str, sha256: &str) -> Option<Vec<String>> {
+    read_names(&generated_cert_dir(data_dir), sha256)
+}
+
+/// Whether any recorded identity covers `host`, using the same canonical
+/// comparison as generation.
+pub fn names_cover(names: &[String], host: &str) -> bool {
+    let want = canonical_name(host);
+    names.iter().any(|n| canonical_name(n) == want)
 }
 
 /// Ensures a usable self-signed certificate exists and covers `host`, creating
@@ -1028,6 +1037,9 @@ pub fn untrust_commands(
         }],
         TrustOs::Linux => linux_nss_dbs(home)
             .into_iter()
+            // Only existing databases can hold a certificate; the Chromium
+            // default is always listed even when it has never been created.
+            .filter(|db| db.exists())
             .map(|db| CommandSpec {
                 program: "certutil".into(),
                 args: vec![
@@ -1165,7 +1177,7 @@ mod tests {
         assert_eq!(generated_cert_covers(d, "localhost"), None);
         load_or_create("", "", d, "localhost", &[]).unwrap();
         assert_eq!(generated_cert_covers(d, "localhost"), Some(true));
-        assert_eq!(generated_cert_covers(d, "192.168.77.77"), Some(false));
+        assert_eq!(generated_cert_covers(d, "203.0.113.77"), Some(false));
     }
 
     #[test]
@@ -1183,7 +1195,7 @@ mod tests {
             "an existing covering certificate must not be rewritten"
         );
 
-        let err = ensure_generated_cert(d, "10.9.8.7", &[]).unwrap_err();
+        let err = ensure_generated_cert(d, "203.0.113.7", &[]).unwrap_err();
         assert!(err.to_string().contains("does not cover"), "{err}");
     }
 
@@ -1330,20 +1342,15 @@ mod tests {
         let key = tls_dir.join("key.pem");
         let before_cert = std::fs::read(&cert).unwrap();
         let before_key = std::fs::read(&key).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&tls_dir).unwrap().permissions();
-            perms.set_mode(0o500);
-            std::fs::set_permissions(&tls_dir, perms).unwrap();
-            assert!(
-                regenerate(d, "localhost", &[]).is_err(),
-                "staging into a read-only directory must fail"
-            );
-            let mut perms = std::fs::metadata(&tls_dir).unwrap().permissions();
-            perms.set_mode(0o700);
-            std::fs::set_permissions(&tls_dir, perms).unwrap();
-        }
+        // A directory at the first staged path makes staging fail
+        // deterministically, even when the runner can write the directory.
+        let blocker = staged_path(&key, "new");
+        std::fs::create_dir_all(&blocker).unwrap();
+        assert!(
+            regenerate(d, "localhost", &[]).is_err(),
+            "staging must fail when the staged path cannot be written"
+        );
+        std::fs::remove_dir_all(&blocker).unwrap();
         assert_eq!(std::fs::read(&cert).unwrap(), before_cert);
         assert_eq!(std::fs::read(&key).unwrap(), before_key);
         assert_eq!(generated_cert_covers(d, "localhost"), Some(true));
@@ -1477,7 +1484,8 @@ mod tests {
             "sha256=DEADBEEF\nbogus.example\n",
         )
         .unwrap();
-        assert_eq!(generated_cert_names(d), None);
+        let sha = identity(&generated_cert_path(d)).unwrap().sha256;
+        assert_eq!(names_for_certificate(d, &sha), None);
         assert_eq!(generated_cert_covers(d, "bogus.example"), None);
         assert_eq!(generated_cert_covers(d, "localhost"), None);
     }

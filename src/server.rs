@@ -79,6 +79,11 @@ async fn tls_status(State(state): State<Arc<AppState>>) -> Response {
         "tls": served.is_some(),
         "httpPort": ports.map(|p| p.http),
         "tlsPort": ports.and_then(|p| p.tls),
+        "publicOrigin": if state.config.public_origin.is_empty() {
+            state.tunnel_origin.get().map(String::as_str)
+        } else {
+            Some(state.config.public_origin.as_str())
+        },
         "fingerprint": served.map(|s| s.identity.sha256.clone()),
         "generated": served.map(|s| s.generated),
         "validFrom": served.and_then(|s| s.validity.as_ref().map(|v| v.0.clone())),
@@ -1600,10 +1605,11 @@ mod tests {
         // The listener snapshots the certificate it will serve.
         let pem = std::fs::read(crate::tls::generated_cert_path(&prefix)).unwrap();
         let identity = crate::tls::identity_from_pem(&pem).unwrap();
+        let names = crate::tls::names_for_certificate(&prefix, &identity.sha256);
         let _ = state.served_tls.set(crate::tls::ServedTls {
             pem: pem.clone(),
             identity,
-            names: crate::tls::generated_cert_names(&prefix),
+            names,
             generated: true,
             validity: Some(("2020-01-01".into(), "9999-12-31".into())),
         });
@@ -1658,10 +1664,11 @@ mod tests {
         let served_pem = std::fs::read(crate::tls::generated_cert_path(&prefix)).unwrap();
         let served_id = crate::tls::identity_from_pem(&served_pem).unwrap();
         let served_fp = served_id.sha256.clone();
+        let names = crate::tls::names_for_certificate(&prefix, &served_id.sha256);
         let _ = state.served_tls.set(crate::tls::ServedTls {
             pem: served_pem.clone(),
             identity: served_id,
-            names: crate::tls::generated_cert_names(&prefix),
+            names,
             generated: true,
             validity: Some(("2020-01-01".into(), "9999-12-31".into())),
         });

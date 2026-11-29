@@ -612,12 +612,8 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
         if generated { "generated" } else { "supplied" }
     );
     println!("SHA-256     {}", id.sha256);
-    let specs = tls::trust_commands(
-        tls::TrustOs::current(),
-        trust_path,
-        &id,
-        std::path::Path::new(&home),
-    );
+    let os = tls::TrustOs::current();
+    let specs = tls::trust_commands(os, trust_path, &id, std::path::Path::new(&home));
     let mut updated = 0;
     let mut failures = Vec::new();
     for spec in &specs {
@@ -640,6 +636,11 @@ fn tls_trust(path_prefix: &str, host: &str, cert: &str, extra: &[String]) -> any
         );
     }
     println!("Trusted in {updated} store(s). Restart the browser to clear the warning.");
+    if os == tls::TrustOs::Macos && !generated {
+        println!(
+            "Note: macOS trusts this as a self-signed root certificate. If it was issued by a CA, import the issuing CA instead; a CA-issued leaf cannot be trusted this way."
+        );
+    }
     Ok(())
 }
 
@@ -652,8 +653,11 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
         std::path::PathBuf::from(cert)
     };
     if !cert_path.exists() {
-        println!("No certificate at {}.", cert_path.display());
-        return Ok(());
+        if cert.is_empty() {
+            println!("No generated certificate at {}.", cert_path.display());
+            return Ok(());
+        }
+        anyhow::bail!("no certificate at {}", cert_path.display());
     }
     let public = public_cert_file(&cert_path)?;
     let trust_path = public.path();
@@ -668,6 +672,10 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
     );
     let mut removed = 0;
     let mut failures = Vec::new();
+    if specs.is_empty() {
+        println!("No certificate store found for this user; nothing to remove.");
+        return Ok(());
+    }
     for spec in &specs {
         match spec.run_captured() {
             Ok(()) => removed += 1,
@@ -677,9 +685,7 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
                 // Only a command result that confirms the certificate is
                 // absent counts as already removed; a failed launch does not.
                 let confirmed_absent = text.starts_with("command failed")
-                    && (lowered.contains("not found")
-                        || lowered.contains("no certificate")
-                        || lowered.contains("bad database"));
+                    && (lowered.contains("not found") || lowered.contains("no certificate"));
                 if confirmed_absent {
                     removed += 1;
                 } else {
@@ -723,7 +729,7 @@ fn tls_info(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
     }
     println!("sha256       {}", id.sha256);
     if generated {
-        match tls::generated_cert_names(path_prefix) {
+        match tls::names_for_certificate(path_prefix, &id.sha256) {
             Some(names) => {
                 let (dns, ips): (Vec<&str>, Vec<&str>) = names
                     .iter()
@@ -741,7 +747,7 @@ fn tls_info(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
     );
     if generated {
         println!(
-            "note         a running server keeps serving the certificate it loaded at startup; restart it after 'ost tls regenerate'"
+            "note         a running server keeps serving the certificate it loaded at startup; restart it after 'ost tls regenerate --host <bind address>'"
         );
     }
     Ok(())
@@ -774,7 +780,26 @@ fn tls_export(path_prefix: &str, cert: &str, output: &str, force: bool) -> anyho
         .map_err(|e| anyhow::anyhow!("reading {}: {e}", cert_path.display()))?;
     let public = tls::public_certificate_pem(&raw)?;
     let id = tls::identity_from_pem(&public)?;
-    std::fs::write(&out, &public).map_err(|e| anyhow::anyhow!("writing {}: {e}", out.display()))?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if force {
+        opts.create(true).truncate(true);
+    } else {
+        opts.create_new(true);
+    }
+    let mut file = opts.open(&out).map_err(|e| {
+        if !force && e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!(
+                "{} already exists; pass --force to overwrite",
+                out.display()
+            )
+        } else {
+            anyhow::anyhow!("writing {}: {e}", out.display())
+        }
+    })?;
+    file.write_all(&public)
+        .map_err(|e| anyhow::anyhow!("writing {}: {e}", out.display()))?;
+    file.flush()?;
     println!("Exported the public certificate to {}", out.display());
     println!("sha256 {}", id.sha256);
     println!("The private key is never exported.");
@@ -984,16 +1009,19 @@ async fn serve(
         if material.generated {
             println!("Generated a self-signed TLS certificate in {path_prefix}tls/");
         }
-        // A concrete bind IP that the certificate does not cover will keep
-        // showing a browser warning; point at the explicit fix instead.
-        if args.tls_cert.is_empty()
-            && concrete_host(&args.host)
-            && tls::generated_cert_covers(&path_prefix, &args.host) == Some(false)
-        {
-            eprintln!(
-                "Warning: the HTTPS certificate does not cover {}; run 'ost tls regenerate' so browsers accept the address you use.",
-                display_host(&args.host)
-            );
+        // A concrete bind IP that the loaded certificate does not cover will keep
+        // showing a browser warning; point at the explicit fix. Unknown coverage
+        // (no identity record) is not treated as a confirmed mismatch.
+        if args.tls_cert.is_empty() && concrete_host(&args.host) {
+            if let Some(names) = material.names.as_ref() {
+                if !tls::names_cover(names, &args.host) {
+                    eprintln!(
+                        "Warning: the HTTPS certificate does not cover {}; run 'ost tls regenerate --host {}' so browsers accept the address you use.",
+                        display_host(&args.host),
+                        args.host
+                    );
+                }
+            }
         }
         println!("HTTPS: {origin}/ (browser UI; IPTV clients should keep using plain HTTP)");
         println!("TLS certificate SHA-256: {}", material.fingerprint);
@@ -2089,6 +2117,29 @@ mod tests {
                 .unwrap()
                 .sha256,
             crate::tls::identity_from_pem(&cert).unwrap().sha256
+        );
+    }
+
+    #[test]
+    fn tls_export_refuses_to_overwrite_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        crate::tls::load_or_create("", "", d, "localhost", &[]).unwrap();
+        let cert = dir.path().join("tls/cert.pem");
+        let out = dir.path().join("public.crt");
+        std::fs::write(&out, b"keep").unwrap();
+        assert!(
+            super::tls_export(d, cert.to_str().unwrap(), out.to_str().unwrap(), false).is_err()
+        );
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn untrust_rejects_a_missing_explicit_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pem");
+        assert!(
+            super::tls_untrust(dir.path().to_str().unwrap(), missing.to_str().unwrap()).is_err()
         );
     }
 }

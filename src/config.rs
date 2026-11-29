@@ -429,6 +429,53 @@ mod tests {
     }
 
     #[test]
+    fn redirect_http_to_https_is_read_from_env_and_toml() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jiotv_go.toml");
+        std::fs::write(&path, "redirect_http_to_https = true\n").unwrap();
+        assert!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .redirect_http_to_https
+        );
+        std::env::set_var("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS", "false");
+        assert!(
+            !Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .redirect_http_to_https
+        );
+        std::env::remove_var("OPENSTREAM_REDIRECT_HTTP_TO_HTTPS");
+        assert!(!Config::default().redirect_http_to_https);
+    }
+
+    #[test]
+    fn tls_extra_sans_is_read_from_env_and_toml() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jiotv_go.toml");
+        std::fs::write(&path, "tls_extra_sans = \"192.168.1.1,nas.home\"\n").unwrap();
+        assert_eq!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .tls_extra_sans,
+            "192.168.1.1,nas.home"
+        );
+        std::env::set_var("OPENSTREAM_TLS_EXTRA_SANS", "");
+        assert_eq!(
+            Config::load(Some(path.to_str().unwrap()))
+                .unwrap()
+                .tls_extra_sans,
+            ""
+        );
+        std::env::remove_var("OPENSTREAM_TLS_EXTRA_SANS");
+        assert_eq!(Config::default().tls_extra_sans, "");
+        std::env::set_var("OPENSTREAM_TLS_EXTRA_SANS", "bad name");
+        assert!(Config::load(Some(path.to_str().unwrap())).is_err());
+        std::env::remove_var("OPENSTREAM_TLS_EXTRA_SANS");
+    }
+
+    #[test]
     fn documented_toml_key_is_parsed() {
         let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();

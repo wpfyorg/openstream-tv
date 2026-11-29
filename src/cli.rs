@@ -117,6 +117,7 @@ pub fn parse() -> anyhow::Result<Args> {
     let mut domain = String::new();
     let mut subdomain = String::new();
     let mut cert = String::new();
+    let mut cert_set = false;
     let mut output = String::new();
     let mut force = false;
     let mut yes = false;
@@ -141,7 +142,10 @@ pub fn parse() -> anyhow::Result<Args> {
             Long("domain") => domain = parser.value()?.parse()?,
             Long("subdomain") => subdomain = parser.value()?.parse()?,
             Long("args") | Short('a') => background_args = parser.value()?.parse()?,
-            Long("cert") => cert = parser.value()?.parse()?,
+            Long("cert") => {
+                cert = parser.value()?.parse()?;
+                cert_set = true;
+            }
             Long("output") | Short('o') => output = parser.value()?.parse()?,
             Long("force") => force = true,
             Long("yes") | Short('y') => yes = true,
@@ -261,26 +265,36 @@ pub fn parse() -> anyhow::Result<Args> {
                     "usage: ost autostart [--args \"...\"] | autostart remove (got {other})"
                 ),
             },
-            Some("tls") => match positionals.get(1).map(String::as_str) {
-                Some("trust") => Command::TlsTrust {
-                    host: serve.host.clone(),
-                    cert,
-                },
-                Some("untrust") | Some("remove") => Command::TlsUntrust { cert },
-                Some("info") | Some("show") => Command::TlsInfo { cert },
-                Some("export") => Command::TlsExport {
-                    cert,
-                    output,
-                    force,
-                },
-                Some("regenerate") | Some("regen") => Command::TlsRegenerate {
-                    host: serve.host.clone(),
-                    yes,
-                },
-                other => anyhow::bail!(
-                    "usage: ost tls trust|untrust|info|export|regenerate (got {other:?})"
-                ),
-            },
+            Some("tls") => {
+                if cert_set && cert.is_empty() {
+                    anyhow::bail!("--cert requires a file path");
+                }
+                match positionals.get(1).map(String::as_str) {
+                    Some("trust") => Command::TlsTrust {
+                        host: serve.host.clone(),
+                        cert,
+                    },
+                    Some("untrust") | Some("remove") => Command::TlsUntrust { cert },
+                    Some("info") | Some("show") => Command::TlsInfo { cert },
+                    Some("export") => Command::TlsExport {
+                        cert,
+                        output,
+                        force,
+                    },
+                    Some("regenerate") | Some("regen") => {
+                        if cert_set {
+                            anyhow::bail!("--cert is not supported by tls regenerate");
+                        }
+                        Command::TlsRegenerate {
+                            host: serve.host.clone(),
+                            yes,
+                        }
+                    }
+                    other => anyhow::bail!(
+                        "usage: ost tls trust|untrust|info|export|regenerate (got {other:?})"
+                    ),
+                }
+            }
             Some(other) => anyhow::bail!("unknown command: {other}"),
         });
     }
