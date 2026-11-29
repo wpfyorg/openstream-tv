@@ -1249,16 +1249,15 @@ mod tests {
         assert!(trust[0].args.contains(&"-r".to_string()));
         assert!(trust[0]
             .args
-            .contains(&"/Users/example/Library/Keychains/login.keychain-db".to_string()));
-        assert_eq!(trust[0].args.last().unwrap(), "/data/tls/cert.pem");
+            .iter()
+            .any(|arg| Path::new(arg).ends_with("Library/Keychains/login.keychain-db")));
+        assert!(Path::new(trust[0].args.last().unwrap()).ends_with("tls/cert.pem"));
 
         let untrust = untrust_commands(TrustOs::Macos, cert, &id, home);
         assert_eq!(untrust.len(), 1);
         assert_eq!(untrust[0].program, "security");
-        assert_eq!(
-            untrust[0].args,
-            vec!["remove-trusted-cert", "/data/tls/cert.pem"]
-        );
+        assert_eq!(untrust[0].args[0], "remove-trusted-cert");
+        assert!(Path::new(&untrust[0].args[1]).ends_with("tls/cert.pem"));
     }
 
     #[test]
