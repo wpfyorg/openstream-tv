@@ -733,22 +733,29 @@ impl CommandSpec {
     pub fn run_captured(&self) -> anyhow::Result<()> {
         let output = std::process::Command::new(&self.program)
             .args(&self.args)
-            .output()
-            .with_context(|| {
-                format!(
-                    "running `{}` (not found, or its package is not installed)",
-                    self.program
-                )
-            })?;
+            .output();
+        let output = match output {
+            Ok(output) => output,
+            // A launch failure is not evidence that the certificate is absent.
+            Err(e) => bail!("launch failed: `{}`: {e}", self.program),
+        };
         if output.status.success() {
             return Ok(());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr = stderr.trim();
         if stderr.is_empty() {
-            bail!("`{}` exited with {}", self.program, output.status);
+            bail!(
+                "command failed: `{}` exited with {}",
+                self.program,
+                output.status
+            );
         }
-        bail!("`{}` exited with {}: {stderr}", self.program, output.status);
+        bail!(
+            "command failed: `{}` exited with {}: {stderr}",
+            self.program,
+            output.status
+        );
     }
 }
 

@@ -646,15 +646,18 @@ fn tls_untrust(path_prefix: &str, cert: &str) -> anyhow::Result<()> {
         match spec.run_captured() {
             Ok(()) => removed += 1,
             Err(e) => {
-                let text = e.to_string().to_ascii_lowercase();
-                // An absent certificate is already "not trusted".
-                if text.contains("not found")
-                    || text.contains("no certificate")
-                    || text.contains("bad database")
-                {
+                let text = e.to_string();
+                let lowered = text.to_ascii_lowercase();
+                // Only a command result that confirms the certificate is
+                // absent counts as already removed; a failed launch does not.
+                let confirmed_absent = text.starts_with("command failed")
+                    && (lowered.contains("not found")
+                        || lowered.contains("no certificate")
+                        || lowered.contains("bad database"));
+                if confirmed_absent {
                     removed += 1;
                 } else {
-                    failures.push(e.to_string());
+                    failures.push(text);
                 }
             }
         }
