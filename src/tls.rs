@@ -187,17 +187,24 @@ fn canonical_name(name: &str) -> String {
 /// primary outbound address when it is private. Public addresses are dropped.
 fn private_candidate_ips() -> Vec<IpAddr> {
     let mut ips = interface_ips();
-    ips.extend(
-        [
-            outbound_ip("0.0.0.0:0", "192.0.2.1:9"),
-            outbound_ip("[::]:0", "[2001:db8::1]:9"),
-        ]
-        .into_iter()
-        .flatten(),
-    );
     ips.retain(is_private_ip);
     ips.sort();
     ips.dedup();
+    if ips.is_empty() {
+        // Fallback for platforms without interface enumeration (e.g. Android):
+        // the primary outbound address, only when it is private.
+        ips.extend(
+            [
+                outbound_ip("0.0.0.0:0", "192.0.2.1:9"),
+                outbound_ip("[::]:0", "[2001:db8::1]:9"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(is_private_ip),
+        );
+        ips.sort();
+        ips.dedup();
+    }
     ips
 }
 
@@ -211,8 +218,24 @@ fn is_private_ip(ip: &IpAddr) -> bool {
 #[cfg(not(target_os = "android"))]
 fn interface_ips() -> Vec<IpAddr> {
     if_addrs::get_if_addrs()
-        .map(|list| list.into_iter().map(|iface| iface.ip()).collect())
+        .map(|list| {
+            list.into_iter()
+                .filter(|iface| !is_tunnel_like_interface(&iface.name))
+                .map(|iface| iface.ip())
+                .collect()
+        })
         .unwrap_or_default()
+}
+
+/// Interfaces that carry VPN or WAN traffic rather than a LAN address clients
+/// actually open the UI by; a certificate should not advertise those.
+pub(crate) fn is_tunnel_like_interface(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "ppp", "wg", "tun", "utun", "tap", "ipsec", "wwan", "rmnet", "tailscale",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 #[cfg(target_os = "android")]
@@ -1018,6 +1041,16 @@ mod tests {
         assert_eq!(untrust.len(), dbs.len());
         for spec in &untrust {
             assert!(spec.args.contains(&"-D".to_string()));
+        }
+    }
+
+    #[test]
+    fn tunnel_and_wan_interfaces_are_not_identities() {
+        for name in ["pppoe-wan", "wgexit", "tun0", "utun3", "tailscale0", "wwan0"] {
+            assert!(is_tunnel_like_interface(name), "{name}");
+        }
+        for name in ["br-lan", "eth0", "en0", "wlan0", "lan"] {
+            assert!(!is_tunnel_like_interface(name), "{name}");
         }
     }
 

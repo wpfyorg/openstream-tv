@@ -1211,12 +1211,15 @@ fn concrete_host(host: &str) -> bool {
 #[cfg(not(target_os = "android"))]
 fn lan_ipv4_addresses() -> anyhow::Result<Vec<Ipv4Addr>> {
     let interfaces = if_addrs::get_if_addrs()?;
-    Ok(private_ipv4_addresses(interfaces.into_iter().filter_map(
-        |interface| match interface.ip() {
-            std::net::IpAddr::V4(address) => Some(address),
-            std::net::IpAddr::V6(_) => None,
-        },
-    )))
+    Ok(private_ipv4_addresses(
+        interfaces
+            .into_iter()
+            .filter(|interface| !crate::tls::is_tunnel_like_interface(&interface.name))
+            .filter_map(|interface| match interface.ip() {
+                std::net::IpAddr::V4(address) => Some(address),
+                std::net::IpAddr::V6(_) => None,
+            }),
+    ))
 }
 
 #[cfg(target_os = "android")]
