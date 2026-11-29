@@ -1096,13 +1096,13 @@ ob_summary() {
     if [ "$openwrt" = true ]; then
       # The browser is on another device; localhost would name that device.
       printf '  %sbrowser%s   %s%s://%s:%s/%s\n' \
-        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_ip" "$ob_net_port" "$ui_reset"
+        "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_url_ip" "$ob_net_port" "$ui_reset"
     else
       printf '  %sbrowser%s   %shttp://localhost:%s/%s  %s(this device)%s\n' \
         "$ui_dim" "$ui_reset" "$ui_bold" "$ob_http" "$ui_reset" "$ui_grey" "$ui_reset"
       if [ "$ob_ip" != localhost ]; then
         printf '  %snetwork%s   %s%s://%s:%s/%s  %s(other devices)%s\n' \
-          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_ip" "$ob_net_port" "$ui_reset" "$ui_grey" "$ui_reset"
+          "$ui_dim" "$ui_reset" "$ui_bold" "$ob_net_scheme" "$ob_url_ip" "$ob_net_port" "$ui_reset" "$ui_grey" "$ui_reset"
       fi
     fi
   fi

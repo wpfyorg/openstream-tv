@@ -16,7 +16,7 @@ Compose keeps the container ports and data volume in one reusable file, so updat
 
 ## 📝 Step 1: Create the Compose File
 
-Make a new directory such as `openstream-compose` and save this as `compose.yaml`:
+Make a new directory such as `openstream-compose` and save this as `compose.yaml`, replacing `<docker-host-ip>` with the Docker host's LAN address before the first start:
 
 ```yaml
 services:
