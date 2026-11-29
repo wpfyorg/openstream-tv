@@ -50,7 +50,7 @@ Choose a provider in the **Provider** list; selecting it opens that provider's s
 
 A connected provider becomes active when selected, and only one is active at a time, so the playlist, EPG and streams follow that provider. The guide follows it too: PlayboxTV and Tata Play list channels without programmes because they return no usable programme times, and Airtel Xstream and VZY publish programmes only when their guide data includes them.
 
-**Where the list sits:** on phones it is at the top of the dashboard above the playlist fields, and the sign-in panel opens separately below it, so scroll up after changing server settings. On Android TV it is in the right-hand column beside the Local server and playlist controls, with the sign-in panel under it.
+**Where the list sits:** on phones it is at the top of the dashboard above the playlist fields, shown as a two-column grid, and the sign-in panel opens separately below it, so scroll up after changing server settings. On Android TV it is in the right-hand column beside the Local server and playlist controls, with the sign-in panel under it.
 
 ---
 

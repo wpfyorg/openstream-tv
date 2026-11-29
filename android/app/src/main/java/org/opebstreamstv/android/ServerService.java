@@ -111,7 +111,7 @@ public final class ServerService extends Service {
         if (process != null) { process.destroy(); try { if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); process.destroyForcibly(); } process = null; }
     }
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) { NotificationChannel c = new NotificationChannel("jiotv_server", "JioTV local server", NotificationManager.IMPORTANCE_LOW); getSystemService(NotificationManager.class).createNotificationChannel(c); }
+        if (Build.VERSION.SDK_INT >= 26) { NotificationChannel c = new NotificationChannel("jiotv_server", "OpenStream TV local server", NotificationManager.IMPORTANCE_LOW); getSystemService(NotificationManager.class).createNotificationChannel(c); }
     }
     private Notification notification(String text) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));

@@ -237,10 +237,23 @@ public final class MainActivity extends Activity {
         });
         addText(left, "Active provider", television ? 19 : 20, 0xffffffff);
         addText(left, "Select a provider to switch channels or sign in.", television ? 13 : 13, 0xff91a0b3);
+        // Phones show the provider list as a two-column grid to cut scrolling;
+        // Android TV keeps the single full-width column inside its right pane.
+        LinearLayout providerRow = null;
         for (String[] provider : PROVIDERS) {
-            Button switchButton = button(left, provider[1]);
+            LinearLayout host = left;
+            if (!television) {
+                if (providerRow == null) {
+                    providerRow = new LinearLayout(this);
+                    providerRow.setOrientation(LinearLayout.HORIZONTAL);
+                    left.addView(providerRow, spacedParams(2, 2));
+                }
+                host = providerRow;
+            }
+            Button switchButton = button(host, provider[1]);
             providerSwitches.put(provider[0], switchButton);
             switchButton.setOnClickListener(v -> onProviderSwitch(provider[0]));
+            if (!television && host.getChildCount() == 2) providerRow = null;
         }
         addText(left, "Playlist URL", television ? 18 : 20, 0xffffffff);
         playlist = addText(left, "Start the server to get your keyed link.", television ? 14 : 14, 0xffc5d0dd);
@@ -1419,8 +1432,8 @@ public final class MainActivity extends Activity {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams spacedParams(int top, int bottom) { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(top); lp.bottomMargin = dp(bottom); return lp; }
     private TextView addText(LinearLayout p, String s, int size, int color) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); t.setPadding(0, dp(television ? 3 : 10), 0, dp(television ? 3 : 10)); p.addView(t, spacedParams(television ? 1 : 4, television ? 1 : 4)); return t; }
-    private EditText field(LinearLayout p, String hint) { EditText e = new EditText(this); e.setId(View.generateViewId()); e.setSingleLine(true); e.setHint(hint); e.setTextColor(0xffffffff); e.setHintTextColor(0xff91a0b3); e.setTextSize(television ? 20 : 16); e.setPadding(dp(16), dp(television ? 14 : 8), dp(16), dp(television ? 14 : 8)); e.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_field_background); p.addView(e, spacedParams(television ? 8 : 4, television ? 8 : 4)); return e; }
-    private Button button(LinearLayout p, String label) { Button b = new Button(this); b.setId(View.generateViewId()); b.setText(label); b.setAllCaps(false); b.setTextSize(television ? 18 : 14); b.setTextColor(getResources().getColorStateList(org.opebstreamstv.android.R.color.tv_button_text)); b.setMinHeight(dp(television ? 64 : 48)); b.setPadding(dp(20), dp(television ? 12 : 8), dp(20), dp(television ? 12 : 8)); b.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_button_background); b.setFocusable(true); b.setFocusableInTouchMode(false); LinearLayout.LayoutParams lp = p.getOrientation() == LinearLayout.HORIZONTAL ? new LinearLayout.LayoutParams(0, -2, 1) : spacedParams(television ? 8 : 4, television ? 8 : 4); if (p.getOrientation() == LinearLayout.HORIZONTAL) { lp.leftMargin = dp(4); lp.rightMargin = dp(4); } p.addView(b, lp); return b; }
+    private EditText field(LinearLayout p, String hint) { EditText e = new EditText(this); e.setId(View.generateViewId()); e.setSingleLine(true); e.setHint(hint); e.setTextColor(0xffffffff); e.setHintTextColor(0xff91a0b3); e.setTextSize(television ? 20 : 16); e.setPadding(dp(16), dp(14), dp(16), dp(14)); e.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_field_background); p.addView(e, spacedParams(television ? 8 : 4, television ? 8 : 4)); return e; }
+    private Button button(LinearLayout p, String label) { Button b = new Button(this); b.setId(View.generateViewId()); b.setText(label); b.setAllCaps(false); b.setTextSize(television ? 18 : 15); b.setTextColor(getResources().getColorStateList(org.opebstreamstv.android.R.color.tv_button_text)); b.setMinHeight(dp(television ? 64 : 52)); b.setPadding(dp(television ? 20 : 18), dp(television ? 12 : 12), dp(television ? 20 : 18), dp(television ? 12 : 12)); b.setBackgroundResource(org.opebstreamstv.android.R.drawable.tv_button_background); b.setFocusable(true); b.setFocusableInTouchMode(false); LinearLayout.LayoutParams lp = p.getOrientation() == LinearLayout.HORIZONTAL ? new LinearLayout.LayoutParams(0, -2, 1) : spacedParams(television ? 8 : 4, television ? 8 : 4); if (p.getOrientation() == LinearLayout.HORIZONTAL) { lp.leftMargin = dp(4); lp.rightMargin = dp(4); } p.addView(b, lp); return b; }
     private void say(String s) { runOnUiThread(() -> { if (status != null) status.setText(s); }); }
     private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener = (requestCode, result) -> {
         if (requestCode != SHIZUKU_PERMISSION) return;
@@ -1654,7 +1667,7 @@ public final class MainActivity extends Activity {
         });
     }
     private JSONObject post(String path, JSONObject data) throws Exception { HttpURLConnection c=(HttpURLConnection)new URL(LocalServerEndpoint.baseUrl(this)+path).openConnection(); c.setRequestMethod("POST"); c.setConnectTimeout(8000); c.setReadTimeout(20000); c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json"); try(OutputStream o=c.getOutputStream()){o.write(data.toString().getBytes(StandardCharsets.UTF_8));} InputStream in=c.getResponseCode()<400?c.getInputStream():c.getErrorStream(); ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] buf=new byte[512]; int n; while((n=in.read(buf))!=-1) out.write(buf,0,n); return new JSONObject(out.toString("UTF-8")); }
-    private void copyUrl() { if(playlistUrl.isEmpty()) return; ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("JioTV playlist",playlistUrl)); say("Playlist URL copied"); }
+    private void copyUrl() { if(playlistUrl.isEmpty()) return; ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenStream TV playlist",playlistUrl)); say("Playlist URL copied"); }
     private void confirmLogoutProvider() {
         if (tvLogoutDisabled) { say("Logout is currently unavailable."); return; }
         final String provider = selectedProvider;
@@ -1736,7 +1749,7 @@ public final class MainActivity extends Activity {
     private void openUrl() {
         if (playlistUrl.isEmpty()) return;
         rememberTvReturnFocus(openButton);
-        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("JioTV playlist", playlistUrl));
+        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenStream TV playlist", playlistUrl));
 
         Intent tvPlayer = iptvLaunchIntent("ar.tvplayer.tv");
         Intent tubPlayer = iptvLaunchIntent("com.tubs.tubplayer");
