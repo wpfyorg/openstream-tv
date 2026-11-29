@@ -24,6 +24,12 @@
   let { id } = $props();
 
   let quality = $state(localStorage.getItem("quality") || "auto");
+  // Public HTTPS readiness from GET /tls/status, used to point the
+  // insecure-context error at a working HTTPS address when one exists.
+  let tlsInfo = $state(null);
+  const secureUrl = $derived(
+    tlsInfo?.tls && tlsInfo.tlsPort ? `https://${location.hostname}:${tlsInfo.tlsPort}/` : null,
+  );
   let channel = $state(null);
   let allChannels = $state([]);
   let guide = $state([]);
@@ -97,7 +103,10 @@
     }
 
     if (kind === "insecure_context") {
-      setPlayerState("secure", "Secure connection", "Needs a secure connection", "Protected and encrypted streams require HTTPS or localhost in a browser. Open the app over HTTPS, then try again.");
+      const detail = secureUrl
+        ? `Protected and encrypted streams require HTTPS or localhost in a browser. Open this app over HTTPS at ${secureUrl}, then try again. The certificate must be trusted on this device first — see the HTTPS card in account settings.`
+        : "Protected and encrypted streams require HTTPS or localhost in a browser. HTTPS must be enabled on the server (start it with the --tls option) and set up from the HTTPS card in account settings.";
+      setPlayerState("secure", "Secure connection", "Needs a secure connection", detail);
       return;
     }
     if (kind === "browser_unsupported") {
@@ -526,6 +535,9 @@
     window.addEventListener("online", onOnline);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+    api("/tls/status")
+      .then((status) => (tlsInfo = status))
+      .catch(() => {});
     markActivity();
     return () => {
       clearInterval(clockTimer);
@@ -655,6 +667,9 @@
             <a class="retry-button" href="#/settings">Open account settings</a>
           {:else}
             <button class="retry-button" onclick={() => start(id, quality)}>Try again</button>
+          {/if}
+          {#if playerState.kind === "secure" && secureUrl}
+            <a class="retry-button" href={secureUrl}>Open HTTPS</a>
           {/if}
           <a class="channels-button" href="#/channels">All channels</a>
         </div>

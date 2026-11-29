@@ -14,6 +14,15 @@
   let error = $state("");
   let pw = $state({ current: "", next: "", message: "", ok: false });
   let providerBusy = $state("");
+  // Public HTTPS readiness from GET /tls/status. Null means we could not read
+  // it, so the HTTPS card stays hidden rather than showing stale info.
+  let tlsInfo = $state(null);
+
+  // The address a viewing device should open over HTTPS. Built from the current
+  // hostname and the reported TLS port; null whenever HTTPS is off.
+  let httpsUrl = $derived(
+    tlsInfo?.tls && tlsInfo.tlsPort ? `https://${location.hostname}:${tlsInfo.tlsPort}/` : null,
+  );
 
   const activeProvider = $derived.by(() => {
     const product = status?.catalogue?.activeProduct;
@@ -28,6 +37,16 @@
       error = "";
     } catch (err) {
       error = err.message;
+    }
+  }
+
+  // The certificate fingerprint and HTTPS port are public, so this needs no
+  // session. On any failure the HTTPS card is simply not shown.
+  async function loadTls() {
+    try {
+      tlsInfo = await api("/tls/status");
+    } catch {
+      tlsInfo = null;
     }
   }
 
@@ -116,7 +135,10 @@
   // opened on the server's own HTTPS port, offer the plain-HTTP origin instead.
   let iptvOrigin = $derived(plainHttpOrigin(location, status));
 
-  onMount(refresh);
+  onMount(() => {
+    refresh();
+    loadTls();
+  });
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -276,6 +298,42 @@
     </div>
   </section>
 
+  {#if tlsInfo}
+    <section class="group" aria-labelledby="group-https">
+      <header class="group-head">
+        <h2 id="group-https">HTTPS</h2>
+        <p class="muted">Protected and encrypted streams need a secure, trusted connection between the viewing device and this server.</p>
+      </header>
+      <div class="cols">
+        <section class="card">
+          {#if httpsUrl}
+            <h2>HTTPS is available</h2>
+            <CopyField label="HTTPS address" value={httpsUrl} />
+            <p class="muted">The server uses a self-signed certificate, so a viewing device will warn until you trust it.</p>
+            {#if tlsInfo.fingerprint}
+              <CopyField label="Certificate SHA-256 fingerprint" value={tlsInfo.fingerprint} />
+            {/if}
+            <div class="card-actions">
+              <a class="btn" href="/tls/cert.pem" download>Download certificate</a>
+              <a class="btn" href={httpsUrl}>Open HTTPS</a>
+            </div>
+            <p class="muted note">
+              The device you watch on must trust this certificate (from the download above) before protected
+              playback works over HTTPS.
+            </p>
+            <p class="muted note">
+              To verify it, compare the fingerprint with <code>ost tls info</code> over a trusted channel such as
+              SSH. A page served over HTTP cannot authenticate the certificate by itself.
+            </p>
+          {:else}
+            <h2>HTTPS is off</h2>
+            <p class="muted">Start the server with <code>ost serve --tls</code> to serve the app over HTTPS, which protected playback in a browser needs.</p>
+          {/if}
+        </section>
+      </div>
+    </section>
+  {/if}
+
   <section class="group" aria-labelledby="group-security">
     <header class="group-head">
       <h2 id="group-security">Security</h2>
@@ -325,6 +383,7 @@
   .group-head p { margin: 0; font-size: 13px; }
   .discord { color: var(--accent); font-weight: 650; }
   .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   h2 { margin: 0; font-size: 17px; }
   .pill {
     padding: 1px 8px;
@@ -347,5 +406,6 @@
   p { margin: 0; }
   form { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: flex-start; }
   .small { font-size: 13px; margin-top: 16px; }
+  .note { font-size: 13px; }
   code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 </style>
