@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OpenStream TV's own strings. Everything else lives in the pinned tv.own.owntv:core library
+  (see android/README.md for provenance); the app module carries only the identity and
+  scaffold strings OpenStream adds on top of it. ost_app_name deliberately has no per-locale
+  variants: the launcher label must read "OpenStream TV" in every locale, while core's
+  translated app_name continues to serve the screens that still use it.
+-->
+<resources>
+    <string name="ost_app_name">OpenStream TV</string>
+    <string name="ost_no_provider_title">No provider configured</string>
+    <string name="ost_no_provider_body">This is the native OpenStream TV app. It is up and running, but no TV provider is set up in this build yet — provider sign-in, channels and playback arrive in an upcoming release.</string>
+    <string name="ost_no_provider_exit">Exit</string>
+</resources>

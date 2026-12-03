@@ -4,9 +4,6 @@ on:
   pull_request:
     paths:
       - "android/**"
-      - "src/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/android-app.yml"
   workflow_dispatch:
 
@@ -16,64 +13,94 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # JDK 25 is what android/gradle/gradle-daemon-jvm.properties pins for the Gradle
+      # daemon; the wrapper would otherwise download it via its foojay toolchain URLs.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
       - uses: android-actions/setup-android@v4
-      - name: Install SDK and NDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: android-slim
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Package slim server executables
+      # The app compiles against SDK platform 37 (the local build resolves android-37.0);
+      # AGP fetches the build-tools revision it wants itself. The major-only id is the fallback
+      # for sdkmanager builds that predate the minor-versioned platform packages.
+      - name: Install SDK platform and build tools
         shell: bash
-        run: ./android/scripts/build-rust-binaries.sh
-      - name: Install Gradle
-        shell: bash
-        env:
-          GRADLE_VERSION: "8.10.2"
         run: |
           set -euo pipefail
-          url="https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
-          for attempt in 1 2 3 4 5; do
-            if curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/gradle.zip" "$url"; then
-              break
-            fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "Gradle ${GRADLE_VERSION} download failed after 5 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 10))
-          done
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37"
+          # The APK assertions below execute aapt2; keep the tools revision explicit instead of
+          # relying on whatever AGP happens to download.
+          sdkmanager "build-tools;36.0.0" || sdkmanager "build-tools;35.0.0"
+      # The :app preBuild runs tools/i18n/check_hardcoded_strings.py; fail early if Python is absent.
+      - name: Verify Python for the i18n build gate
+        run: python3 --version
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.10.2"
-      - name: Build sideloadable debug APK
+      - name: Build debug APKs and run unit tests
         working-directory: android
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
-      - name: Check packaged ABIs
+        # testDebugUnitTest resolves to the standard flavor only under AGP 9, so both flavors'
+        # debug unit-test tasks are named explicitly: the ABI flavors differ in packaged native
+        # libs, not in testable source, and a break in either must fail this job.
+        run: ./gradlew --no-daemon testStandardDebugUnitTest testX86_64DebugUnitTest assembleDebug
+      - name: Check the APKs are launchable native OpenStream builds
         shell: bash
         run: |
           set -euo pipefail
-          apk="android/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$apk"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -Z1 "$apk" | grep -Fx "lib/$abi/libopenstream_exec.so"
+          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)"
+          standard="android/app/build/outputs/apk/standard/debug/app-standard-debug.apk"
+          emulator="android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk"
+          for apk in "$standard" "$emulator"; do
+            test -s "$apk"
+            # Read the archive listing once: piping a large `unzip -Z1` into `grep -q` lets grep
+            # exit on the first match, unzip die of SIGPIPE, and pipefail turn the pipeline red for
+            # a *passing* assertion (and the inverted form would then pass a real failure).
+            entries="$(unzip -Z1 "$apk")"
+            badging="$("$aapt2" dump badging "$apk")"
+            tree="$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")"
+            # The new package id: a smoke install must not collide with any existing app.
+            grep -q "^package: name='org.wpfy.openstreamtv'" <<<"$badging"
+            # OpenStream TV display identity on the launcher.
+            grep -q "application-label:'OpenStream TV'" <<<"$badging"
+            # A launchable entry point resolves (aapt only reports enabled components).
+            grep -q "launchable-activity" <<<"$badging"
+            # Both launcher categories retained: TV leanback launchers and phone/box home screens.
+            grep -q 'android.intent.category.LEANBACK_LAUNCHER' <<<"$tree"
+            grep -q 'android.intent.category.LAUNCHER' <<<"$tree"
+            # Negative assertions are spelled as explicit `if grep; then exit 1; fi`: `set -e`
+            # does not act on a failed command that starts with `!`, so `! grep …` would let a
+            # forbidden match pass silently.
+            # No bundled Rust server: the old companion's executable must not be back.
+            if grep -q 'libopenstream_exec.so' <<<"$entries"; then
+              echo "::error::$apk still contains libopenstream_exec.so"; exit 1
+            fi
+            # Self-update stays inaccessible, including anything :core might merge back in.
+            if grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"; then
+              echo "::error::$apk declares REQUEST_INSTALL_PACKAGES"; exit 1
+            fi
+            # No browsable deep link can carry an outside intent into the app. VIEW actions
+            # inside <queries> are package-visibility declarations, not intent filters.
+            if grep -q 'android.intent.category.BROWSABLE' <<<"$tree"; then
+              echo "::error::$apk still has a BROWSABLE intent filter"; exit 1
+            fi
+            # aapt2 prints the attribute resource id inline (`scheme(0x…)="owntv"`), so match both
+            # shapes; a literal `android:scheme=` would silently never match.
+            if grep -Eq 'android:scheme(\(0x[0-9a-fA-F]+\))?="owntv"' <<<"$tree"; then
+              echo "::error::$apk still declares the owntv:// scheme"; exit 1
+            fi
           done
+          # The STB is a 32-bit ARM (API 30) device: the standard flavor must package armeabi-v7a.
+          grep -Fx 'lib/armeabi-v7a/libmpv.so' <<<"$(unzip -Z1 "$standard")"
+          # Modern Android TV boxes are arm64: the same standard flavor must also carry arm64-v8a.
+          grep -Fx 'lib/arm64-v8a/libmpv.so' <<<"$(unzip -Z1 "$standard")"
+          # And a native engine must actually be in the APK (it is a native app, not a web shell).
+          grep -Fx 'lib/x86_64/libmpv.so' <<<"$(unzip -Z1 "$emulator")"
       - uses: actions/upload-artifact@v4
         with:
-          name: openstream-tv-slim-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: openstream-tv-android-debug-apks
+          path: |
+            android/app/build/outputs/apk/standard/debug/app-standard-debug.apk
+            android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
           if-no-files-found: error
           retention-days: 7
