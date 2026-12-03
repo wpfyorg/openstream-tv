@@ -1,30 +1,304 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC and
+         POST_NOTIFICATIONS are declared by :core, together with WorkManager's foreground-service
+         host: core is what does the networking and runs the sync/download worker. They merge in
+         from there — see core/src/main/AndroidManifest.xml. -->
+
+    <!-- In-app updates are not part of the OpenStream scaffold: provider setup arrives in a later
+         release and the app never hands a downloaded APK to the system installer, so the install
+         permission OwnTV declares is deliberately not carried over. The updater code stays gated
+         behind the unreachable shell until a later PR decides what replaces it. -->
+
+    <!-- MODIFY_AUDIO_SETTINGS is declared by :player-core, which owns VolumeBoost. -->
+
+    <!-- Android TV provider writes for Watch Next cards. -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+
+    <!-- Downloads & backup to user-chosen folders (SAF's document picker is absent on most TVs).
+         READ stays declared through API 32: dropping it left some OEM builds (TCL Android 12,
+         "Permission Shield") with NO grantable storage entry at all — MANAGE_EXTERNAL_STORAGE alone
+         is a special app access their settings never surface. With READ declared, requesting it on
+         API 30–32 opens the system "Files and media" screen, which also lists
+         "Allow management of all files" because MANAGE is declared. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <!-- Settings › App › Auto start. From Android 10 an app may open itself from the background only
+         with "Display over other apps"; OwnTV asks for it when an auto-start option is turned on and
+         draws nothing over other apps. RECEIVE_BOOT_COMPLETED merges in from :core. The wake listener
+         is a specialUse foreground service: no other type describes waiting for the screen to come on. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <uses-feature android:name="android.software.leanback" android:required="false" />
-    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <application android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:label="Openstream TV Slim" android:icon="@drawable/ic_launcher" android:banner="@drawable/tv_banner" android:usesCleartextTraffic="true">
-        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku" android:enabled="true" android:exported="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-        <service android:name=".AdbPairingService" android:exported="false" android:process=":adb_pairing" />
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- TV-first app, but allow non-TV installs too: touchscreen optional, and leanback is NOT required
+         (required=true blocked plain phones / non-TV armv7a boxes that don't report the leanback feature). -->
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+
+    <!-- Voice search hands the listening to the system's speech recogniser, so no microphone permission
+         is needed. From Android 11 the app can only see that recogniser if it names the action here;
+         without it Search would hide the microphone even where one exists. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".OwnTVApp"
+        android:allowBackup="false"
+        android:banner="@drawable/owntv_banner_eggshell"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/owntv_icon_eggshell"
+        android:label="@string/ost_app_name"
+        android:requestLegacyExternalStorage="true"
+        android:roundIcon="@mipmap/owntv_icon_eggshell"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.OwnTV"
+        android:usesCleartextTraffic="true">
+
+        <!-- Shares downloaded files (media opened in external players) as content URIs. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Disable WorkManager default auto-init; OwnTVApp provides Configuration. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
+        <!-- One launcher activity per icon colour (core's AppIcon); AppIconSwitcher keeps exactly one
+             enabled. MainActivity is the default (Eggshell) and keeps its name, so an icon placed before this change still
+             opens the app. Each carries its own icon, banner, launch-screen theme and the MAIN launcher
+             filters. LEANBACK_LAUNCHER shows it on TV launchers; LAUNCHER on phone/tablet/box home screens.
+             The upstream owntv://deep-link filters are deliberately not carried over in PR 1: the scaffold
+             has nothing that may act on a playback/open URI, and keeping the scheme would collide with an
+             installed upstream OwnTV. A playback scheme returns with Media3 in PR 4; until then no
+             intent beyond the two launcher categories opens the app from outside.
+
+             configChanges: a remote waking up (keyboard/navigation), an HDR or frame-rate mode switch
+             (uiMode/colorMode/screen*) or a density change must not rebuild the Activity mid-film — that
+             closed the player and re-ran the startup popups. locale|layoutDirection are left out on
+             purpose: a script-family language switch still needs its one recreate (LocalizedContent).
+             supportsPictureInPicture: Settings › Video player › Picture-in-picture when leaving the app;
+             the window resizes the activity, which screenSize|smallestScreenSize|screenLayout keep alive. -->
+        <activity
+            android:name=".MainActivityPetrol"
+            android:banner="@drawable/owntv_banner_petrol"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_petrol"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_petrol"
+            android:theme="@style/Theme.OwnTV.Starting.Petrol"
+            android:windowSoftInputMode="adjustPan">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".ServerService" android:exported="false" android:stopWithTask="false" />
-        <receiver android:name=".BootReceiver" android:enabled="true" android:exported="false">
+
+        <activity
+            android:name=".MainActivitySunflower"
+            android:banner="@drawable/owntv_banner_sunflower"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_sunflower"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_sunflower"
+            android:theme="@style/Theme.OwnTV.Starting.Sunflower"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivityCobalt"
+            android:banner="@drawable/owntv_banner_cobalt"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_cobalt"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_cobalt"
+            android:theme="@style/Theme.OwnTV.Starting.Cobalt"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivityTomato"
+            android:banner="@drawable/owntv_banner_tomato"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_tomato"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_tomato"
+            android:theme="@style/Theme.OwnTV.Starting.Tomato"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivityBoard"
+            android:banner="@drawable/owntv_banner_board"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_board"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_board"
+            android:theme="@style/Theme.OwnTV.Starting.Board"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:banner="@drawable/owntv_banner_eggshell"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_eggshell"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_eggshell"
+            android:theme="@style/Theme.OwnTV.Starting.Eggshell"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivityOlive"
+            android:banner="@drawable/owntv_banner_olive"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_olive"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_olive"
+            android:theme="@style/Theme.OwnTV.Starting.Olive"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivityOliveCream"
+            android:banner="@drawable/owntv_banner_olive_cream"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_olive_cream"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_olive_cream"
+            android:theme="@style/Theme.OwnTV.Starting.OliveCream"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+
+        <activity
+            android:name=".MainActivityPixel"
+            android:banner="@drawable/owntv_banner_pixel"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/owntv_icon_pixel"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:roundIcon="@mipmap/owntv_icon_pixel"
+            android:theme="@style/Theme.OwnTV.Starting.Pixel"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Auto start (AutoStart.kt). Both run in the bare :autostart process, where OwnTVApp starts
+             nothing, so the wake listener does not keep the whole app in memory. The receiver is
+             exported because these are system broadcasts; the service is not. -->
+        <receiver
+            android:name=".features.autostart.AutoStartReceiver"
+            android:process=":autostart"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".features.autostart.WakeListenerService"
+            android:process=":autostart"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Listens for the screen turning on so the app can open when the TV wakes from sleep, a setting the user turns on." />
+        </service>
+
     </application>
+
 </manifest>
