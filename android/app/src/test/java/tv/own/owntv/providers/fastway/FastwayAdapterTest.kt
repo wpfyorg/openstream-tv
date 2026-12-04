@@ -6,14 +6,17 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,15 +41,36 @@ class FastwayAdapterTest {
         }
     }
 
-    private fun response(code: Int, body: String, location: String? = null): Response {
+    private fun response(code: Int, body: String, location: String? = null): Response =
+        response(code, body.toResponseBody("application/json".toMediaType()), location)
+
+    private fun response(code: Int, body: ResponseBody, location: String? = null): Response {
         val builder = Response.Builder()
             .request(Request.Builder().url("http://fwlivetvapp.netplus.co.in:8080/apiv2/credentials/loginMini").build())
             .protocol(Protocol.HTTP_1_1)
             .code(code)
             .message("test")
-            .body(body.toResponseBody("application/json".toMediaType()))
+            .body(body)
         if (location != null) builder.header("Location", location)
         return builder.build()
+    }
+
+    /**
+     * A login reply padded well past the adapter's 256 KiB cap. [knownLength] false drops the
+     * `Content-Length` so the response is chunked and the cap must be enforced while streaming.
+     * Without the cap this body parses as a successful login, so a regression fails loudly.
+     */
+    private fun oversizedBody(knownLength: Boolean): ResponseBody {
+        val json =
+            """{"status_code":200,"response_object":[{"access_token":"opaque-token"}],""" +
+                """"padding":"${"x".repeat(256 * 1024)}"}"""
+        val bytes = Buffer().writeUtf8(json)
+        val size = bytes.size
+        return object : ResponseBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength(): Long = if (knownLength) size else -1L
+            override fun source(): BufferedSource = bytes
+        }
     }
 
     private fun adapter(
@@ -232,29 +256,43 @@ class FastwayAdapterTest {
     }
 
     @Test
+    fun `an oversized provider body is refused`() = runBlocking {
+        for (knownLength in listOf(true, false)) {
+            val http = ScriptedHttp { response(200, oversizedBody(knownLength)) }
+            assertEquals(
+                "oversized body (known length=$knownLength) must not become a session",
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(http).signInWithPassword("fastuser", "secret-pass"),
+            )
+        }
+    }
+
+    @Test
     fun `cancelling the caller cancels the in flight request`() = runBlocking {
         val entered = CountDownLatch(1)
-        val cancelled = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var call: Call? = null
         val stalling = Interceptor { chain ->
+            call = chain.call()
             entered.countDown()
-            val deadline = System.currentTimeMillis() + 5_000
-            while (!chain.call().isCanceled() && System.currentTimeMillis() < deadline) {
-                Thread.sleep(5)
-            }
-            cancelled.countDown()
-            throw IOException("cancelled")
+            release.await(10, TimeUnit.SECONDS)
+            throw IOException("released")
         }
         val adapter = FastwayAdapter(OkHttpClient.Builder().addInterceptor(stalling).build())
 
         val job = launch(Dispatchers.IO) {
             adapter.signInWithPassword("fastuser", "secret-pass")
         }
-        assertTrue(entered.await(5, TimeUnit.SECONDS))
-        job.cancel()
-        job.join()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            job.join()
 
-        assertTrue(job.isCancelled)
-        assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+            assertTrue(job.isCancelled)
+            assertTrue("the underlying HTTP call must be cancelled", call?.isCanceled() == true)
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test

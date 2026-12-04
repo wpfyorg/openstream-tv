@@ -4,9 +4,7 @@ import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -36,8 +35,10 @@ import tv.own.owntv.providers.ProviderSession
  * or mutates the session manager.
  *
  * Requests are bounded by a whole-call timeout and cancellable: abandoning the coroutine cancels
- * the in-flight OkHttp call. Redirect following is disabled outright, so a credential-bearing
- * request can never be re-sent to another origin.
+ * the in-flight OkHttp call. Replies are read on the callback thread and capped at
+ * [MAX_BODY_BYTES], so a hostile or broken provider cannot balloon memory, and the response is
+ * always closed before the coroutine resumes. Redirect following is disabled outright, so a
+ * credential-bearing request can never be re-sent to another origin.
  */
 class FastwayAdapter(
     client: OkHttpClient,
@@ -81,6 +82,9 @@ class FastwayAdapter(
     /** One completed HTTP exchange: either a received reply or a transport-level failure. */
     private sealed interface Reply {
         data class Received(val code: Int, val body: String) : Reply
+
+        /** The provider sent a body larger than [MAX_BODY_BYTES]; it is never buffered whole. */
+        data object Oversized : Reply
         data object Transport : Reply
     }
 
@@ -119,6 +123,8 @@ class FastwayAdapter(
             .build()
         return when (val reply = exchange(request)) {
             Reply.Transport -> ProviderLoginResult.Failed(ProviderLoginFailure.NETWORK)
+            // A reply too large to be a login envelope is as unusable as a broken one.
+            Reply.Oversized -> ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
             is Reply.Received -> parseLogin(reply, username, password, device, issuedAt)
         }
     }
@@ -184,39 +190,61 @@ class FastwayAdapter(
     }
 
     private suspend fun exchange(request: Request): Reply = try {
-        val response = http.newCall(request).awaitResponse()
-        withContext(Dispatchers.IO) {
-            response.use { Reply.Received(it.code, it.body.string()) }
-        }
+        http.newCall(request).awaitReply()
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (_: IOException) {
         Reply.Transport
     }
 
-    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+    private suspend fun Call.awaitReply(): Reply = suspendCancellableCoroutine { continuation ->
+        // Abandoning the coroutine cancels the call: the provider request stops, not just the
+        // awaiter. This covers both the waiting phase and a body still streaming to the callback.
+        continuation.invokeOnCancellation { cancel() }
         enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isCancelled) return
-                    continuation.resumeWith(Result.failure(e))
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (continuation.isCancelled) {
-                        response.close()
-                        return
+                    // Read and close on the callback thread so no response is ever handed to the
+                    // coroutine: a cancellation cannot strand an open body, and `use` guarantees
+                    // the connection is released on every path.
+                    val reply = try {
+                        response.use { readBounded(it) }
+                    } catch (_: IOException) {
+                        Reply.Transport
                     }
-                    continuation.resumeWith(Result.success(response))
+                    if (continuation.isActive) continuation.resumeWith(Result.success(reply))
                 }
             },
         )
-        // Abandoning the coroutine cancels the call: the provider request stops, not just the awaiter.
-        continuation.invokeOnCancellation { cancel() }
+    }
+
+    /**
+     * Reads at most [MAX_BODY_BYTES] of [response] and closes over the caller's `use` block. The
+     * declared length is checked first, then the stream is drained one byte past the cap so a
+     * chunked body with no `Content-Length` is bounded too.
+     */
+    private fun readBounded(response: Response): Reply {
+        val body = response.body
+        if (body.contentLength() > MAX_BODY_BYTES) return Reply.Oversized
+        val source = body.source()
+        val buffer = Buffer()
+        while (buffer.size <= MAX_BODY_BYTES) {
+            val read = source.read(buffer, minOf(MAX_BODY_BYTES + 1L - buffer.size, READ_CHUNK_BYTES))
+            if (read == -1L) break
+        }
+        if (buffer.size > MAX_BODY_BYTES) return Reply.Oversized
+        val charset = body.contentType()?.charset() ?: Charsets.UTF_8
+        return Reply.Received(response.code, buffer.readString(charset))
     }
 
     private companion object {
         const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 20_000L
+        const val MAX_BODY_BYTES = 256L * 1024L
+        const val READ_CHUNK_BYTES = 8L * 1024L
         const val BOX_ID_BYTES = 16
         const val MAC_BYTES = 6
         const val HEX_DIGITS = "0123456789abcdef"
