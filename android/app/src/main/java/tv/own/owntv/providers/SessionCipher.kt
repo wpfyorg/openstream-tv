@@ -1,5 +1,6 @@
 package tv.own.owntv.providers
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.ProviderException
@@ -97,32 +98,34 @@ interface SessionCipher {
 
 /**
  * AES-GCM over a key supplied by [SessionKeyProvider]. The keystore stays behind
- * [SessionKeyProvider]: this class is plain javax.crypto, so the identical code runs on the JVM
- * tests (against a generated AES key) and on the device (against the AndroidKeyStore key).
+ * [SessionKeyProvider]: apart from the single [KeyPermanentlyInvalidatedException] identity check
+ * — Android's only explicit "this key is permanently unusable" signal, and the only thing that
+ * may ever replace an alias — this class is plain javax.crypto, so the identical code runs on the
+ * JVM tests (against a generated AES key) and on the device (against the AndroidKeyStore key).
  */
 class AesGcmSessionCipher(private val keys: SessionKeyProvider) : SessionCipher {
 
-    override fun encrypt(plaintext: ByteArray, authenticatedData: ByteArray): SealedSessionData {
-        val key = encryptionKey()
-        return try {
-            encryptOnce(key, plaintext, authenticatedData)
-        } catch (_: InvalidKeyException) {
-            // The cipher itself says the key is unusable (for example after a lock-screen change),
-            // which is the explicit case where replacing it is safe. Forget it, create a fresh one
-            // and encrypt once more; the caller persists the in-memory sessions under it.
-            keys.invalidateKey()
-            try {
-                encryptOnce(encryptionKey(), plaintext, authenticatedData)
-            } catch (retry: GeneralSecurityException) {
-                throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, retry)
-            } catch (retry: ProviderException) {
-                throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, retry)
-            }
-        } catch (e: GeneralSecurityException) {
-            throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, e)
-        } catch (e: ProviderException) {
-            throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, e)
+    override fun encrypt(plaintext: ByteArray, authenticatedData: ByteArray): SealedSessionData = try {
+        encryptOnce(encryptionKey(), plaintext, authenticatedData)
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        // The one Android signal that proves permanent invalidation. Forget the key, create a
+        // fresh one and encrypt once more; the caller persists the in-memory sessions under it.
+        keys.invalidateKey()
+        try {
+            encryptOnce(encryptionKey(), plaintext, authenticatedData)
+        } catch (retry: GeneralSecurityException) {
+            throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, retry)
+        } catch (retry: ProviderException) {
+            throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, retry)
         }
+    } catch (e: InvalidKeyException) {
+        // A generic key rejection says nothing about permanence — a transient Android auth or
+        // keystore service error looks exactly like this. Keep the alias, fail safely.
+        throw SessionCipherException(SessionCipherFailure.KEY_UNAVAILABLE, e)
+    } catch (e: GeneralSecurityException) {
+        throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, e)
+    } catch (e: ProviderException) {
+        throw SessionCipherException(SessionCipherFailure.ENCRYPT_FAILED, e)
     }
 
     override fun decrypt(sealed: SealedSessionData, authenticatedData: ByteArray): ByteArray {
@@ -142,8 +145,12 @@ class AesGcmSessionCipher(private val keys: SessionKeyProvider) : SessionCipher 
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(SessionCrypto.TAG_BITS, sealed.iv))
             cipher.updateAAD(authenticatedData)
             cipher.doFinal(sealed.ciphertext)
-        } catch (e: InvalidKeyException) {
+        } catch (e: KeyPermanentlyInvalidatedException) {
             throw SessionCipherException(SessionCipherFailure.KEY_INVALID, e)
+        } catch (e: InvalidKeyException) {
+            // Generic rejection: the key's state is unknown, so report unavailable — the caller
+            // keeps whatever it already holds instead of discarding it as permanently gone.
+            throw SessionCipherException(SessionCipherFailure.KEY_UNAVAILABLE, e)
         } catch (e: GeneralSecurityException) {
             throw SessionCipherException(SessionCipherFailure.DECRYPT_FAILED, e)
         } catch (e: ProviderException) {
@@ -165,6 +172,9 @@ class AesGcmSessionCipher(private val keys: SessionKeyProvider) : SessionCipher 
     private fun encryptionKey(): SecretKey = try {
         keys.keyForEncryption()
     } catch (e: SessionCipherException) {
+        throw e
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        // Let the explicit permanent-invalidation signal reach the rekey path.
         throw e
     } catch (e: GeneralSecurityException) {
         throw SessionCipherException(SessionCipherFailure.KEY_UNAVAILABLE, e)

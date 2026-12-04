@@ -1,14 +1,12 @@
 package tv.own.owntv.providers
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.IOException
 import java.security.GeneralSecurityException
-import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.ProviderException
-import java.security.UnrecoverableKeyException
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -17,16 +15,18 @@ import javax.crypto.SecretKey
  * AndroidKeyStore and never leaves it — only ciphertext does. It is not user-authentication
  * gated: sessions must be readable the moment the TV app starts, without a prompt.
  *
- * The lookup distinguishes three states without conflating them: an absent alias (safe to
- * create), a key the keystore explicitly reports as permanently unusable (safe to replace), and
- * a lookup that failed for an unknown reason (fail safely — generating here could overwrite an
- * existing alias whose key is still needed).
+ * Replacement is permitted in exactly two cases: a verified absent alias, or Android's explicit
+ * [KeyPermanentlyInvalidatedException]. Every other error — including the generic
+ * `UnrecoverableKeyException` and `InvalidKeyException` a transient auth or keystore service
+ * failure produces — keeps the existing alias and reports the key unavailable, because a key
+ * lookup that failed for an unknown reason must never cause a new key to overwrite it.
  */
 internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
 
     override fun lookupKey(): SessionKeyLookup = try {
         val store = keyStore()
         if (!store.containsAlias(KEY_ALIAS)) {
+            // Verified absence: the only "no key" outcome that safely permits creating one.
             SessionKeyLookup.Absent
         } else {
             val key = store.getKey(KEY_ALIAS, null) as? SecretKey
@@ -35,13 +35,18 @@ internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
                 // unknown, so never treat this as an absent alias.
                 SessionKeyLookup.Unavailable
             } else {
-                keyState(key)
+                // No read-time cipher probe: whether the key still works is decided by the real
+                // encrypt/decrypt operation, which alone can tell a permanent invalidation
+                // (KeyPermanentlyInvalidatedException) from a transient failure.
+                SessionKeyLookup.Usable(key)
             }
         }
-    } catch (e: UnrecoverableKeyException) {
-        // The keystore explicitly says this key cannot be recovered: replacing it is safe.
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        // The keystore's explicit permanent-invalidation signal, surfaced during the lookup.
         SessionKeyLookup.PermanentlyUnusable
     } catch (e: GeneralSecurityException) {
+        // UnrecoverableKeyException and every other generic keystore error: unknown, not absent
+        // and not proven permanent. Keep the alias; fail safely.
         SessionKeyLookup.Unavailable
     } catch (e: IOException) {
         SessionKeyLookup.Unavailable
@@ -60,19 +65,9 @@ internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
     }
 
     override fun invalidateKey() {
+        // Only called with a proven-permanent context: the cipher saw
+        // KeyPermanentlyInvalidatedException, or the lookup did.
         deleteAlias()
-    }
-
-    /** A key can be listed yet permanently invalidated; only a cipher init reveals that. */
-    private fun keyState(key: SecretKey): SessionKeyLookup = try {
-        Cipher.getInstance(SessionCrypto.TRANSFORMATION).init(Cipher.ENCRYPT_MODE, key)
-        SessionKeyLookup.Usable(key)
-    } catch (e: InvalidKeyException) {
-        SessionKeyLookup.PermanentlyUnusable
-    } catch (e: GeneralSecurityException) {
-        SessionKeyLookup.Unavailable
-    } catch (e: ProviderException) {
-        SessionKeyLookup.Unavailable
     }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

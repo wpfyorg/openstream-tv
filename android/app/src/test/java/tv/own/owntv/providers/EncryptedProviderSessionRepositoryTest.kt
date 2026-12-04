@@ -35,6 +35,13 @@ class EncryptedProviderSessionRepositoryTest {
             throw SessionCipherException(SessionCipherFailure.KEY_UNAVAILABLE)
     }
 
+    private class PermanentlyUnusableKeys : SessionKeyProvider {
+        override fun lookupKey(): SessionKeyLookup = SessionKeyLookup.PermanentlyUnusable
+
+        override fun keyForEncryption(): SecretKey =
+            throw SessionCipherException(SessionCipherFailure.KEY_INVALID)
+    }
+
     /** Records whether a write attempted to obtain or rotate a key at all. */
     private class RecordingKeys : SessionKeyProvider {
         var encryptions = 0
@@ -201,13 +208,24 @@ class EncryptedProviderSessionRepositoryTest {
     }
 
     @Test
-    fun `a key the cipher refuses reads as invalid, never as data`() {
+    fun `a key the cipher generically refuses reads as unavailable, never as data`() {
+        val file = newStore()
+        repository(file).write(snapshot())
+
+        assertEquals(
+            ProviderSessionRead.Unreadable(SessionReadFailure.KEY_UNAVAILABLE),
+            repository(file, FixedKeys(BrokenAesKey())).read(),
+        )
+    }
+
+    @Test
+    fun `a permanently unusable key reads as invalid`() {
         val file = newStore()
         repository(file).write(snapshot())
 
         assertEquals(
             ProviderSessionRead.Unreadable(SessionReadFailure.INVALID_KEY),
-            repository(file, FixedKeys(BrokenAesKey())).read(),
+            repository(file, PermanentlyUnusableKeys()).read(),
         )
     }
 

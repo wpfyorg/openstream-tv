@@ -1,5 +1,6 @@
 package tv.own.owntv.providers
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.SecureRandom
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -97,7 +98,7 @@ class AesGcmSessionCipherTest {
     }
 
     @Test
-    fun `an invalidated key is forgotten and the encryption retried with a fresh one`() {
+    fun `a permanently invalidated key is forgotten and the encryption retried with a fresh one`() {
         val keys = RekeyingKeys()
         val cipher = AesGcmSessionCipher(keys)
         val plaintext = "sessions".toByteArray(Charsets.UTF_8)
@@ -106,6 +107,26 @@ class AesGcmSessionCipherTest {
 
         assertEquals(1, keys.invalidated)
         assertTrue(plaintext.contentEquals(cipher.decrypt(sealed, aad)))
+    }
+
+    @Test
+    fun `a generic key rejection keeps the alias and fails safely`() {
+        val keys = TransientKeyFailureKeys()
+        val cipher = AesGcmSessionCipher(keys)
+
+        assertFailure(SessionCipherFailure.KEY_UNAVAILABLE) {
+            cipher.encrypt("sessions".toByteArray(Charsets.UTF_8), aad)
+        }
+        // A transient-looking rejection must never discard the existing key.
+        assertEquals(0, keys.invalidated)
+    }
+
+    @Test
+    fun `a generic key rejection during decryption reports unavailable, not invalid`() {
+        val cipher = AesGcmSessionCipher(FixedKeys(BrokenAesKey()))
+        val sealed = SealedSessionData(ByteArray(12), ByteArray(32))
+
+        assertFailure(SessionCipherFailure.KEY_UNAVAILABLE) { cipher.decrypt(sealed, aad) }
     }
 
     @Test
@@ -163,7 +184,23 @@ class AesGcmSessionCipherTest {
 
         override fun lookupKey(): SessionKeyLookup = SessionKeyLookup.Usable(good)
 
-        override fun keyForEncryption(): SecretKey = if (invalidated == 0) BrokenAesKey() else good
+        override fun keyForEncryption(): SecretKey {
+            if (invalidated == 0) throw KeyPermanentlyInvalidatedException()
+            return good
+        }
+
+        override fun invalidateKey() {
+            invalidated++
+        }
+    }
+
+    /** Simulates the transient Android auth/service error that surfaces as a generic rejection. */
+    private class TransientKeyFailureKeys : SessionKeyProvider {
+        var invalidated = 0
+
+        override fun lookupKey(): SessionKeyLookup = SessionKeyLookup.Usable(BrokenAesKey())
+
+        override fun keyForEncryption(): SecretKey = BrokenAesKey()
 
         override fun invalidateKey() {
             invalidated++
