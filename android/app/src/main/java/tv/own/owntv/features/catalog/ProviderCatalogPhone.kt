@@ -36,6 +36,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,6 +50,7 @@ import androidx.tv.material3.Text
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import tv.own.owntv.R
 import tv.own.owntv.features.providers.providerName
@@ -56,6 +59,8 @@ import tv.own.owntv.providers.catalog.ProviderChannel
 import tv.own.owntv.providers.catalog.ProviderProgramme
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
+import tv.own.owntv.ui.stage.StageFocus
+import tv.own.owntv.ui.stage.StageSurface
 import tv.own.owntv.ui.theme.LocalMainFontFamily
 import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.stageAccent
@@ -81,6 +86,10 @@ internal fun ProviderCatalogPhone(
     vm: ProviderCatalogViewModel,
     onOpenProviders: () -> Unit,
     onExit: () -> Unit,
+    canWatchLive: Boolean,
+    onWatchLive: (ProviderChannel, List<ProviderChannel>) -> Unit,
+    restoreFocusChannelId: String?,
+    onFocusRestored: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zone = remember { ZoneId.systemDefault() }
@@ -185,6 +194,10 @@ internal fun ProviderCatalogPhone(
                         selectedChannelId = id
                         tab = CatalogTab.GUIDE
                     },
+                    canWatchLive = canWatchLive,
+                    onWatchLive = onWatchLive,
+                    restoreFocusChannelId = restoreFocusChannelId,
+                    onFocusRestored = onFocusRestored,
                     now = now,
                     today = today,
                     zone = zone,
@@ -261,6 +274,10 @@ private fun PhoneChannels(
     selectedChannelId: String?,
     onSelectChannel: (String) -> Unit,
     onOpenGuide: (String) -> Unit,
+    canWatchLive: Boolean,
+    onWatchLive: (ProviderChannel, List<ProviderChannel>) -> Unit,
+    restoreFocusChannelId: String?,
+    onFocusRestored: () -> Unit,
     now: Long,
     today: LocalDate,
     zone: ZoneId,
@@ -269,6 +286,32 @@ private fun PhoneChannels(
 ) {
     val channels = remember(state.channels, category) { channelsInCategory(state.channels, category) }
     val listState = rememberLazyListState()
+    val watchFocus = remember(channels) { mutableMapOf<String, FocusRequester>() }
+
+    // Returning from the player restores the launch row's Watch live action. The catalogue stayed
+    // composed underneath, so the row is usually still visible exactly where it was: only scroll
+    // when it is not, matching the row by its stable key rather than its index. Scrolling an
+    // already visible row would pull a channel the viewer launched mid-viewport to the top.
+    LaunchedEffect(restoreFocusChannelId, channels, canWatchLive) {
+        val targetId = restoreFocusChannelId ?: return@LaunchedEffect
+        val targetIndex = channels.indexOfFirst { it.id == targetId }
+        if (targetIndex < 0) {
+            onFocusRestored()
+            return@LaunchedEffect
+        }
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == targetId }) {
+            runCatching { listState.scrollToItem(targetIndex) }
+        }
+        repeat(6) {
+            delay(40)
+            val requester = watchFocus.getOrPut(targetId) { FocusRequester() }
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                onFocusRestored()
+                return@LaunchedEffect
+            }
+        }
+        onFocusRestored()
+    }
     val dayProgrammes = remember(state.programmes, state.day, state.revision, zone) {
         programmesByChannelForDay(state.programmes, state.day, zone)
     }
@@ -347,7 +390,10 @@ private fun PhoneChannels(
                     channel = channel,
                     subtitle = onNow?.title ?: catalogCategoryLabel(channel.category),
                     selected = channel.id == selectedChannelId,
-                    onClick = {
+                    canWatchLive = canWatchLive,
+                    watchFocus = watchFocus.getOrPut(channel.id) { FocusRequester() },
+                    onWatchLive = { onWatchLive(channel, channels) },
+                    onGuide = {
                         onSelectChannel(channel.id)
                         onOpenGuide(channel.id)
                     },
@@ -362,44 +408,89 @@ private fun PhoneChannelRow(
     channel: ProviderChannel,
     subtitle: String,
     selected: Boolean,
-    onClick: () -> Unit,
+    canWatchLive: Boolean,
+    watchFocus: FocusRequester,
+    onWatchLive: () -> Unit,
+    onGuide: () -> Unit,
 ) {
-    val a = stageAccent
-    Row(
+    val accent = stageAccent
+    Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp)
-            .padding(vertical = 10.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 8.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(StageColors.ControlFill)
+            // Tapping the card keeps the catalogue's existing Guide action; Watch live is an
+            // additional, explicit button inside the card.
+            .clickable(onClick = onGuide)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        CatalogLogo(
-            channel,
-            Modifier.size(46.dp),
-            textStyle = phoneText(16, 800),
+        Text(
+            channel.name,
+            style = phoneText(18, 800),
+            color = if (selected) accent.accent else StageColors.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        Column(Modifier.weight(1f)) {
+        if (subtitle.isNotBlank()) {
             Text(
-                channel.name,
-                style = phoneText(18, 700),
-                color = if (selected) a.accent else StageColors.Text,
-                maxLines = 2,
+                subtitle,
+                style = phoneText(14, 600),
+                color = StageColors.Muted,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) {
-                Text(
-                    subtitle,
-                    style = phoneText(14, 500),
-                    color = StageColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
+        }
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (canWatchLive) {
+                CatalogWatchLiveButton(
+                    text = stringResource(R.string.native_playback_watch_live),
+                    onClick = onWatchLive,
+                    modifier = Modifier
+                        .width(121.dp)
+                        .height(45.dp)
+                        .focusRequester(watchFocus),
+                    radius = 14.dp,
+                    textStyle = phoneText(15, 700),
+                    horizontalPadding = 12.dp,
                 )
             }
+            PhoneCardButton(
+                text = stringResource(R.string.catalog_tab_guide),
+                onClick = onGuide,
+                modifier = Modifier.width(83.dp).height(45.dp),
+            )
         }
-        OwnTVIcon(OwnTVIcon.CHEVRON, StageColors.Dim, Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun PhoneCardButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = stageAccent
+    StageSurface(
+        onClick = onClick,
+        radius = 14.dp,
+        modifier = modifier,
+        focusStyle = StageFocus.FILLED,
+        idle = Modifier.background(StageColors.ControlFill, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center,
+    ) { focused ->
+        Text(
+            text,
+            style = phoneText(15, 700),
+            color = if (focused) accent.onAccent else StageColors.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

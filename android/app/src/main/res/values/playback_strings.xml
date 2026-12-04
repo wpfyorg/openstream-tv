@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Native live playback strings. English lives here; translations can follow in Weblate after merge,
+  and a missing translation never fails a build. Channel names and provider text are data.
+-->
+<resources>
+    <string name="native_playback_watch_live">Watch live</string>
+    <string name="native_playback_back">Back</string>
+    <string name="native_playback_live">● LIVE</string>
+    <string name="native_playback_previous_channel">Previous channel</string>
+    <string name="native_playback_next_channel">Next channel</string>
+    <string name="native_playback_previous">Previous</string>
+    <string name="native_playback_next">Next</string>
+    <string name="native_playback_pause">Pause</string>
+    <string name="native_playback_play">Play</string>
+    <string name="native_playback_connecting">Connecting…</string>
+
+    <string name="native_playback_error_title">Couldn’t play this channel</string>
+    <string name="native_playback_error_unauthorized">Sign in to this provider again, then try once more.</string>
+    <string name="native_playback_error_unavailable">The channel isn’t available right now. Try again in a moment.</string>
+    <string name="native_playback_error_unsupported">This channel can’t play in the app.</string>
+    <string name="native_playback_retry">Retry</string>
+</resources>

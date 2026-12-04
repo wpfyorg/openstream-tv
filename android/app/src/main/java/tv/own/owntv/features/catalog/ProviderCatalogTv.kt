@@ -113,6 +113,10 @@ internal fun ProviderCatalogTv(
     vm: ProviderCatalogViewModel,
     onOpenProviders: () -> Unit,
     onExit: () -> Unit,
+    canWatchLive: Boolean,
+    onWatchLive: (ProviderChannel, List<ProviderChannel>) -> Unit,
+    restoreFocusChannelId: String?,
+    onFocusRestored: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zone = remember { ZoneId.systemDefault() }
@@ -223,6 +227,10 @@ internal fun ProviderCatalogTv(
                         selectedChannelId = id
                         tab = CatalogTab.GUIDE
                     },
+                    canWatchLive = canWatchLive,
+                    onWatchLive = onWatchLive,
+                    restoreFocusChannelId = restoreFocusChannelId,
+                    onFocusRestored = onFocusRestored,
                     now = now,
                     today = today,
                     zone = zone,
@@ -255,6 +263,10 @@ private fun TvChannels(
     selectedChannelId: String?,
     onSelectChannel: (String) -> Unit,
     onOpenGuide: (String) -> Unit,
+    canWatchLive: Boolean,
+    onWatchLive: (ProviderChannel, List<ProviderChannel>) -> Unit,
+    restoreFocusChannelId: String?,
+    onFocusRestored: () -> Unit,
     now: Long,
     today: LocalDate,
     zone: ZoneId,
@@ -282,8 +294,34 @@ private fun TvChannels(
             .collect { ids -> if (ids.isNotEmpty()) vm.loadGuide(ids.take(MAX_VISIBLE_GUIDE_ROWS)) }
     }
 
-    LaunchedEffect(channels.isNotEmpty(), category) {
-        if (focusRequested || channels.isEmpty()) return@LaunchedEffect
+    // Returning from the player names the channel it launched, not whichever row this revision
+    // reopened on: a resolver-owned credential refresh can re-key the catalogue while the tune
+    // plays, so the fresh detail pane starts on the first channel. Select the requested channel
+    // before the detail offers its action. When the catalogue no longer shows it, clear the request
+    // and keep the ordinary fallback selection instead of leaving focus pending for a row the
+    // viewer would only reach by navigating there later.
+    LaunchedEffect(restoreFocusChannelId, channels) {
+        val targetId = restoreFocusChannelId ?: return@LaunchedEffect
+        // A catalogue reload can emit an empty list before the same channels return. Keep the
+        // request pending for that transient case instead of clearing it, so the launch row
+        // still regains focus once the reloaded channels compose.
+        if (channels.isEmpty()) return@LaunchedEffect
+        val targetIndex = channels.indexOfFirst { it.id == targetId }
+        if (targetIndex < 0) {
+            onFocusRestored()
+            return@LaunchedEffect
+        }
+        // A re-keyed list starts at the top, so bring the launch row back into view; an untouched
+        // list already shows it and is left where the viewer had it.
+        scrollToVisibleRow(listState, targetIndex, targetId)
+        // The detail action is the restore target; keep the row-focus latch closed so the initial
+        // row landing below cannot pull focus back off it.
+        focusRequested = true
+        onSelectChannel(targetId)
+    }
+
+    LaunchedEffect(channels.isNotEmpty(), category, restoreFocusChannelId) {
+        if (focusRequested || restoreFocusChannelId != null || channels.isEmpty()) return@LaunchedEffect
         val targetIndex = channels.indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
         val target = channels[targetIndex]
         scrollToVisibleRow(listState, targetIndex, target.id)
@@ -333,6 +371,10 @@ private fun TvChannels(
             now = now,
             today = today,
             onOpenGuide = { selected?.let { onOpenGuide(it.id) } },
+            canWatchLive = canWatchLive,
+            onWatchLive = { selected?.let { onWatchLive(it, channels) } },
+            restoreFocusChannelId = restoreFocusChannelId,
+            onFocusRestored = onFocusRestored,
             modifier = Modifier.weight(1f).fillMaxHeight(),
         )
     }
@@ -403,9 +445,23 @@ private fun TvChannelDetail(
     now: Long,
     today: LocalDate,
     onOpenGuide: () -> Unit,
+    canWatchLive: Boolean,
+    onWatchLive: () -> Unit,
+    restoreFocusChannelId: String?,
+    onFocusRestored: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val a = stageAccent
+    val watchFocus = remember { FocusRequester() }
+    val guideFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocusChannelId, channel?.id, canWatchLive) {
+        if (channel != null && restoreFocusChannelId == channel.id) {
+            runCatching {
+                if (canWatchLive) watchFocus.requestFocus() else guideFocus.requestFocus()
+            }
+            onFocusRestored()
+        }
+    }
     Column(
         modifier
             .background(StageColors.Ink.copy(alpha = 0.055f), RoundedCornerShape(StageRadii.Sheet))
@@ -545,14 +601,31 @@ private fun TvChannelDetail(
         }
 
         Spacer(Modifier.weight(1f))
-        StageButton(
-            text = stringResource(R.string.catalog_open_guide),
-            onClick = onOpenGuide,
-            modifier = Modifier.padding(top = 20.mpx),
-            trailingIcon = OwnTVIcon.CHEVRON,
-            height = 56.mpx,
-            textSize = 19,
-        )
+        Row(
+            Modifier.padding(top = 20.mpx),
+            horizontalArrangement = Arrangement.spacedBy(12.mpx),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (canWatchLive) {
+                CatalogWatchLiveButton(
+                    text = stringResource(R.string.native_playback_watch_live),
+                    onClick = onWatchLive,
+                    modifier = Modifier
+                        .height(56.mpx)
+                        .focusRequester(watchFocus),
+                )
+            }
+            StageButton(
+                text = stringResource(R.string.catalog_open_guide),
+                onClick = onOpenGuide,
+                modifier = Modifier
+                    .height(56.mpx)
+                    .focusRequester(guideFocus),
+                trailingIcon = OwnTVIcon.CHEVRON,
+                height = 56.mpx,
+                textSize = 19,
+            )
+        }
     }
 }
 

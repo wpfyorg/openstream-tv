@@ -1,0 +1,444 @@
+package tv.own.owntv.providers.jiotvplus
+
+import java.io.IOException
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONException
+import org.json.JSONObject
+import tv.own.owntv.providers.ProviderCredentials
+import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderSession
+import tv.own.owntv.providers.catalog.CatalogHttp
+import tv.own.owntv.providers.playback.NativePlayback
+import tv.own.owntv.providers.playback.PlaybackDrm
+import tv.own.owntv.providers.playback.PlaybackDrmScheme
+import tv.own.owntv.providers.playback.PlaybackFailure
+import tv.own.owntv.providers.playback.PlaybackProtocol
+import tv.own.owntv.providers.playback.PlaybackResolutionException
+import tv.own.owntv.providers.playback.ProviderPlaybackSource
+
+/**
+ * Resolves a JioTV+ channel to native playback, ported from `Client::playback` in `src/extras.rs`,
+ * `PlaybackResponse::to_live_url_output`, and the extras branches of `src/stream.rs`/`src/dash.rs`.
+ *
+ * The playback call posts the official TV+ device body and the account headers (`rmn`, `deviceId`,
+ * `ssotoken`, `uniqueid`, `subId`, `x-accesstoken`) that authorize it. The resolver prefers HLS,
+ * matching the live route, then DASH; a DASH response with a `keyURL` becomes Widevine with the
+ * separate license header set, and a response with no license is not given one.
+ *
+ * Only the JioTV+ player user-agent and the media session cookie are sent to the CDN; account
+ * headers go only to the provider API and the license endpoint. A catalogue-only session that has
+ * no device identity does not get one invented: it cannot authorize playback or a refresh and is
+ * reported as unauthorized. Nothing here logs, and [NativePlayback] never renders its URL or
+ * headers.
+ */
+internal class JioTvPlusPlaybackSource(
+    private val http: CatalogHttp,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ProviderPlaybackSource {
+
+    override val provider: ProviderId = ProviderId.JIOTV_PLUS
+
+    override suspend fun resolve(session: ProviderSession, channelId: String): NativePlayback {
+        require(session.provider == provider) { "JioTV+ playback needs a JioTV+ session" }
+        val contentId = contentId(channelId)
+        if (contentId.isEmpty()) throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+
+        val credentials = session.credentials
+        val authToken = credentials.value(CRED_AUTH_TOKEN).orEmpty()
+        val device = deviceIdentity(credentials)
+        if (authToken.isEmpty() || device == null) {
+            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+        }
+
+        val body = try {
+            http.read(playbackRequest(credentials, contentId, authToken, device))
+        } catch (failure: IOException) {
+            throw PlaybackResolutionException(failureFor(failure))
+        }
+        val root = try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
+        val code = intValue(root.opt(KEY_CODE))
+        if (code == 401 || code == 403) {
+            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+        }
+        val data = root.optJSONObject(KEY_DATA)
+            ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        val links = parseLinks(data)
+
+        val hls = links.hlsCandidate()
+        if (hls.isNotEmpty()) {
+            val manifest = absoluteHttpUrl(withCommonHdnea(hls, links.hlsUrls))
+            return NativePlayback(
+                manifestUrl = manifest,
+                protocol = PlaybackProtocol.HLS,
+                headers = mediaHeaders(manifest),
+            )
+        }
+
+        val dash = links.dashCandidate()
+        if (dash.isNotEmpty()) {
+            val manifest = absoluteHttpUrl(withCommonHdnea(dash, links.dashUrls))
+            val license = links.keyUrl.trim()
+            val drm = if (license.isNotEmpty()) {
+                PlaybackDrm(
+                    scheme = PlaybackDrmScheme.WIDEVINE,
+                    licenseUrl = absoluteHttpUrl(license),
+                    // The live license URL already carries the playback token; the Rust live
+                    // branch therefore sends an empty playbackToken header.
+                    headers = licenseHeaders(contentId, "", credentials),
+                )
+            } else {
+                null
+            }
+            return NativePlayback(
+                manifestUrl = manifest,
+                protocol = PlaybackProtocol.DASH,
+                headers = mediaHeaders(manifest),
+                drm = drm,
+            )
+        }
+
+        throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
+    }
+
+    /**
+     * Refreshes the playback access token with the verified token-service endpoint. A catalogue-only
+     * session lacks the refresh token and device id, so it is never refreshed and no request is
+     * made.
+     */
+    override suspend fun refresh(session: ProviderSession): ProviderSession? {
+        require(session.provider == provider) { "JioTV+ refresh needs a JioTV+ session" }
+        val credentials = session.credentials
+        val authToken = credentials.value(CRED_AUTH_TOKEN).orEmpty()
+        val refreshToken = credentials.value(CRED_REFRESH_TOKEN).orEmpty()
+        val deviceId = credentials.value(CRED_DEVICE_ANDROID_ID).orEmpty()
+        if (authToken.isEmpty() || refreshToken.isEmpty() || deviceId.isEmpty()) return null
+
+        val payload = JSONObject()
+            .put(KEY_REFRESH_TOKEN, refreshToken)
+            .put(KEY_APP_NAME_VALUE, APP_NAME)
+            .put(KEY_DEVICE_ID_VALUE, deviceId)
+        val request = Request.Builder()
+            .url(REFRESH_URL)
+            .header("accesstoken", authToken)
+            .header("x-platform", PLATFORM)
+            .header("os", OS_ANDROID)
+            .header("devicetype", DEVICE_TYPE_TV)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val body = try {
+            http.read(request)
+        } catch (_: IOException) {
+            return null
+        }
+        val parsed = try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            return null
+        }
+        val newToken = stringValue(parsed.opt(KEY_AUTH_TOKEN)) ?: return null
+        val newRefresh = stringValue(parsed.opt(KEY_REFRESH_TOKEN))
+
+        val now = clock()
+        val expiry = tokenExpiry(newToken, now)
+        if (expiry is TokenExpiry.Expired) return null
+        val updated = credentials.asMap().toMutableMap()
+        updated[CRED_AUTH_TOKEN] = newToken
+        if (!newRefresh.isNullOrEmpty()) updated[CRED_REFRESH_TOKEN] = newRefresh
+        val newExpiry = (expiry as? TokenExpiry.At)?.epochMillis
+            ?.takeIf { it >= session.issuedAtEpochMillis }
+            ?: session.expiresAtEpochMillis
+        return session.copy(
+            credentials = ProviderCredentials.of(updated),
+            expiresAtEpochMillis = newExpiry,
+        )
+    }
+
+    private fun playbackRequest(
+        credentials: ProviderCredentials,
+        contentId: String,
+        authToken: String,
+        device: PlusDeviceIdentity,
+    ): Request {
+        val url = PLAYBACK_URL.toHttpUrl().newBuilder()
+            .addPathSegment(contentId)
+            .build()
+        val payload = JSONObject()
+            .put(KEY_BITRATE_PROFILE, BITRATE_PROFILE)
+            .put(KEY_MODEL, device.model)
+            .put(KEY_MANUFACTURER, device.manufacturer)
+            .put(KEY_OS_VERSION, device.osVersion)
+            .put(KEY_SERIAL_NO, device.androidId)
+            .put(KEY_IS_4K_SUPPORT, true)
+            .put(KEY_HEVC_SUPPORT, true)
+        val builder = Request.Builder()
+            .url(url)
+            .header("x-apisignatures", API_SIGNATURE)
+            .header("x-feature-code", FEATURE_CODE)
+            .header("x-platform", PLATFORM)
+            .header("x-page", PAGE_PLAYER)
+            .header("rmn", credentials.value(CRED_NUMBER).orEmpty())
+            .header("deviceId", device.androidId)
+            .header("ssotoken", credentials.value(CRED_SSO_TOKEN).orEmpty())
+            .header("uniqueid", credentials.value(CRED_USER_ID).orEmpty())
+            .header("subId", credentials.value(CRED_SUBSCRIBER_ID).orEmpty())
+            .header("x-accesstoken", authToken)
+        return builder
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+    }
+
+    /** Manifest, segment and key requests carry only the player agent and media session cookie. */
+    private fun mediaHeaders(manifest: HttpUrl): Map<String, String> = buildMap {
+        put(HEADER_USER_AGENT, PLAYER_USER_AGENT)
+        hdneaToken(manifest)?.let { token ->
+            if (token.isNotEmpty() && isSafeHeaderValue(token)) {
+                put(HEADER_COOKIE, "__hdnea__=$token")
+            }
+        }
+    }
+
+    /** License headers, ported from the extras branch of `src/dash.rs`. */
+    private fun licenseHeaders(
+        contentId: String,
+        playbackToken: String,
+        credentials: ProviderCredentials,
+    ): Map<String, String> {
+        val subscriberId = credentials.value(CRED_SUBSCRIBER_ID).orEmpty()
+        return linkedMapOf(
+            "os" to OS_ANDROID,
+            "playbackToken" to playbackToken,
+            "srno" to LICENSE_SRNO,
+            "usergroup" to LICENSE_USER_GROUP,
+            "deviceid" to credentials.value(CRED_DEVICE_ANDROID_ID).orEmpty(),
+            "channelid" to contentId,
+            "versionCode" to VERSION_CODE,
+            "devicetype" to DEVICE_TYPE_TV,
+            "uniqueid" to credentials.value(CRED_USER_ID).orEmpty(),
+            "ssotoken" to credentials.value(CRED_SSO_TOKEN).orEmpty(),
+            "subscriberid" to subscriberId,
+            "crmid" to subscriberId,
+        )
+    }
+
+    private fun parseLinks(data: JSONObject): PlusLinks {
+        val m3u8 = data.optJSONObject(KEY_M3U8)
+        val mpd = data.optJSONObject(KEY_MPD)
+        return PlusLinks(
+            m3u8Auto = m3u8.string(KEY_AUTO),
+            m3u8High = m3u8.string(KEY_HIGH),
+            m3u8Medium = m3u8.string(KEY_MEDIUM),
+            m3u8Low = m3u8.string(KEY_LOW),
+            mpdAuto = mpd.string(KEY_AUTO),
+            mpdHigh = mpd.string(KEY_HIGH),
+            mpdMedium = mpd.string(KEY_MEDIUM),
+            mpdLow = mpd.string(KEY_LOW),
+            keyUrl = stringValue(data.opt(KEY_KEY_URL)).orEmpty(),
+            playbackUrl = stringValue(data.opt(KEY_PLAYBACK_URL)).orEmpty(),
+        )
+    }
+
+    private fun deviceIdentity(
+        credentials: ProviderCredentials,
+    ): PlusDeviceIdentity? {
+        val androidId = credentials.value(CRED_DEVICE_ANDROID_ID).orEmpty()
+        val model = credentials.value(CRED_DEVICE_MODEL).orEmpty()
+        val manufacturer = credentials.value(CRED_DEVICE_MANUFACTURER).orEmpty()
+        val osVersion = credentials.value(CRED_DEVICE_OS_VERSION).orEmpty()
+        if (androidId.isEmpty() || model.isEmpty() || manufacturer.isEmpty() || osVersion.isEmpty()) {
+            return null
+        }
+        return PlusDeviceIdentity(androidId, model, manufacturer, osVersion)
+    }
+
+    private fun failureFor(failure: IOException): PlaybackFailure {
+        val status = HTTP_STATUS.find(failure.message.orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+        return if (status == 401 || status == 403) {
+            PlaybackFailure.UNAUTHORIZED
+        } else {
+            PlaybackFailure.UNAVAILABLE
+        }
+    }
+
+    private companion object {
+        const val PLAYBACK_URL = "https://api-jiotvplus.media.jio.com/playback/v2"
+        const val REFRESH_URL =
+            "https://auth.media.jio.com/tokenservice/apis/v1.1/refreshtoken"
+        const val PLAYER_USER_AGENT =
+            "JioTV.Plus/6.0.8 (Linux;Android 12) AndroidXMedia3/1.4.1"
+        const val APP_NAME = "RJIL_JioTVPlus"
+        const val API_SIGNATURE = "37ca682625d7"
+        const val FEATURE_CODE = "ce1eb674jdkc"
+        const val PLATFORM = "androidtv"
+        const val PAGE_PLAYER = "Player"
+        const val VERSION_CODE = "6008"
+        const val OS_ANDROID = "android"
+        const val DEVICE_TYPE_TV = "tv"
+        const val BITRATE_PROFILE = "xhdpi"
+        const val LICENSE_SRNO = "230203144000"
+        const val LICENSE_USER_GROUP = "474537347347373"
+
+        const val HEADER_USER_AGENT = "User-Agent"
+        const val HEADER_COOKIE = "Cookie"
+
+        const val KEY_CODE = "code"
+        const val KEY_DATA = "data"
+        const val KEY_M3U8 = "m3u8"
+        const val KEY_MPD = "mpd"
+        const val KEY_AUTO = "auto"
+        const val KEY_HIGH = "high"
+        const val KEY_MEDIUM = "medium"
+        const val KEY_LOW = "low"
+        const val KEY_KEY_URL = "keyURL"
+        const val KEY_PLAYBACK_URL = "playbackUrl"
+        const val KEY_BITRATE_PROFILE = "bitrateProfile"
+        const val KEY_MODEL = "model"
+        const val KEY_MANUFACTURER = "manufacturer"
+        const val KEY_OS_VERSION = "osVersion"
+        const val KEY_SERIAL_NO = "serialNo"
+        const val KEY_IS_4K_SUPPORT = "is4kSupport"
+        const val KEY_HEVC_SUPPORT = "hevcSupport"
+
+        const val KEY_REFRESH_TOKEN = "refreshToken"
+        const val KEY_APP_NAME_VALUE = "appName"
+        const val KEY_DEVICE_ID_VALUE = "deviceId"
+        const val KEY_AUTH_TOKEN = "authToken"
+
+        const val CRED_NUMBER = "number"
+        const val CRED_SSO_TOKEN = "ssoToken"
+        const val CRED_SUBSCRIBER_ID = "subscriberId"
+        const val CRED_USER_ID = "userId"
+        const val CRED_AUTH_TOKEN = "authToken"
+        const val CRED_REFRESH_TOKEN = "refreshToken"
+        const val CRED_DEVICE_ANDROID_ID = "deviceAndroidId"
+        const val CRED_DEVICE_MODEL = "deviceModel"
+        const val CRED_DEVICE_MANUFACTURER = "deviceManufacturer"
+        const val CRED_DEVICE_OS_VERSION = "deviceOsVersion"
+
+        const val QUERY_HDNEA = "hdnea"
+        const val QUERY_HDNEA_LEGACY = "__hdnea__"
+
+        val JSON_MEDIA_TYPE = "application/json".toMediaType()
+        val HTTP_STATUS = Regex("\\(HTTP (\\d{3})\\)")
+
+        fun contentId(channelId: String): String =
+            channelId.trim().removePrefix(JIO_TV_PLUS_CHANNEL_PREFIX).trim()
+
+        fun absoluteHttpUrl(raw: String): HttpUrl =
+            raw.trim().toHttpUrlOrNull()
+                ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+
+        fun hdneaToken(url: HttpUrl): String? {
+            val direct = url.queryParameter(QUERY_HDNEA)
+            if (!direct.isNullOrEmpty()) return direct
+            val legacy = url.queryParameter(QUERY_HDNEA_LEGACY)
+            return legacy?.takeIf { it.isNotEmpty() }
+        }
+
+        fun isSafeHeaderValue(value: String): Boolean =
+            value.none { it == '\r' || it == '\n' || it == '\u0000' }
+
+        fun withCommonHdnea(selected: String, candidates: List<String>): String {
+            val tokens = candidates
+                .mapNotNull { candidate ->
+                    candidate.trim().toHttpUrlOrNull()?.let(::hdneaToken)
+                }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (tokens.size != 1) return selected
+            val parsed = selected.trim().toHttpUrlOrNull() ?: return selected
+            if (hdneaToken(parsed) != null) return selected
+            val builder = parsed.newBuilder()
+            if (parsed.queryParameter(QUERY_HDNEA).isNullOrEmpty()) {
+                builder.removeAllQueryParameters(QUERY_HDNEA)
+            }
+            if (parsed.queryParameter(QUERY_HDNEA_LEGACY).isNullOrEmpty()) {
+                builder.removeAllQueryParameters(QUERY_HDNEA_LEGACY)
+            }
+            return builder.addQueryParameter(QUERY_HDNEA, tokens.single()).build().toString()
+        }
+
+        fun stringValue(value: Any?): String? =
+            (value as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+        fun intValue(value: Any?): Int? = when (value) {
+            is Number -> value.toInt()
+            is String -> value.trim().toIntOrNull()
+            else -> null
+        }
+
+    }
+}
+
+/** The verified device identity the TV+ playback body presents. Never rendered. */
+private class PlusDeviceIdentity(
+    val androidId: String,
+    val model: String,
+    val manufacturer: String,
+    val osVersion: String,
+)
+
+/** The stream URL fields one TV+ playback response carries. */
+private class PlusLinks(
+    val m3u8Auto: String,
+    val m3u8High: String,
+    val m3u8Medium: String,
+    val m3u8Low: String,
+    val mpdAuto: String,
+    val mpdHigh: String,
+    val mpdMedium: String,
+    val mpdLow: String,
+    val keyUrl: String,
+    val playbackUrl: String,
+) {
+    val hlsUrls: List<String>
+        get() = listOf(m3u8Auto, m3u8High, m3u8Medium, m3u8Low)
+
+    val dashUrls: List<String>
+        get() = listOf(mpdAuto, mpdHigh, mpdMedium, mpdLow)
+
+    fun hlsCandidate(): String {
+        val selected = firstNonEmpty(m3u8Auto, m3u8High, m3u8Medium, m3u8Low)
+        if (selected.isNotEmpty()) return selected
+        return playbackUrl.takeIf { hasPathSuffix(it, HLS_SUFFIX) }.orEmpty()
+    }
+
+    fun dashCandidate(): String {
+        val selected = firstNonEmpty(mpdAuto, mpdHigh, mpdMedium, mpdLow)
+        if (selected.isNotEmpty()) return selected
+        return playbackUrl.takeIf { hasPathSuffix(it, DASH_SUFFIX) }.orEmpty()
+    }
+}
+
+private fun firstNonEmpty(vararg values: String): String =
+    values.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+private const val HLS_SUFFIX = ".m3u8"
+private const val DASH_SUFFIX = ".mpd"
+
+/**
+ * The fallback format is decided by the URL's path, never its query: `/live.mpd?name=preview.m3u8`
+ * must reach DASH license handling, not be handed to Media3 as HLS. The selected URL stays exactly
+ * as returned, query included.
+ */
+private fun hasPathSuffix(raw: String, suffix: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    val path = trimmed.toHttpUrlOrNull()?.encodedPath
+        ?: trimmed.substringBefore('?').substringBefore('#')
+    return path.endsWith(suffix, ignoreCase = true)
+}
+
+private fun JSONObject?.string(key: String): String =
+    (this?.opt(key) as? String)?.trim().orEmpty()

@@ -3937,6 +3937,665 @@
           ]
         }
       ]
+    },
+    {
+      "type": "page",
+      "id": "nWqxY",
+      "name": "Native playback",
+      "children": [
+        {
+          "type": "frame",
+          "id": "jyPjk",
+          "x": 0,
+          "y": 0,
+          "name": "Android TV · Watching live",
+          "clip": true,
+          "width": 1600,
+          "height": 900,
+          "fill": "#05080A",
+          "layout": "none",
+          "children": [
+            {
+              "type": "frame",
+              "id": "evdkG",
+              "x": 0,
+              "y": 0,
+              "name": "Video surface",
+              "clip": true,
+              "width": 1600,
+              "height": 900,
+              "fill": "#0C141B",
+              "layout": "none"
+            },
+            {
+              "type": "frame",
+              "id": "KmKaD",
+              "x": 0,
+              "y": 0,
+              "name": "Top scrim",
+              "clip": true,
+              "width": 1600,
+              "height": 146,
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 180,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#05080AE8",
+                    "position": 0
+                  },
+                  {
+                    "color": "#05080A00",
+                    "position": 1
+                  }
+                ]
+              },
+              "layout": "none"
+            },
+            {
+              "type": "frame",
+              "id": "xRQLG",
+              "x": 0,
+              "y": 650,
+              "name": "Bottom scrim",
+              "clip": true,
+              "width": 1600,
+              "height": 250,
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#05080AEE",
+                    "position": 0
+                  },
+                  {
+                    "color": "#05080A00",
+                    "position": 1
+                  }
+                ]
+              },
+              "layout": "none"
+            },
+            {
+              "type": "frame",
+              "id": "xhcWH",
+              "x": 76,
+              "y": 58,
+              "name": "Back",
+              "width": 96,
+              "height": 54,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "YAycN",
+                  "name": "Back",
+                  "fill": "#F1F5F3",
+                  "content": "Back",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "ZtnDH",
+              "x": 1420,
+              "y": 72,
+              "name": "Live indicator",
+              "fill": "#73B2FF",
+              "content": "●  LIVE",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 22,
+              "fontWeight": "800"
+            },
+            {
+              "type": "text",
+              "id": "mRU0d",
+              "x": 76,
+              "y": 677,
+              "name": "Channel name",
+              "fill": "#F1F5F3",
+              "content": "Star Plus HD",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 46,
+              "fontWeight": "800"
+            },
+            {
+              "type": "frame",
+              "id": "MlXoX",
+              "x": 76,
+              "y": 778,
+              "name": "Previous channel",
+              "width": 211,
+              "height": 58,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "axqt4",
+                  "name": "Previous channel",
+                  "fill": "#F1F5F3",
+                  "content": "Previous channel",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "u5ZtOT",
+              "x": 302,
+              "y": 778,
+              "name": "Pause",
+              "width": 119,
+              "height": 58,
+              "fill": "#73B2FF",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "jVJKY",
+                  "name": "Pause",
+                  "fill": "#05080A",
+                  "content": "Pause",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "bAg8h",
+              "x": 436,
+              "y": 778,
+              "name": "Next channel",
+              "width": 185,
+              "height": 58,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ox2Or",
+                  "name": "Next channel",
+                  "fill": "#F1F5F3",
+                  "content": "Next channel",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "YTXRU",
+          "x": 1710,
+          "y": 0,
+          "name": "Android phone · Watching live",
+          "clip": true,
+          "width": 390,
+          "height": 844,
+          "fill": "#05080A",
+          "layout": "none",
+          "children": [
+            {
+              "type": "text",
+              "id": "l7wQib",
+              "x": 24,
+              "y": 22,
+              "name": "System clock",
+              "fill": "#F1F5F3",
+              "content": "9:41",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 15,
+              "fontWeight": "700"
+            },
+            {
+              "type": "frame",
+              "id": "Fv701",
+              "x": 20,
+              "y": 68,
+              "name": "Back",
+              "width": 76,
+              "height": 45,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "q5Scc4",
+                  "name": "Back",
+                  "fill": "#F1F5F3",
+                  "content": "Back",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 15,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "e23xet",
+              "x": 112,
+              "y": 75,
+              "name": "Player header",
+              "fill": "#F1F5F3",
+              "content": "Watch live",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 28,
+              "fontWeight": "800"
+            },
+            {
+              "type": "frame",
+              "id": "jV2Pa",
+              "x": 0,
+              "y": 135,
+              "name": "Video surface",
+              "clip": true,
+              "width": 390,
+              "height": 219,
+              "fill": "#0C141B",
+              "layout": "none"
+            },
+            {
+              "type": "text",
+              "id": "rEbAi",
+              "x": 24,
+              "y": 381,
+              "name": "Live indicator",
+              "fill": "#73B2FF",
+              "content": "●  LIVE",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 14,
+              "fontWeight": "800"
+            },
+            {
+              "type": "text",
+              "id": "uEPYP",
+              "x": 24,
+              "y": 412,
+              "name": "Channel name",
+              "fill": "#F1F5F3",
+              "content": "Star Plus HD",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 32,
+              "fontWeight": "800"
+            },
+            {
+              "type": "frame",
+              "id": "z3NgO",
+              "x": 24,
+              "y": 493,
+              "name": "Previous",
+              "width": 102,
+              "height": 52,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Met8O",
+                  "name": "Previous",
+                  "fill": "#F1F5F3",
+                  "content": "Previous",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "wsSiJ",
+              "x": 142,
+              "y": 493,
+              "name": "Pause",
+              "width": 104,
+              "height": 52,
+              "fill": "#73B2FF",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "z49cz7",
+                  "name": "Pause",
+                  "fill": "#05080A",
+                  "content": "Pause",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cAA48",
+              "x": 262,
+              "y": 493,
+              "name": "Next",
+              "width": 104,
+              "height": 52,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "mD0Z1",
+                  "name": "Next",
+                  "fill": "#F1F5F3",
+                  "content": "Next",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "dwz8y",
+          "x": 0,
+          "y": 1000,
+          "name": "Android TV · Playback retry",
+          "clip": true,
+          "width": 1600,
+          "height": 900,
+          "fill": "#05080A",
+          "layout": "none",
+          "children": [
+            {
+              "type": "frame",
+              "id": "op4TH",
+              "x": 0,
+              "y": 0,
+              "name": "Video surface",
+              "clip": true,
+              "width": 1600,
+              "height": 900,
+              "fill": "#0C141B",
+              "layout": "none"
+            },
+            {
+              "type": "frame",
+              "id": "TpEeG",
+              "x": 497,
+              "y": 316,
+              "name": "Playback error panel",
+              "clip": true,
+              "width": 606,
+              "height": 243,
+              "fill": "#141C23",
+              "cornerRadius": 25,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "MZx1r",
+                  "x": 36,
+                  "y": 36,
+                  "name": "Error title",
+                  "fill": "#F1F5F3",
+                  "content": "Couldn’t play this channel",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 32,
+                  "fontWeight": "800"
+                },
+                {
+                  "type": "frame",
+                  "id": "kN8Gz",
+                  "x": 36,
+                  "y": 132,
+                  "name": "Retry",
+                  "width": 144,
+                  "height": 58,
+                  "fill": "#73B2FF",
+                  "cornerRadius": 14,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "n4PBUj",
+                      "name": "Retry",
+                      "fill": "#05080A",
+                      "content": "Retry",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n3LfM",
+                  "x": 196,
+                  "y": 132,
+                  "name": "Back",
+                  "width": 129,
+                  "height": 58,
+                  "fill": "#141C23",
+                  "cornerRadius": 14,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "B4x7F",
+                      "name": "Back",
+                      "fill": "#F1F5F3",
+                      "content": "Back",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "yTzqI",
+          "x": 1710,
+          "y": 1000,
+          "name": "Catalogue · Watch live action",
+          "clip": true,
+          "width": 510,
+          "height": 432,
+          "fill": "#05080A",
+          "layout": "none",
+          "children": [
+            {
+              "type": "text",
+              "id": "pLxYV",
+              "x": 24,
+              "y": 28,
+              "name": "TV selected channel heading",
+              "fill": "#F1F5F3",
+              "content": "Star Plus HD",
+              "fontFamily": "Plus Jakarta Sans",
+              "fontSize": 32,
+              "fontWeight": "800"
+            },
+            {
+              "type": "frame",
+              "id": "YGDe8",
+              "x": 24,
+              "y": 92,
+              "name": "Watch live",
+              "width": 168,
+              "height": 56,
+              "fill": "#73B2FF",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "QHRBm",
+                  "name": "Watch live",
+                  "fill": "#05080A",
+                  "content": "Watch live",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "k2CaHj",
+              "x": 208,
+              "y": 92,
+              "name": "Open guide",
+              "width": 165,
+              "height": 56,
+              "fill": "#141C23",
+              "cornerRadius": 14,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "LbLhz",
+                  "name": "Open guide",
+                  "fill": "#F1F5F3",
+                  "content": "Open guide",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 20,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "J0xuQN",
+              "x": 24,
+              "y": 221,
+              "name": "Phone channel card",
+              "clip": true,
+              "width": 462,
+              "height": 154,
+              "fill": "#141C23",
+              "cornerRadius": 20,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "J6XbCJ",
+                  "x": 18,
+                  "y": 18,
+                  "name": "Phone channel name",
+                  "fill": "#F1F5F3",
+                  "content": "Star Plus HD",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 22,
+                  "fontWeight": "800"
+                },
+                {
+                  "type": "text",
+                  "id": "e36Ux",
+                  "x": 18,
+                  "y": 52,
+                  "name": "Phone on now",
+                  "fill": "#A7B3AE",
+                  "content": "On now",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "frame",
+                  "id": "JTzKx",
+                  "x": 18,
+                  "y": 86,
+                  "name": "Watch live",
+                  "width": 121,
+                  "height": 45,
+                  "fill": "#73B2FF",
+                  "cornerRadius": 14,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "s8Sqkn",
+                      "name": "Watch live",
+                      "fill": "#05080A",
+                      "content": "Watch live",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 15,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "J3Ik4Q",
+                  "x": 151,
+                  "y": 86,
+                  "name": "Guide",
+                  "width": 83,
+                  "height": 45,
+                  "fill": "#141C23",
+                  "cornerRadius": 14,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "eQimb",
+                      "name": "Guide",
+                      "fill": "#F1F5F3",
+                      "content": "Guide",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 15,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "variables": {
