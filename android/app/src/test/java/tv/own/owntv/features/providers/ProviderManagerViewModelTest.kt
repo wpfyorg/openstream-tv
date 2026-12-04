@@ -1,5 +1,6 @@
 package tv.own.owntv.features.providers
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -363,6 +364,41 @@ class ProviderManagerViewModelTest {
     }
 
     // ------------------------------------------------------------------ cancellation and staleness
+
+    @Test
+    fun `cancelling a suspended guest sign-in cancels the adapter call and stores nothing`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.VZY)
+        val gate = CompletableDeferred<Unit>()
+        var cancellationObserved = false
+        adapter.onGuest = {
+            try {
+                gate.await()
+            } catch (cancelled: CancellationException) {
+                cancellationObserved = true
+                throw cancelled
+            }
+            ProviderLoginResult.Authenticated(session(ProviderId.VZY))
+        }
+        val f = fixture(adapter)
+
+        f.vm.startLogin(ProviderId.VZY)
+        assertTrue(login(f.vm) is LoginState.Working)
+        assertNotNull(f.manager.pendingLogin(ProviderId.VZY))
+
+        f.vm.cancelLogin()
+
+        // The suspended network call itself unwound, not merely its later result ignored.
+        assertTrue(cancellationObserved)
+        assertNull(login(f.vm))
+        assertNull(f.manager.pendingLogin(ProviderId.VZY))
+        assertNull(f.manager.session(ProviderId.VZY))
+        assertEquals(0, f.repository.writeCount)
+
+        // A late completion must not revive the cancelled attempt.
+        gate.complete(Unit)
+        assertNull(f.manager.session(ProviderId.VZY))
+        assertEquals(0, f.repository.writeCount)
+    }
 
     @Test
     fun `cancel drops the continuation and ignores a late authenticated result`() = runBlocking {

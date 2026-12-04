@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,8 +120,9 @@ sealed interface LoginFailure {
  * 2. a returned continuation is parked here — never persisted, never logged — and handed back to
  *    `verifyOtp` / `selectAccount`;
  * 3. on `Authenticated`, the session is committed through `completeLogin` with the current flow id;
- * 4. on cancel, logout or a newer login, the flow id and continuation are dropped and the manager's
- *    pending login is cancelled — any result from the abandoned attempt is ignored.
+ * 4. on cancel, logout or a newer login, the flow id and continuation are dropped, the manager's
+ *    pending login is cancelled, and the provider call itself is cancelled — any result from the
+ *    abandoned attempt is ignored.
  *
  * Providers that require it (Tata Play) have their selected account applied to the manager *before*
  * the adapter is asked, so `completeLogin` can verify the session against the viewer's choice.
@@ -158,6 +160,13 @@ class ProviderManagerViewModel(
     /** Bumped on every cancel/logout/supersede; results from older attempts are discarded. */
     private var attempt = 0L
 
+    /**
+     * The job running the current login attempt's provider-facing step. Back/cancel, applicable
+     * logout and supersession cancel it so a suspended adapter call stops instead of running on
+     * with its result merely ignored. Switch, logout and restore work stays outside this job.
+     */
+    private var loginJob: Job? = null
+
     init {
         work.launch {
             manager.state.collect { sessions -> publish(sessions) }
@@ -188,7 +197,9 @@ class ProviderManagerViewModel(
             when (method) {
                 // Guest providers have no form: the sign-in is the whole flow.
                 ProviderLoginMethod.GUEST ->
-                    runStep(provider, myAttempt, LoginStep.GUEST) { adapter.signInAnonymously() }
+                    launchLoginStep {
+                        runStep(provider, myAttempt, LoginStep.GUEST) { adapter.signInAnonymously() }
+                    }
                 else -> setLogin(LoginState.Credentials(provider, method))
             }
         }
@@ -203,7 +214,7 @@ class ProviderManagerViewModel(
         if (credentials.method == ProviderLoginMethod.PASSWORD && password.isEmpty()) return
         if (credentials.method == ProviderLoginMethod.GUEST) return
         val myAttempt = attempt
-        work.launch {
+        launchLoginStep {
             when (credentials.method) {
                 ProviderLoginMethod.OTP -> {
                     flowIdentity = trimmed
@@ -228,7 +239,7 @@ class ProviderManagerViewModel(
         val trimmed = otp.trim()
         if (trimmed.isEmpty()) return
         val myAttempt = attempt
-        work.launch {
+        launchLoginStep {
             runStep(otpState.provider, myAttempt, LoginStep.VERIFY_OTP) {
                 adapter.verifyOtp(parked, trimmed)
             }
@@ -241,7 +252,7 @@ class ProviderManagerViewModel(
         val adapter = adapterByProvider[otpState.provider] ?: return
         val identity = flowIdentity ?: return
         val myAttempt = attempt
-        work.launch {
+        launchLoginStep {
             runStep(otpState.provider, myAttempt, LoginStep.RESEND_OTP) {
                 adapter.requestOtp(identity)
             }
@@ -260,17 +271,17 @@ class ProviderManagerViewModel(
         val id = flowId ?: return
         if (choice.accounts.none { it == account }) return
         val myAttempt = attempt
-        work.launch {
+        launchLoginStep {
             val live = if (choice.provider.loginCapabilities.requiresAccountSelection) {
                 manager.selectPendingAccount(choice.provider, id, account)
             } else {
                 manager.pendingLogin(choice.provider)
             }
-            if (myAttempt != attempt) return@launch
+            if (myAttempt != attempt) return@launchLoginStep
             // Do not keep stale choices active when the manager no longer owns this flow.
             if (live?.flowId != id) {
                 setLogin(LoginState.Failed(choice.provider, LoginFailure.Expired))
-                return@launch
+                return@launchLoginStep
             }
             runStep(choice.provider, myAttempt, LoginStep.SELECT_ACCOUNT) {
                 adapter.selectAccount(parked, account)
@@ -295,9 +306,9 @@ class ProviderManagerViewModel(
                 }
                 val myAttempt = attempt
                 setLogin(LoginState.Working(failed.provider, LoginStep.COMMIT))
-                work.launch {
+                launchLoginStep {
                     val result = manager.completeLogin(id, session, makeActive = true)
-                    if (myAttempt != attempt) return@launch
+                    if (myAttempt != attempt) return@launchLoginStep
                     applyCommit(failed.provider, result)
                 }
             }
@@ -313,7 +324,7 @@ class ProviderManagerViewModel(
                     // A guest sign-in has no form: the step itself is the retry.
                     val adapter = adapterByProvider[failed.provider] ?: return
                     val myAttempt = attempt
-                    work.launch {
+                    launchLoginStep {
                         runStep(failed.provider, myAttempt, LoginStep.GUEST) { adapter.signInAnonymously() }
                     }
                 }
@@ -389,6 +400,17 @@ class ProviderManagerViewModel(
     }
 
     // ------------------------------------------------------------------ flow plumbing
+
+    /**
+     * Runs one provider-facing step of the current login attempt in its own job so Back/cancel,
+     * logout and supersession cancel the call itself rather than only discarding its result. The
+     * previous step has always settled before a newer one is launched; cancelling it here only
+     * guards against a duplicate submit racing the same stage.
+     */
+    private fun launchLoginStep(block: suspend CoroutineScope.() -> Unit) {
+        loginJob?.cancel()
+        loginJob = work.launch(block = block)
+    }
 
     private suspend fun runStep(
         provider: ProviderId,
@@ -490,6 +512,10 @@ class ProviderManagerViewModel(
 
     private fun cancelCurrentFlow() {
         attempt++
+        // Stop the provider call itself, not just its result: a suspended OTP/guest request must
+        // observe cancellation. The pending-login cancel below stays on its own job.
+        loginJob?.cancel()
+        loginJob = null
         val provider = flowProvider
         val id = flowId
         continuation = null
