@@ -4,8 +4,11 @@ import java.io.File
 import java.security.SecureRandom
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -97,6 +100,46 @@ class EncryptedProviderSessionRepositoryTest {
     @Test
     fun `an absent store reads as empty`() {
         assertEquals(ProviderSessionRead.Empty, repository(newStore()).read())
+    }
+
+    @Test
+    fun `a path that is not a regular file is unreadable, never a verified absence`() {
+        val file = newStore()
+        assertTrue(file.mkdirs())
+
+        assertEquals(
+            ProviderSessionRead.Unreadable(SessionReadFailure.IO_ERROR),
+            repository(file).read(),
+        )
+    }
+
+    @Test
+    fun `a path that stops being a regular file preserves already restored sessions`() = runBlocking {
+        val file = newStore()
+        val store = repository(file)
+        val expected = snapshot()
+        assertEquals(ProviderSessionWrite.Written, store.write(expected))
+        val manager = ProviderSessionManager(store, Dispatchers.Unconfined)
+        manager.restore()
+        assertEquals(expected.sessions.keys, manager.authenticatedProviders().toSet())
+
+        // The store path stops being the regular file it was. The next write fails, so the manager
+        // reconciles against a fresh read: that read must report a failure, not the empty store a
+        // bare `File.isFile` check used to claim, or the sessions already in memory would vanish
+        // and the next successful write would persist that emptiness.
+        assertTrue(file.delete())
+        assertTrue(file.mkdirs())
+
+        val result = manager.storeSession(session(ProviderId.TATA_PLAY), makeActive = true)
+
+        assertTrue(result is ProviderSessionMutation.Rejected)
+        assertEquals(SessionReadFailure.IO_ERROR, manager.state.value.restoreFailure)
+        assertEquals(ProviderId.JIOTV, manager.activeProvider())
+        assertEquals(
+            "super-secret-token",
+            manager.session(ProviderId.JIOTV)?.credentials?.value("accessToken"),
+        )
+        assertNull(manager.session(ProviderId.TATA_PLAY))
     }
 
     @Test

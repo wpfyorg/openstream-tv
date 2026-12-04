@@ -5,7 +5,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Persists the session snapshot in one app-private file, authenticated-encrypted with the
@@ -26,7 +28,14 @@ class EncryptedProviderSessionRepository(
     private val lock = Any()
 
     override fun read(): ProviderSessionRead = synchronized(lock) {
-        if (!file.isFile) return ProviderSessionRead.Empty
+        // Only a verified absence is Empty. A path that exists but is not this regular file, and a
+        // metadata lookup that failed, mean the store could not be read: reporting that as Empty
+        // would let a later write persist an empty snapshot over sessions already on disk.
+        when (presence()) {
+            Presence.ABSENT -> return ProviderSessionRead.Empty
+            Presence.UNREADABLE -> return ProviderSessionRead.Unreadable(SessionReadFailure.IO_ERROR)
+            Presence.REGULAR -> Unit
+        }
         try {
             // Bound the read before allocating: a corrupt or replaced file is data to reject, not
             // something to load into memory. The same check runs again after the read in case the
@@ -132,6 +141,23 @@ class EncryptedProviderSessionRepository(
         SessionCipherFailure.DECRYPT_FAILED -> SessionReadFailure.UNREADABLE_DATA
         SessionCipherFailure.ENCRYPT_FAILED -> SessionReadFailure.KEY_UNAVAILABLE
     }
+
+    /**
+     * Classifies the store path without trusting `File.isFile`, which answers "no" both for a
+     * genuinely missing file and for a path it could not stat or that is not a regular file. Only
+     * the first is a verified absence; the others are read failures that the manager retries while
+     * keeping the sessions it already holds.
+     */
+    private fun presence(): Presence = try {
+        val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        if (attributes.isRegularFile) Presence.REGULAR else Presence.UNREADABLE
+    } catch (e: NoSuchFileException) {
+        Presence.ABSENT
+    } catch (e: IOException) {
+        Presence.UNREADABLE
+    }
+
+    private enum class Presence { ABSENT, REGULAR, UNREADABLE }
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean {
         if (size < prefix.size) return false
