@@ -68,12 +68,13 @@ class PlayboxTvAdapter(
     }
 
     override suspend fun requestOtp(identity: String): ProviderLoginResult {
-        if (!validMobileNumber(identity)) {
+        val phone = normalizeMobileNumber(identity)
+        if (phone == null) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS)
         }
         val form = FormBody.Builder()
             .add(FORM_APP_CODE, APP_CODE)
-            .add(FORM_MOBILE, identity.trim())
+            .add(FORM_MOBILE, phone)
             .add(FORM_MESSAGE_ID, MESSAGE_ID)
             .add(FORM_COUNTRY, COUNTRY_CODE)
             .build()
@@ -84,7 +85,7 @@ class PlayboxTvAdapter(
             .build()
         return when (val reply = exchange(request)) {
             Reply.Transport -> ProviderLoginResult.Failed(ProviderLoginFailure.NETWORK)
-            is Reply.Received -> parseOtpRequest(reply, identity)
+            is Reply.Received -> parseOtpRequest(reply, phone)
         }
     }
 
@@ -119,10 +120,13 @@ class PlayboxTvAdapter(
         }
     }
 
-    private fun parseOtpRequest(reply: Reply.Received, identity: String): ProviderLoginResult {
+    private fun parseOtpRequest(reply: Reply.Received, phone: String): ProviderLoginResult {
         if (reply.code in 300..399) {
             // Redirects are refused, so this is a refusal, not a hop; the form is never re-sent.
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
+        }
+        if (reply.code !in 200..299) {
+            return sendRefusal(reply.code)
         }
         val envelope = try {
             JSONObject(reply.body ?: return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE))
@@ -130,17 +134,14 @@ class PlayboxTvAdapter(
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
         val statusCode = envelope.optLong(STATUS_CODE, 0L)
-        if (reply.code !in 200..299) {
-            return refused(reply.code, envelope)
-        }
         if (statusCode >= 400) {
-            return refused(statusCode.toInt(), envelope)
+            return sendRefusal(statusCode.toInt())
         }
         return ProviderLoginResult.Continue(
             ProviderLoginContinuation(
                 provider = ProviderId.PLAYBOX_TV,
                 kind = ProviderLoginContinuation.Kind.CHALLENGE,
-                adapterState = OtpChallenge(identity.trim()),
+                adapterState = OtpChallenge(phone),
             ),
         )
     }
@@ -217,10 +218,20 @@ class PlayboxTvAdapter(
     private fun token(session: JSONObject): String? =
         (session.opt(TOKEN) as? String)?.takeIf { it.isNotBlank() }
 
-    private fun validMobileNumber(identity: String): Boolean {
-        val number = identity.trim()
-        return number.length == 10 && number.all { it in '0'..'9' }
+    private fun normalizeMobileNumber(identity: String): String? {
+        var number = identity.trim()
+        if (number.startsWith("+91")) number = number.removePrefix("+91").trim()
+        return number.takeIf { it.length == 10 && it.all { digit -> digit in '0'..'9' } }
     }
+
+    private fun sendRefusal(status: Int): ProviderLoginResult.Failed =
+        ProviderLoginResult.Failed(
+            if (status == 408 || status == 429 || status >= 500) {
+                ProviderLoginFailure.PROVIDER_UNAVAILABLE
+            } else {
+                ProviderLoginFailure.INVALID_CREDENTIALS
+            },
+        )
 
     private suspend fun exchange(request: Request): Reply = try {
         http.newCall(request).awaitReply()

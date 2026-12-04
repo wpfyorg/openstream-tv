@@ -103,14 +103,29 @@ class PlayboxTvAdapterTest {
     }
 
     @Test
-    fun `an invalid mobile number is rejected before any provider request`() = runBlocking {
-        val http = ScriptedHttp { response(200, "{}") }
+    fun `mobile normalization accepts ten digits and optional plus 91 prefix`() = runBlocking {
+        for (input in listOf("9876543210", " +919876543210 ", "+91 9876543210")) {
+            val http = ScriptedHttp { response(200, """{"statusCode":200}""") }
+            val result = adapter(http).requestOtp(input)
+            assertTrue(result is ProviderLoginResult.Continue)
+            assertEquals("9876543210", (result as ProviderLoginResult.Continue).continuation.adapterState.let {
+                (it as PlayboxTvAdapter.OtpChallenge).phone
+            })
+            assertEquals("9876543210", (http.requests.single().body as FormBody).asMap()["mobileNo"])
+            assertEquals("in", (http.requests.single().body as FormBody).asMap()["countryCode"])
+        }
+    }
 
-        assertEquals(
-            ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
-            adapter(http).requestOtp("12345"),
-        )
-        assertTrue(http.requests.isEmpty())
+    @Test
+    fun `invalid mobile formats are rejected before any provider request`() = runBlocking {
+        for (input in listOf("12345", "98-76543210", "+1 9876543210", "+91987654321x")) {
+            val http = ScriptedHttp { response(200, "{}") }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
+                adapter(http).requestOtp(input),
+            )
+            assertTrue(http.requests.isEmpty())
+        }
     }
 
     @Test
@@ -118,8 +133,29 @@ class PlayboxTvAdapterTest {
         val http = ScriptedHttp { response(200, """{"statusCode":400,"message":"blocked"}""") }
 
         assertEquals(
-            ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED),
+            ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
             adapter(http).requestOtp("9876543210"),
+        )
+    }
+
+    @Test
+    fun `send HTTP and envelope refusals use send specific status mapping`() = runBlocking {
+        val plainBadRequest = ScriptedHttp { response(400, "not-json") }
+        assertEquals(
+            ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
+            adapter(plainBadRequest).requestOtp("9876543210"),
+        )
+
+        val envelopeRefusal = ScriptedHttp { response(200, """{"statusCode":401,"message":"denied"}""") }
+        assertEquals(
+            ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
+            adapter(envelopeRefusal).requestOtp("9876543210"),
+        )
+
+        val serviceUnavailable = ScriptedHttp { response(200, """{"statusCode":503}""") }
+        assertEquals(
+            ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+            adapter(serviceUnavailable).requestOtp("9876543210"),
         )
     }
 

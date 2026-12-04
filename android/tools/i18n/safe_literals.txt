@@ -1225,6 +1225,7 @@
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusAdapter.kt	versionCode
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusAdapter.kt	x-api-key
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusAdapter.kt	x-platform
+2	technical	app/src/main/java/tv/own/owntv/providers/playbox/PlayboxTvAdapter.kt	+91
 1	protocol	app/src/main/java/tv/own/owntv/providers/playbox/PlayboxTvAdapter.kt	10
 1	protocol	app/src/main/java/tv/own/owntv/providers/playbox/PlayboxTvAdapter.kt	3NpDTqFKDC1WILqOcoS6b28IJyfETN9M6gXM4Kba
 1	protocol	app/src/main/java/tv/own/owntv/providers/playbox/PlayboxTvAdapter.kt	X-API-Key
