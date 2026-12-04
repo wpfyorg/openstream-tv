@@ -27,6 +27,8 @@ import tv.own.owntv.core.di.databaseModule
 import tv.own.owntv.core.di.dataModule
 import tv.own.owntv.di.appModule
 import tv.own.owntv.di.playerModule
+import tv.own.owntv.providers.ProviderInstallationIds
+import tv.own.owntv.providers.providerAdapterModule
 import tv.own.owntv.providers.providerSessionModule
 import tv.own.owntv.ui.theme.subtitleFontResource
 
@@ -126,7 +128,17 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         startKoin {
             androidLogger(if (BuildConfig.DEBUG) Level.ERROR else Level.NONE)
             androidContext(this@OwnTVApp)
-            modules(coreModule, appModule, databaseModule, dataModule, playerModule, providerSessionModule)
+            modules(
+                coreModule,
+                appModule,
+                databaseModule,
+                dataModule,
+                playerModule,
+                providerSessionModule,
+                // The compiled native adapters; their installation ids are read lazily, on the first
+                // Provider Manager resolution, not on the launch path.
+                providerAdapterModule(ProviderInstallationIds.forApp(this@OwnTVApp)),
+            )
         }
         Perf.stamp("koin-started")
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app

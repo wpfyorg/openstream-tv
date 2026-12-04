@@ -7,14 +7,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Records the OpenStream TV baseline profile from the actual no-provider scaffold.
+ * Records the OpenStream TV baseline profile from the actual startup journey.
  *
- * PR 1 has no provider, no catalog and no wizard journey: a fresh install opens
- * `NoProviderScreen` at `org.wpfy.openstreamtv`. That cold launch — process start, Koin graph,
- * Room open and the Compose stage composition — is exactly what the startup profile should
- * cover, so the journey is a cold launch plus idle, with D-pad focus movement on the screen's
- * single focusable pill (OK and Back would finish the activity and end the journey, so neither
- * is pressed).
+ * A fresh install opens the native Provider Manager, whose rows come from the provider adapters
+ * compiled into this build (JioTV, JioTV+ and Tata Play today). That cold launch — process start,
+ * Koin graph, Room open and the Compose stage composition — is exactly what the startup profile
+ * should cover, so the journey is a cold launch plus idle, with D-pad focus movement across the
+ * manager's actionable rows. Nothing is activated: OK would open a provider sign-in and Back would
+ * exit the manager, so neither is pressed.
  *
  * **Must be recorded on an API 33+ device** — below that the benchmark library refuses to collect
  * without root, and the arm TV boxes this app targets are typically API 31/32. In practice that
@@ -36,8 +36,8 @@ import org.junit.runner.RunWith
  * helping, it does not fail the build.
  *
  * Unlike the former playlist-driven journey, this one needs no prior setup: the install the task
- * performs already lands on the no-provider screen, so no wizard step, playlist import or catalog
- * has to be prepared first.
+ * performs already lands on the Provider Manager, so no wizard step, playlist import or catalog has
+ * to be prepared first.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -56,8 +56,9 @@ class BaselineProfileGenerator {
         device.waitForIdle()
         settle()
 
-        // NoProviderScreen's only focusable is its Exit pill. Move focus without activating it
-        // (OK/Back would finish the activity) so the focus system is part of the recording.
+        // The Provider Manager's first supported provider row takes focus. Move through the rows
+        // without activating one (OK opens a sign-in, Back exits the manager) so the focus system is
+        // part of the recording.
         device.pressDPadDown()
         settle()
         device.pressDPadUp()
