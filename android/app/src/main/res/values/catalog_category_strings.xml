@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Canonical catalog category labels. The names match the taxonomy JioTV, JioTV+ and Fastway
+  normalize to; translations arrive from Weblate after merge.
+-->
+<resources>
+    <string name="catalog_category_entertainment">Entertainment</string>
+    <string name="catalog_category_movies">Movies</string>
+    <string name="catalog_category_kids">Kids</string>
+    <string name="catalog_category_sports">Sports</string>
+    <string name="catalog_category_lifestyle">Lifestyle</string>
+    <string name="catalog_category_infotainment">Infotainment</string>
+    <string name="catalog_category_news">News</string>
+    <string name="catalog_category_music">Music</string>
+    <string name="catalog_category_devotional">Devotional</string>
+    <string name="catalog_category_business">Business</string>
+    <string name="catalog_category_educational">Educational</string>
+    <string name="catalog_category_shopping">Shopping</string>
+    <string name="catalog_category_jiodarshan">JioDarshan</string>
+    <string name="catalog_category_regional">Regional</string>
+</resources>

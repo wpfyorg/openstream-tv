@@ -914,6 +914,12 @@ fun StageFieldRow(
     backLabel: String? = null,
     /** "▶ Start Import" on a form whose button sits in the panel; a password row's ▶ shows the text instead. */
     submitHint: Pair<String, String>? = null,
+    /**
+     * Opt-in (provider sign-in): the dialog's primary action. Ending the edit — IME Done, Back, or
+     * focus leaving the field — lands here instead of back on the row, and D-pad Down from the row
+     * reaches it once editing has ended. Ending never submits anything by itself.
+     */
+    actionFocus: FocusRequester? = null,
 ) {
     val a = stageAccent
     val panel = LocalSettingsPanel.current
@@ -928,7 +934,7 @@ fun StageFieldRow(
         if (!editing) return
         editing = false
         keyboard?.hide()
-        runCatching { rowFocus.requestFocus() }
+        runCatching { (actionFocus ?: rowFocus).requestFocus() }
         onDone()
     }
     androidx.compose.runtime.LaunchedEffect(editing) {
@@ -957,10 +963,24 @@ fun StageFieldRow(
             .fillMaxWidth()
             .height(84.mpx)
             .focusRequester(rowFocus)
+            // Opt-in provider sign-in: once the row is out of the editor, Down goes straight to the
+            // action (Send code / Verify) instead of whichever button the search happens to pick.
+            .focusProperties { if (actionFocus != null) down = actionFocus }
             .then(
                 if (password) Modifier.onPreviewKeyEvent { e ->
                     if (!editing && e.key == Key.DirectionRight) {
                         if (e.type == KeyEventType.KeyDown) shown = !shown
+                        true
+                    } else false
+                } else Modifier,
+            )
+            // Opt-in provider sign-in: a focused text field can eat Down for its cursor, which left
+            // the remote stranded on the row while the keyboard stayed up. Down is navigation here:
+            // it ends editing and lands on the action. Nothing is submitted.
+            .then(
+                if (actionFocus != null) Modifier.onPreviewKeyEvent { e ->
+                    if (editing && e.key == Key.DirectionDown) {
+                        if (e.type == KeyEventType.KeyUp) stop()
                         true
                     } else false
                 } else Modifier,

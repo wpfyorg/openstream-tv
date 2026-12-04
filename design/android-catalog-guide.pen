@@ -1,0 +1,3993 @@
+{
+  "version": "2.26",
+  "children": [
+    {
+      "type": "page",
+      "id": "EJUQd",
+      "name": "Native channels and guide",
+      "children": [
+        {
+          "type": "frame",
+          "id": "IlNn6",
+          "x": 0,
+          "y": 0,
+          "name": "Android TV · Channels",
+          "clip": true,
+          "width": 1600,
+          "height": 900,
+          "fill": "#05080A",
+          "layout": "vertical",
+          "gap": 18,
+          "padding": [
+            24,
+            46,
+            40,
+            46
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "uJ7Am",
+              "name": "Top navigation",
+              "width": "fill_container",
+              "height": 108,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "lQgyv",
+                  "name": "Navigation tabs",
+                  "gap": 20,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "gkjHy",
+                      "name": "OpenStream TV",
+                      "fill": "#F1F5F3",
+                      "content": "OpenStream TV",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 36,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "GzFc8",
+                      "name": "Channels",
+                      "height": 52,
+                      "fill": "#14283D",
+                      "cornerRadius": 10,
+                      "stroke": "#6FB0FF",
+                      "strokeWidth": 2,
+                      "gap": 9,
+                      "padding": [
+                        0,
+                        20
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "mzSlk",
+                          "name": "Channels",
+                          "fill": "#6FB0FF",
+                          "content": "Channels",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Y36leL",
+                      "name": "Guide",
+                      "height": 52,
+                      "fill": "#121A1C",
+                      "cornerRadius": 10,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 9,
+                      "padding": [
+                        0,
+                        20
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "N83aSp",
+                          "name": "Guide",
+                          "fill": "#F1F5F3",
+                          "content": "Guide",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "YdUpD",
+                  "name": "JioTV+",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "qRsDh",
+                      "name": "JioTV+",
+                      "fill": "#F1F5F3",
+                      "content": "JioTV+",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "RWJZG",
+                      "name": "chevron-down",
+                      "width": 22,
+                      "height": 22,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cXWax",
+              "name": "Filters",
+              "width": "fill_container",
+              "gap": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "YAxmM",
+                  "name": "All channels",
+                  "height": 52,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "u8etD7",
+                      "name": "All channels",
+                      "fill": "#6FB0FF",
+                      "content": "All channels",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "skjW4",
+                  "name": "News",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "Y4xcw3",
+                      "name": "News",
+                      "fill": "#F1F5F3",
+                      "content": "News",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "o3ubXT",
+                  "name": "Sports",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "AhuoA",
+                      "name": "Sports",
+                      "fill": "#F1F5F3",
+                      "content": "Sports",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vEGNP",
+                  "name": "Movies",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "K1qq1",
+                      "name": "Movies",
+                      "fill": "#F1F5F3",
+                      "content": "Movies",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "RlS8L",
+                  "name": "Lifestyle",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "nbi4e",
+                      "name": "Lifestyle",
+                      "fill": "#F1F5F3",
+                      "content": "Lifestyle",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "D1lrgv",
+                  "name": "Music",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "EdZrF",
+                      "name": "Music",
+                      "fill": "#F1F5F3",
+                      "content": "Music",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "mdBNx",
+              "name": "Channel browser",
+              "width": "fill_container",
+              "height": "fill_container",
+              "gap": 28,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "RZPgc",
+                  "name": "Channel list",
+                  "width": 810,
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 7,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "j4qgH9",
+                      "name": "News 24",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#14283D",
+                      "cornerRadius": 12,
+                      "stroke": "#6FB0FF",
+                      "strokeWidth": 3,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "U49stJ",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Bur7j",
+                              "name": "radio",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "radio",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "El0iy",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "tgV6k",
+                              "name": "News 24",
+                              "fill": "#F1F5F3",
+                              "content": "News 24",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "GYPxe",
+                              "name": "Morning Headlines",
+                              "fill": "#A7B3AE",
+                              "content": "Morning Headlines",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "DedQi",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "fhrw9",
+                      "name": "Arena Sports",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#161B1E",
+                      "cornerRadius": 12,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "UwCG7",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "u0FPO",
+                              "name": "trophy",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "trophy",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "tMzhQ",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "HoGeL",
+                              "name": "Arena Sports",
+                              "fill": "#F1F5F3",
+                              "content": "Arena Sports",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "qHRhF",
+                              "name": "Match Centre",
+                              "fill": "#A7B3AE",
+                              "content": "Match Centre",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "VfsRs",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rYWdv",
+                      "name": "Cinema One",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#161B1E",
+                      "cornerRadius": 12,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "UHJI2",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "ZQZvT",
+                              "name": "film",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "film",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ApFfv",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "oyxRA",
+                              "name": "Cinema One",
+                              "fill": "#F1F5F3",
+                              "content": "Cinema One",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "GVmx9",
+                              "name": "Short Stories",
+                              "fill": "#A7B3AE",
+                              "content": "Short Stories",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "Aek2M",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "YgT8P",
+                      "name": "Nature Life",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#161B1E",
+                      "cornerRadius": 12,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "fbytv",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "h21sd",
+                              "name": "leaf",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "leaf",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ouQHw",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rjlZ9",
+                              "name": "Nature Life",
+                              "fill": "#F1F5F3",
+                              "content": "Nature Life",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Vwcvy",
+                              "name": "Coastal Wilds",
+                              "fill": "#A7B3AE",
+                              "content": "Coastal Wilds",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "bWNGU",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "j1tsb",
+                      "name": "World View",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#161B1E",
+                      "cornerRadius": 12,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "uiH05",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "EscD4",
+                              "name": "globe",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "globe",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "unbZ5",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "pHRdV",
+                              "name": "World View",
+                              "fill": "#F1F5F3",
+                              "content": "World View",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "tvCge",
+                              "name": "City Walks",
+                              "fill": "#A7B3AE",
+                              "content": "City Walks",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "Bhx0D",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "YylAP",
+                      "name": "Music Mix",
+                      "width": "fill_container",
+                      "height": 93,
+                      "fill": "#161B1E",
+                      "cornerRadius": 12,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 18,
+                      "padding": [
+                        0,
+                        18
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "k49NxL",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "J65rhS",
+                              "name": "music",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "music",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "w6r01n",
+                          "name": "Channel and current programme",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 5,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "XydxZ",
+                              "name": "Music Mix",
+                              "fill": "#F1F5F3",
+                              "content": "Music Mix",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 23,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "CFNQD",
+                              "name": "New Releases",
+                              "fill": "#A7B3AE",
+                              "content": "New Releases",
+                              "fontFamily": "Plus Jakarta Sans",
+                              "fontSize": 17,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "icon",
+                          "id": "SnsNF",
+                          "name": "chevron-right",
+                          "width": 24,
+                          "height": 24,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "HLDLm",
+                  "name": "Selected channel schedule",
+                  "width": "fill_container",
+                  "height": "fill_container",
+                  "fill": "#121A1C",
+                  "cornerRadius": 14,
+                  "layout": "vertical",
+                  "gap": 21,
+                  "padding": 29,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "mOJL3",
+                      "name": "Selected channel",
+                      "gap": 15,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "k0mt3J",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "JzwcD",
+                              "name": "radio",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "radio",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "d2aa6",
+                          "name": "News 24",
+                          "fill": "#F1F5F3",
+                          "content": "News 24",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 34,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "QojJs",
+                      "name": "Divider",
+                      "fill": "#2D3539",
+                      "width": "fill_container",
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "j4Lrs",
+                      "name": "On now",
+                      "fill": "#6FB0FF",
+                      "content": "On now",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 19,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "text",
+                      "id": "QDrVt",
+                      "name": "Morning Headlines",
+                      "fill": "#F1F5F3",
+                      "content": "Morning Headlines",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 30,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "text",
+                      "id": "GABqc",
+                      "name": "10:30–11:00",
+                      "fill": "#A7B3AE",
+                      "content": "10:30–11:00",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "YoPev",
+                      "name": "Divider",
+                      "fill": "#2D3539",
+                      "width": "fill_container",
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "LQbSH",
+                      "name": "Up next",
+                      "fill": "#6FB0FF",
+                      "content": "Up next",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 19,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "text",
+                      "id": "i7xQ5k",
+                      "name": "World Update",
+                      "fill": "#F1F5F3",
+                      "content": "World Update",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 25,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "text",
+                      "id": "KrZFP",
+                      "name": "11:00–11:30",
+                      "fill": "#A7B3AE",
+                      "content": "11:00–11:30",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "hoIct",
+                      "name": "Open guide",
+                      "height": 52,
+                      "fill": "#121A1C",
+                      "cornerRadius": 10,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 9,
+                      "padding": [
+                        0,
+                        20
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "MKocc",
+                          "name": "Open guide",
+                          "fill": "#F1F5F3",
+                          "content": "Open guide",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "I30jl",
+                          "name": "chevron-right",
+                          "width": 21,
+                          "height": 21,
+                          "icon": "chevron-right",
+                          "library": "lucide",
+                          "fill": "#A7B3AE"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "X8Y4vE",
+          "x": 1690,
+          "y": 0,
+          "name": "Android TV · Guide",
+          "clip": true,
+          "width": 1600,
+          "height": 900,
+          "fill": "#05080A",
+          "layout": "vertical",
+          "gap": 16,
+          "padding": [
+            24,
+            46,
+            39,
+            46
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "ACnLp",
+              "name": "Top navigation",
+              "width": "fill_container",
+              "height": 108,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "dghfT",
+                  "name": "Navigation tabs",
+                  "gap": 20,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "HsK7y",
+                      "name": "OpenStream TV",
+                      "fill": "#F1F5F3",
+                      "content": "OpenStream TV",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 36,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "nbgM2",
+                      "name": "Channels",
+                      "height": 52,
+                      "fill": "#121A1C",
+                      "cornerRadius": 10,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "gap": 9,
+                      "padding": [
+                        0,
+                        20
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "pH63p",
+                          "name": "Channels",
+                          "fill": "#F1F5F3",
+                          "content": "Channels",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Snd7I",
+                      "name": "Guide",
+                      "height": 52,
+                      "fill": "#14283D",
+                      "cornerRadius": 10,
+                      "stroke": "#6FB0FF",
+                      "strokeWidth": 2,
+                      "gap": 9,
+                      "padding": [
+                        0,
+                        20
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "qJULJ",
+                          "name": "Guide",
+                          "fill": "#6FB0FF",
+                          "content": "Guide",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "hvqSW",
+                  "name": "JioTV+",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "RlU6p",
+                      "name": "JioTV+",
+                      "fill": "#F1F5F3",
+                      "content": "JioTV+",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "RB9KF",
+                      "name": "chevron-down",
+                      "width": 22,
+                      "height": 22,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "O2URS3",
+              "name": "Filters",
+              "width": "fill_container",
+              "gap": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "U3XdwN",
+                  "name": "Today",
+                  "height": 52,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "BCCLl",
+                      "name": "Today",
+                      "fill": "#6FB0FF",
+                      "content": "Today",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "ualdZ",
+                      "name": "calendar",
+                      "width": 20,
+                      "height": 20,
+                      "icon": "calendar",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "IKCbx",
+                  "name": "Tomorrow",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "c9aEZ",
+                      "name": "Tomorrow",
+                      "fill": "#F1F5F3",
+                      "content": "Tomorrow",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "dZBB0",
+                  "name": "All channels",
+                  "height": 52,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    20
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "LmNqC",
+                      "name": "All channels",
+                      "fill": "#F1F5F3",
+                      "content": "All channels",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 20,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "sPUgo",
+                      "name": "chevron-down",
+                      "width": 20,
+                      "height": 20,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "s1oQ64",
+              "name": "Guide schedule",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "V9GJ4",
+                  "name": "Timeline",
+                  "width": "fill_container",
+                  "height": 37,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "UlPHh",
+                      "name": "Channel heading",
+                      "width": 230,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "NtRj6",
+                          "name": "Channel",
+                          "fill": "#A7B3AE",
+                          "content": "Channel",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "HWUno",
+                      "name": "10:30",
+                      "width": 307,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "ucSQ8",
+                          "name": "10:30",
+                          "fill": "#6FB0FF",
+                          "content": "10:30",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 18,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Z2HzGE",
+                      "name": "11:00",
+                      "width": 307,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "IwLlV",
+                          "name": "11:00",
+                          "fill": "#A7B3AE",
+                          "content": "11:00",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 18,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "s04CdE",
+                      "name": "11:30",
+                      "width": 307,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rGYo5",
+                          "name": "11:30",
+                          "fill": "#A7B3AE",
+                          "content": "11:30",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 18,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "dC0i3",
+                      "name": "12:00",
+                      "width": 307,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "n2xhF",
+                          "name": "12:00",
+                          "fill": "#A7B3AE",
+                          "content": "12:00",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 18,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n1BN0",
+                  "name": "News 24",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Noinh",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "zfTXL",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "HC2u3",
+                              "name": "radio",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "radio",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "kwvwz",
+                          "name": "News 24",
+                          "fill": "#F1F5F3",
+                          "content": "News 24",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "L48Slw",
+                      "name": "Morning Headlines",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "kvKNq",
+                          "name": "Morning Headlines",
+                          "fill": "#F1F5F3",
+                          "content": "Morning Headlines",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "fWMDY",
+                      "name": "World Update",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#14283D",
+                      "cornerRadius": 8,
+                      "stroke": "#6FB0FF",
+                      "strokeWidth": 3,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "XrNNi",
+                          "name": "World Update",
+                          "fill": "#F1F5F3",
+                          "content": "World Update",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WcGSg",
+                      "name": "Market Watch",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "SYsR4",
+                          "name": "Market Watch",
+                          "fill": "#F1F5F3",
+                          "content": "Market Watch",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "c3eBM",
+                      "name": "Documentary Hour",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rswXI",
+                          "name": "Documentary Hour",
+                          "fill": "#F1F5F3",
+                          "content": "Documentary Hour",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ljncX",
+                  "name": "Arena Sports",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "lSIZS",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "o7JMF",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "vp73F",
+                              "name": "trophy",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "trophy",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "JKuEf",
+                          "name": "Arena Sports",
+                          "fill": "#F1F5F3",
+                          "content": "Arena Sports",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "yMgVk",
+                      "name": "Match Centre",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "hsNxX",
+                          "name": "Match Centre",
+                          "fill": "#F1F5F3",
+                          "content": "Match Centre",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "laHPH",
+                      "name": "Stadium Live",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "ilDOQ",
+                          "name": "Stadium Live",
+                          "fill": "#F1F5F3",
+                          "content": "Stadium Live",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ZR2Cz",
+                      "name": "Highlights",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rDdWH",
+                          "name": "Highlights",
+                          "fill": "#F1F5F3",
+                          "content": "Highlights",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "P9fiV",
+                      "name": "Press Room",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "MqTzP",
+                          "name": "Press Room",
+                          "fill": "#F1F5F3",
+                          "content": "Press Room",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "dgAYd",
+                  "name": "Cinema One",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "tESSO",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "Zn0nY",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "n0nqn",
+                              "name": "film",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "film",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "RxPPh",
+                          "name": "Cinema One",
+                          "fill": "#F1F5F3",
+                          "content": "Cinema One",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "GShfK",
+                      "name": "Short Stories",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "WCO1Q",
+                          "name": "Short Stories",
+                          "fill": "#F1F5F3",
+                          "content": "Short Stories",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "xvvZj",
+                      "name": "The Long Weekend",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "k7nts",
+                          "name": "The Long Weekend",
+                          "fill": "#F1F5F3",
+                          "content": "The Long Weekend",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ZsmVK",
+                      "name": "Director’s Cut",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "T0pDm",
+                          "name": "Director’s Cut",
+                          "fill": "#F1F5F3",
+                          "content": "Director’s Cut",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "X9SCZ",
+                      "name": "Coming Soon",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "FmxzB",
+                          "name": "Coming Soon",
+                          "fill": "#F1F5F3",
+                          "content": "Coming Soon",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "x9QczU",
+                  "name": "Nature Life",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "M8tJg",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "NvcaC",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "z3HR7",
+                              "name": "leaf",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "leaf",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "QIZLb",
+                          "name": "Nature Life",
+                          "fill": "#F1F5F3",
+                          "content": "Nature Life",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ziI3L",
+                      "name": "Coastal Wilds",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "YARvf",
+                          "name": "Coastal Wilds",
+                          "fill": "#F1F5F3",
+                          "content": "Coastal Wilds",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "F2GOCo",
+                      "name": "Forest Floor",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "S4JeA",
+                          "name": "Forest Floor",
+                          "fill": "#F1F5F3",
+                          "content": "Forest Floor",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "MI5yH",
+                      "name": "Mountain Rivers",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "QmxJu",
+                          "name": "Mountain Rivers",
+                          "fill": "#F1F5F3",
+                          "content": "Mountain Rivers",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "fcSp1",
+                      "name": "Field Notes",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "T3PIn",
+                          "name": "Field Notes",
+                          "fill": "#F1F5F3",
+                          "content": "Field Notes",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "l8g4CJ",
+                  "name": "World View",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "g3iwU",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "FQohF",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "kiLNy",
+                              "name": "globe",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "globe",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "FiQxg",
+                          "name": "World View",
+                          "fill": "#F1F5F3",
+                          "content": "World View",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Vsp08",
+                      "name": "City Walks",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "GkPde",
+                          "name": "City Walks",
+                          "fill": "#F1F5F3",
+                          "content": "City Walks",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "uKeAc",
+                      "name": "The Travel Desk",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "PrKJw",
+                          "name": "The Travel Desk",
+                          "fill": "#F1F5F3",
+                          "content": "The Travel Desk",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "wfmYF",
+                      "name": "Across the Bay",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "LypLk",
+                          "name": "Across the Bay",
+                          "fill": "#F1F5F3",
+                          "content": "Across the Bay",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "pfRpF",
+                      "name": "Night Train",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "DOA4g",
+                          "name": "Night Train",
+                          "fill": "#F1F5F3",
+                          "content": "Night Train",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Djunt",
+                  "name": "Music Mix",
+                  "width": "fill_container",
+                  "height": 77,
+                  "gap": 7,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "moFS0",
+                      "name": "Channel label",
+                      "width": 230,
+                      "height": "fill_container",
+                      "gap": 11,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "XxyMV",
+                          "name": "Channel logo fallback",
+                          "width": 60,
+                          "height": 48,
+                          "fill": "#121A1C",
+                          "cornerRadius": 8,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "u4qCM",
+                              "name": "music",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "music",
+                              "library": "lucide",
+                              "fill": "#6FB0FF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "PfWrU",
+                          "name": "Music Mix",
+                          "fill": "#F1F5F3",
+                          "content": "Music Mix",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 20,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "oRIP9",
+                      "name": "New Releases",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "D3jvP",
+                          "name": "New Releases",
+                          "fill": "#F1F5F3",
+                          "content": "New Releases",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "uqgYE",
+                      "name": "Live Sessions",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Bj7Yu",
+                          "name": "Live Sessions",
+                          "fill": "#F1F5F3",
+                          "content": "Live Sessions",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "npywG",
+                      "name": "The Set List",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "JoeHH",
+                          "name": "The Set List",
+                          "fill": "#F1F5F3",
+                          "content": "The Set List",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "hc8sG",
+                      "name": "After Hours",
+                      "width": 307,
+                      "height": "fill_container",
+                      "fill": "#161B1E",
+                      "cornerRadius": 8,
+                      "stroke": "#2D3539",
+                      "strokeWidth": 1,
+                      "padding": [
+                        0,
+                        15
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "F1qQhB",
+                          "name": "After Hours",
+                          "fill": "#F1F5F3",
+                          "content": "After Hours",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 19,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "id": "Z7L9Q",
+              "name": "Divider",
+              "fill": "#2D3539",
+              "width": "fill_container",
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "NKNRV",
+              "name": "Focused programme details",
+              "width": "fill_container",
+              "height": "fill_container",
+              "gap": 18,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "TS2Rn",
+                  "name": "World Update",
+                  "fill": "#F1F5F3",
+                  "content": "World Update",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 26,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "text",
+                  "id": "T1G5Bw",
+                  "name": "News 24 · 11:00–11:30",
+                  "fill": "#A7B3AE",
+                  "content": "News 24 · 11:00–11:30",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 19,
+                  "fontWeight": "500"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "SCrXY",
+          "x": 40,
+          "y": 1000,
+          "name": "Android phone · Channels",
+          "clip": true,
+          "width": 390,
+          "height": 844,
+          "fill": "#05080A",
+          "layout": "vertical",
+          "gap": 13,
+          "padding": [
+            0,
+            18,
+            20,
+            18
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "L8mLi",
+              "name": "Android status bar",
+              "width": "fill_container",
+              "height": 51,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "nOvmD",
+                  "name": "11:00",
+                  "fill": "#F1F5F3",
+                  "content": "11:00",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 13,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "SLmqc",
+                  "name": "Device status",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "Dbm4t",
+                      "name": "wifi",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "wifi",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "hA45k",
+                      "name": "battery-full",
+                      "width": 15,
+                      "height": 15,
+                      "icon": "battery-full",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "wR7xf",
+              "name": "Header",
+              "width": "fill_container",
+              "height": 53,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "QAMNU",
+                  "name": "Channels",
+                  "fill": "#F1F5F3",
+                  "content": "Channels",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 32,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "CcCaI",
+                  "name": "JioTV+",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "yvrtO",
+                      "name": "JioTV+",
+                      "fill": "#F1F5F3",
+                      "content": "JioTV+",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "k7OwN1",
+                      "name": "chevron-down",
+                      "width": 16,
+                      "height": 16,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rKR0F",
+              "name": "Channel categories",
+              "width": "fill_container",
+              "gap": 7,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "qwJDt",
+                  "name": "All",
+                  "height": 44,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "m82gw",
+                      "name": "All",
+                      "fill": "#6FB0FF",
+                      "content": "All",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "zU9ck",
+                  "name": "News",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "kWAMz",
+                      "name": "News",
+                      "fill": "#F1F5F3",
+                      "content": "News",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "lQFeM",
+                  "name": "Sports",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "fJ1Oq",
+                      "name": "Sports",
+                      "fill": "#F1F5F3",
+                      "content": "Sports",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Z6BMGn",
+                  "name": "Movies",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "ieuAW",
+                      "name": "Movies",
+                      "fill": "#F1F5F3",
+                      "content": "Movies",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n4y1bp",
+              "name": "Channel results",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "gap": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "d3Dl1x",
+                  "name": "News 24",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "QYkEj",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "iELZh",
+                          "name": "radio",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "radio",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "OND3V",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Ix5Qo",
+                          "name": "News 24",
+                          "fill": "#F1F5F3",
+                          "content": "News 24",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "sIfNp",
+                          "name": "Morning Headlines",
+                          "fill": "#A7B3AE",
+                          "content": "Morning Headlines",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "WhLsE",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "PVhlP",
+                  "name": "Arena Sports",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "S78YR",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "LuSM0",
+                          "name": "trophy",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "trophy",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "FcYjq",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "oB2Dr",
+                          "name": "Arena Sports",
+                          "fill": "#F1F5F3",
+                          "content": "Arena Sports",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "x0TuNe",
+                          "name": "Match Centre",
+                          "fill": "#A7B3AE",
+                          "content": "Match Centre",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "uoRrI",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "iOUIY",
+                  "name": "Cinema One",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "H7wSO",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "HuYJq",
+                          "name": "film",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "film",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "VK2aU",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "TWmXw",
+                          "name": "Cinema One",
+                          "fill": "#F1F5F3",
+                          "content": "Cinema One",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "i6O85",
+                          "name": "Short Stories",
+                          "fill": "#A7B3AE",
+                          "content": "Short Stories",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "Deo78",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ucV8U",
+                  "name": "Nature Life",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "J0qC9",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "YoOrD",
+                          "name": "leaf",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "leaf",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Y0iBFh",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "ELSjP",
+                          "name": "Nature Life",
+                          "fill": "#F1F5F3",
+                          "content": "Nature Life",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "WfnXm",
+                          "name": "Coastal Wilds",
+                          "fill": "#A7B3AE",
+                          "content": "Coastal Wilds",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "N3oTdN",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "b2ep5B",
+                  "name": "World View",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "pEgcV",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "EFXqo",
+                          "name": "globe",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "globe",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ySphB",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "B8xIHg",
+                          "name": "World View",
+                          "fill": "#F1F5F3",
+                          "content": "World View",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "y9Ugf",
+                          "name": "City Walks",
+                          "fill": "#A7B3AE",
+                          "content": "City Walks",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "AxWmC",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "lriNp",
+                  "name": "Music Mix",
+                  "width": "fill_container",
+                  "height": 76,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "nTG3T",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "bC8S2",
+                          "name": "music",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "music",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "TLcv1",
+                      "name": "Channel and current programme",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "fhkBF",
+                          "name": "Music Mix",
+                          "fill": "#F1F5F3",
+                          "content": "Music Mix",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 17,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "g0wEkX",
+                          "name": "New Releases",
+                          "fill": "#A7B3AE",
+                          "content": "New Releases",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "id": "xd4sm",
+                      "name": "chevron-right",
+                      "width": 17,
+                      "height": 17,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "R6381k",
+              "name": "Bottom navigation",
+              "width": "fill_container",
+              "height": 62,
+              "fill": "#121A1C",
+              "cornerRadius": 12,
+              "justifyContent": "space_around",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "hoakf",
+                  "name": "Channels",
+                  "height": 44,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "T4Xtb",
+                      "name": "Channels",
+                      "fill": "#6FB0FF",
+                      "content": "Channels",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vkNrQ",
+                  "name": "Guide",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "m2EtdT",
+                      "name": "Guide",
+                      "fill": "#F1F5F3",
+                      "content": "Guide",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "v83Eco",
+                  "name": "Providers",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "TM7jO",
+                      "name": "Providers",
+                      "fill": "#F1F5F3",
+                      "content": "Providers",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "NG8oR",
+          "x": 492,
+          "y": 1000,
+          "name": "Android phone · Guide",
+          "clip": true,
+          "width": 390,
+          "height": 844,
+          "fill": "#05080A",
+          "layout": "vertical",
+          "gap": 13,
+          "padding": [
+            0,
+            18,
+            20,
+            18
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "xZ7R4",
+              "name": "Android status bar",
+              "width": "fill_container",
+              "height": 51,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "yUfGQ",
+                  "name": "11:00",
+                  "fill": "#F1F5F3",
+                  "content": "11:00",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 13,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "MQdDu",
+                  "name": "Device status",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "qVy5W",
+                      "name": "wifi",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "wifi",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "gHzZ0",
+                      "name": "battery-full",
+                      "width": 15,
+                      "height": 15,
+                      "icon": "battery-full",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "CtVCI",
+              "name": "Header",
+              "width": "fill_container",
+              "height": 53,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Sei5c",
+                  "name": "Guide",
+                  "fill": "#F1F5F3",
+                  "content": "Guide",
+                  "fontFamily": "Plus Jakarta Sans",
+                  "fontSize": 32,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "KzPy6",
+                  "name": "JioTV+",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "va0mq",
+                      "name": "JioTV+",
+                      "fill": "#F1F5F3",
+                      "content": "JioTV+",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "h2CqV",
+                      "name": "chevron-down",
+                      "width": 16,
+                      "height": 16,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "f5V6ZO",
+              "name": "Guide filters",
+              "width": "fill_container",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "NpIke",
+                  "name": "Today",
+                  "height": 44,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "E3yVF",
+                      "name": "Today",
+                      "fill": "#6FB0FF",
+                      "content": "Today",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "w22FzS",
+                      "name": "calendar",
+                      "width": 15,
+                      "height": 15,
+                      "icon": "calendar",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "XLVvq",
+                  "name": "News 24",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "qkiBC",
+                      "name": "News 24",
+                      "fill": "#F1F5F3",
+                      "content": "News 24",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "H6oc3R",
+                      "name": "chevron-down",
+                      "width": 15,
+                      "height": 15,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "#A7B3AE"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rlwQD",
+              "name": "Programme schedule",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "gap": 7,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "TcqnE",
+                  "name": "Selected channel",
+                  "width": "fill_container",
+                  "height": 72,
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "I5uWA6",
+                      "name": "Channel logo fallback",
+                      "width": 46,
+                      "height": 40,
+                      "fill": "#121A1C",
+                      "cornerRadius": 8,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "iVBNk",
+                          "name": "radio",
+                          "width": 19,
+                          "height": 19,
+                          "icon": "radio",
+                          "library": "lucide",
+                          "fill": "#6FB0FF"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "ekpmn",
+                      "name": "News 24",
+                      "fill": "#F1F5F3",
+                      "content": "News 24",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 22,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "IjgqG",
+                  "name": "Programme row 10:00",
+                  "width": "fill_container",
+                  "height": 76,
+                  "cornerRadius": 9,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "M59aL6",
+                      "name": "10:00",
+                      "fill": "#A7B3AE",
+                      "content": "10:00",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 14,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "IULh5",
+                      "name": "Programme name and time",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "To8dP",
+                          "name": "Early Edition",
+                          "fill": "#F1F5F3",
+                          "content": "Early Edition",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "jX85f",
+                          "name": "10:00–10:30",
+                          "fill": "#A7B3AE",
+                          "content": "10:00–10:30",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "HqAi4",
+                  "name": "Programme row 10:30",
+                  "width": "fill_container",
+                  "height": 76,
+                  "fill": "#14283D",
+                  "cornerRadius": 9,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 1,
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "lUImF",
+                      "name": "10:30",
+                      "fill": "#6FB0FF",
+                      "content": "10:30",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 14,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "NOFcH",
+                      "name": "Programme name and time",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "qHBtp",
+                          "name": "Morning Headlines",
+                          "fill": "#F1F5F3",
+                          "content": "Morning Headlines",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "L4CR1",
+                          "name": "On now · ends 11:00",
+                          "fill": "#6FB0FF",
+                          "content": "On now · ends 11:00",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "j31BB1",
+                  "name": "Programme row 11:00",
+                  "width": "fill_container",
+                  "height": 76,
+                  "cornerRadius": 9,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "JwH4A",
+                      "name": "11:00",
+                      "fill": "#A7B3AE",
+                      "content": "11:00",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 14,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "FHEAc",
+                      "name": "Programme name and time",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "e2MTm",
+                          "name": "World Update",
+                          "fill": "#F1F5F3",
+                          "content": "World Update",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ZyUjt",
+                          "name": "11:00–11:30",
+                          "fill": "#A7B3AE",
+                          "content": "11:00–11:30",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Edahr",
+                  "name": "Programme row 11:30",
+                  "width": "fill_container",
+                  "height": 76,
+                  "cornerRadius": 9,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "QWef0",
+                      "name": "11:30",
+                      "fill": "#A7B3AE",
+                      "content": "11:30",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 14,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ZmnXk",
+                      "name": "Programme name and time",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "GVFzq",
+                          "name": "Market Watch",
+                          "fill": "#F1F5F3",
+                          "content": "Market Watch",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ZdvuE",
+                          "name": "11:30–12:00",
+                          "fill": "#A7B3AE",
+                          "content": "11:30–12:00",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "BetFX",
+                  "name": "Programme row 12:00",
+                  "width": "fill_container",
+                  "height": 76,
+                  "cornerRadius": 9,
+                  "stroke": "#2D3539",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 12,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "Dkvz9",
+                      "name": "12:00",
+                      "fill": "#A7B3AE",
+                      "content": "12:00",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 14,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "EycOF",
+                      "name": "Programme name and time",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "xjmdw",
+                          "name": "Documentary Hour",
+                          "fill": "#F1F5F3",
+                          "content": "Documentary Hour",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "sxol4",
+                          "name": "12:00–12:30",
+                          "fill": "#A7B3AE",
+                          "content": "12:00–12:30",
+                          "fontFamily": "Plus Jakarta Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "VKX4v",
+              "name": "Bottom navigation",
+              "width": "fill_container",
+              "height": 62,
+              "fill": "#121A1C",
+              "cornerRadius": 12,
+              "justifyContent": "space_around",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Mx32G",
+                  "name": "Channels",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "Tx3Yv",
+                      "name": "Channels",
+                      "fill": "#F1F5F3",
+                      "content": "Channels",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "lrP8U",
+                  "name": "Guide",
+                  "height": 44,
+                  "fill": "#14283D",
+                  "cornerRadius": 10,
+                  "stroke": "#6FB0FF",
+                  "strokeWidth": 2,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "t9OraJ",
+                      "name": "Guide",
+                      "fill": "#6FB0FF",
+                      "content": "Guide",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n0M0Km",
+                  "name": "Providers",
+                  "height": 44,
+                  "fill": "#121A1C",
+                  "cornerRadius": 10,
+                  "stroke": "#2D3539",
+                  "strokeWidth": 1,
+                  "gap": 9,
+                  "padding": [
+                    0,
+                    13
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "a97B5x",
+                      "name": "Providers",
+                      "fill": "#F1F5F3",
+                      "content": "Providers",
+                      "fontFamily": "Plus Jakarta Sans",
+                      "fontSize": 13,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variables": {
+    "bg": {
+      "type": "color",
+      "value": "#070A0F"
+    },
+    "surface": {
+      "type": "color",
+      "value": "#11161F"
+    },
+    "surface2": {
+      "type": "color",
+      "value": "#161C27"
+    },
+    "border": {
+      "type": "color",
+      "value": "#273143"
+    },
+    "text": {
+      "type": "color",
+      "value": "#F4F6FA"
+    },
+    "muted": {
+      "type": "color",
+      "value": "#8C96A8"
+    },
+    "accent": {
+      "type": "color",
+      "value": "#F24E1E"
+    },
+    "accentSoft": {
+      "type": "color",
+      "value": "#2A1815"
+    },
+    "ok": {
+      "type": "color",
+      "value": "#3DDC97"
+    },
+    "warn": {
+      "type": "color",
+      "value": "#F0A320"
+    },
+    "extras": {
+      "type": "color",
+      "value": "#7EA3FF"
+    },
+    "font": {
+      "type": "string",
+      "value": "Plus Jakarta Sans"
+    }
+  },
+  "fileToken": "5007f751-c20b-4650-b0f4-d5d687c82feb"
+}

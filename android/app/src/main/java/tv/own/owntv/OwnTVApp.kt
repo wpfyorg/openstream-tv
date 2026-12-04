@@ -28,6 +28,7 @@ import tv.own.owntv.core.di.dataModule
 import tv.own.owntv.di.appModule
 import tv.own.owntv.di.playerModule
 import tv.own.owntv.providers.ProviderInstallationIds
+import tv.own.owntv.providers.catalog.providerCatalogModule
 import tv.own.owntv.providers.providerAdapterModule
 import tv.own.owntv.providers.providerSessionModule
 import tv.own.owntv.ui.theme.subtitleFontResource
@@ -135,6 +136,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
                 dataModule,
                 playerModule,
                 providerSessionModule,
+                providerCatalogModule,
                 // The compiled native adapters; their installation ids are read lazily, on the first
                 // Provider Manager resolution, not on the launch path.
                 providerAdapterModule(ProviderInstallationIds.forApp(this@OwnTVApp)),

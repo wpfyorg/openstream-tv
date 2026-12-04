@@ -12,8 +12,9 @@ import java.io.File
  * or Compose test dependency. They exist to catch the exact regressions PR 1 must not allow:
  * the launcher identity and its two categories, self-update installation, Android backup,
  * externally reachable deep-link entry points, the retired LAN/sports startup hooks, and the
- * routing that keeps every profile state on the Provider Manager (PR 2 replaced the no-provider
- * scaffold screen; the scaffold guard now checks that the truthful manager is the only destination).
+ * routing that keeps every profile state on the native catalogue or the Provider Manager (PR 2
+ * replaced the no-provider scaffold screen; PR 3 added the active provider's catalogue while the
+ * manager remains the only sign-in/switch/sign-out surface).
  */
 class ScaffoldContractTest {
 
@@ -106,9 +107,11 @@ class ScaffoldContractTest {
     }
 
     @Test
-    fun `every profile state is routed to the provider manager`() {
+    fun `every profile state is routed to the native catalogue or provider manager`() {
         val activity = read("src/main/java/tv/own/owntv/MainActivity.kt")
-        assertTrue(activity.contains("ProviderManagerScreen("))
+        // The host shows the active provider's catalogue, and the real Provider Manager with no
+        // active session or when the catalogue opens the provider chooser.
+        assertTrue(activity.contains("ProviderCatalogHost("))
         // The upstream source-onboarding wizard must never be composed.
         assertFalse(activity.contains("Onboarding("))
         // Nor may the gate or the shell be composed before a provider exists.

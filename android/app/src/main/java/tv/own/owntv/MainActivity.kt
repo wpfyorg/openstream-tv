@@ -33,8 +33,8 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import tv.own.owntv.core.database.DatabaseUpgrade
 import tv.own.owntv.core.util.Perf
+import tv.own.owntv.features.catalog.ProviderCatalogHost
 import tv.own.owntv.features.profiles.ProfilesViewModel
-import tv.own.owntv.features.providers.ProviderManagerScreen
 import tv.own.owntv.features.shell.ShellViewModel
 import tv.own.owntv.ui.theme.BlurredBackdrop
 import tv.own.owntv.ui.theme.LocalBackground
@@ -382,14 +382,14 @@ open class MainActivity : ComponentActivity() {
                         val profile = activeProfileId
                         when {
                             profile == null || !profilesLoaded -> Unit // active id / Room list loading
-                            // PR 2's destination is the native Provider Manager: it signs in to the
-                            // providers this build binds an adapter for, switches the active one and
-                            // signs out. The upstream source-onboarding wizard (M3U/Xtream/Stalker),
-                            // remote backup, LAN companion, playlist export/share and self-update
-                            // dialog stay unreachable even if a profile row exists in Room (restored
-                            // data, a downgrade, later work): the gate and OwnTVShell return in a
-                            // later PR together with the provider-backed content.
-                            else -> ProviderManagerScreen(
+                            // The native destination is the active provider's catalogue. With no
+                            // active session the same host shows the real Provider Manager for
+                            // sign-in/switch/sign-out; from the catalogue that manager opens as a
+                            // chooser and Back returns here. The upstream source-onboarding wizard
+                            // (M3U/Xtream/Stalker), remote backup, LAN companion, playlist
+                            // export/share and self-update dialog stay unreachable even if a profile
+                            // row exists in Room (restored data, a downgrade, later work).
+                            else -> ProviderCatalogHost(
                                 onExit = { finish() },
                                 modifier = Modifier.fillMaxSize(),
                             )

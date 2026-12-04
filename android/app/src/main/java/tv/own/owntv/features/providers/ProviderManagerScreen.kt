@@ -57,7 +57,7 @@ fun ProviderManagerScreen(onExit: () -> Unit, modifier: Modifier = Modifier) {
  * read. Neutrals and every other preference stay exactly as the app resolved them.
  */
 @Composable
-private fun ProviderBlueThemeScope(content: @Composable () -> Unit) {
+internal fun ProviderBlueThemeScope(content: @Composable () -> Unit) {
     val base = LocalOwnTVColors.current
     val blue = remember(base.isDark) { ownTvColors(isDark = base.isDark, accent = AccentColor.BLUE) }
     val colors = remember(base, blue) {
