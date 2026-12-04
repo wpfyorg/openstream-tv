@@ -2243,3 +2243,278 @@
 1	log	app/src/main/java/tv/own/owntv/providers/vzy/VzyCatalogSource.kt	vzy: session has no Kaltura session
 1	log	app/src/main/java/tv/own/owntv/providers/vzy/VzyCatalogSource.kt	vzy: session provider mismatch
 1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyCatalogSource.kt	vzy_
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	${NativePlaybackMarker.POSITION_ADVANCING.label}
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	DRM keys loaded
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	OSTNativePlayback
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	auth
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	drm
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	error reason=${reason.label} status=${httpStatus ?: "none"}
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	first frame
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	http
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	network
+2	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	none
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	position advancing
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	ready
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	renderedVideoBuffers=$renderedVideoBuffers
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stream protocol=${protocol.name} drm=${drm?.name ?: "none"}
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unknown
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unsupported
+1	protocol	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	Location
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	NativeDrmRequest(scheme=$scheme, headers=${headers.size})
+1	assertion	app/src/main/java/tv/own/owntv/providers/ProviderSessionManager.kt	expected session must belong to the provider
+1	assertion	app/src/main/java/tv/own/owntv/providers/ProviderSessionManager.kt	replacement session must belong to the provider
+1	empty	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	\0
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	"device_model":"$CLIENT_META_MODEL",
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	"os_version":"$CLIENT_META_OS_VERSION"}}
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	/apiv2/channels/list
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	/apiv2/channels/sublist?platform=2
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	/apiv2/pallycon/TokenIssueV3?contentId=
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	0123456789ABCDEF
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	14(34)
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	AFTKA
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	BAD_TOKEN
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	Content-Type
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	ExoPlayerSample/2.13.3 (Linux;Android 14) ExoPlayerLib/2.13.3
+1	assertion	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	Fastway playback needs a Fastway session
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	UlkaExoPlayer/2.13.3 (Linux;Android 14) ExoPlayerLib/2.13.3
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	User-Agent
+1	regex	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	\\(HTTP (\\d{3})\\)
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	access_token
+1	mime	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	application/octet-stream
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	auth
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	auth=
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	base64Token
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	channel_mode
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	encryption_url
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	error_description
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	fw_
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	http
+1	url	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	http://fwlivetvapp.netplus.co.in:8080
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	https
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	id
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	live
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	pallycon-client-meta
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	pallycon-customdata-v2
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	response_object
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	status_code
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	stream_url
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	{"device_info":{"device_id":"$CLIENT_META_DEVICE_ID",
+1	empty	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	\0
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	%02d%02d%02d%02d%02d%03d
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	.m3u8
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	.mpd
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	1
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	13
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	422
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	6
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	Accept-Encoding
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	Connection
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	Content-Type
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	Cookie
+1	assertion	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	JioTV playback needs a JioTV session
+1	assertion	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	JioTV refresh needs a JioTV session
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	NzNiMDhlYzQyNjJm
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	RJIL_JioTV
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	Seek
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	User-Agent
+1	regex	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	\\(HTTP (\\d{3})\\)
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	__hdnea__
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	__hdnea__=$token
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	accessToken
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	accesstoken
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	android
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	appName
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	appkey
+1	mime	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	application/json
+1	mime	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	application/octet-stream
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	authToken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	auto
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	begin
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	bitrates
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	channel_id
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	channelid
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	code
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	crm
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	crmid
+4	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	deviceId
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	devicetype
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	false
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	gzip, deflate
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	hdnea
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	high
+1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	https://auth.media.jio.com/tokenservice/apis/v1/refreshtoken?langId=6
+1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	https://jiotvapi.media.jio.com/playback/apis/v1.1/geturl?langId=6
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	isDRM
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	isott
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	keep-alive
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	key
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	keyUrl
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	languageId
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	lastTokenRefreshTime
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	lbcookie
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	low
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	m3u8
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	medium
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	mpd
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	okhttp/4.12.0
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	os
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	osVersion
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	phone
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	plaYtv/7.1.8 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	refreshToken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	result
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	srno
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	ssoToken
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	ssotoken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	stream_type
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	subscriberId
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	tvYR7NSNn7rymo3F
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	uniqueId
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	userId
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	usergroup
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	versionCode
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	x-platform
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	yyyyMMdd
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	yyyyMMdd'T'HHmmss
+1	empty	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	\0
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	.m3u8
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	.mpd
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	230203144000
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	37ca682625d7
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	474537347347373
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	6008
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	Cookie
+1	assertion	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	JioTV+ playback needs a JioTV+ session
+1	assertion	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	JioTV+ refresh needs a JioTV+ session
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	JioTV.Plus/6.0.8 (Linux;Android 12) AndroidXMedia3/1.4.1
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	Player
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	RJIL_JioTVPlus
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	User-Agent
+1	regex	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	\\(HTTP (\\d{3})\\)
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__=$token
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	accesstoken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	android
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	androidtv
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	appName
+1	mime	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	application/json
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	authToken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	auto
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	bitrateProfile
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	ce1eb674jdkc
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	channelid
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	code
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	crmid
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	data
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceAndroidId
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceId
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceManufacturer
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceModel
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceOsVersion
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	deviceid
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	devicetype
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	hdnea
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	hevcSupport
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	high
+1	url	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	https://api-jiotvplus.media.jio.com/playback/v2
+1	url	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	https://auth.media.jio.com/tokenservice/apis/v1.1/refreshtoken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	is4kSupport
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	keyURL
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	low
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	m3u8
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	manufacturer
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	medium
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	model
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	mpd
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	number
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	os
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	osVersion
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	playbackToken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	playbackUrl
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	refreshToken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	rmn
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	serialNo
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	srno
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	ssoToken
+3	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	ssotoken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	subId
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	subscriberId
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	subscriberid
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	tv
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	uniqueid
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	userId
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	usergroup
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	versionCode
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	x-accesstoken
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	x-apisignatures
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	x-feature-code
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	x-page
+2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	x-platform
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	xhdpi
+1	log	app/src/main/java/tv/own/owntv/providers/playback/NativePlayback.kt	PlaybackDrm(scheme=$scheme, headers=${headers.size})
+1	log	app/src/main/java/tv/own/owntv/providers/playback/NativePlayback.kt	playback resolution failed: $reason
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	*/*
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	.m3u8
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	.mpd
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	11.0.2.1
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	401
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	403
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	Accept
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	Content-Type
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	EXPIRED
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	EntitlementType
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	Free
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	INVALID
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	KS
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	KalturaAPIException
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	MEDIA
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	User-Agent
+1	assertion	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	VZY playback needs a VZY session
+1	regex	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	\\(HTTP (\\d{3})\\)
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	apiVersion
+1	mime	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	application/json
+1	mime	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	application/json; charset=utf-8
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	asset/action/get
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	assetReferenceType
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	code
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	error
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	http
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	https
+1	url	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	https://5093.dsp1.ott.kaltura.com/api_v3/service/
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	id
+2	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	ks
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	mediaFiles
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	metas
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	objectType
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	okhttp/4.12.0
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	result
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	serviceBase
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	url
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	value
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	vzy_
+1	url	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	https://license.pallycon.com/ri/licenseManager.do
+1	protocol	app/src/main/java/tv/own/owntv/providers/vzy/VzyPlaybackSource.kt	500016
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	NativeKeyRequest(headers=${headers.size}, keyUrl=<redacted>)
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	NativeMediaRequest(mimeType=$mimeType, mediaHeaders=${mediaHeaders.size}, key=$key,
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	drm=$drm, manifestUrl=<redacted>)
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	/apiv2/channels/genre
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	favorites
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	genre_id
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	name
+1	protocol	app/src/main/java/tv/own/owntv/providers/fastway/FastwayPlaybackSource.kt	radio
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	230203144000
+1	mime	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	application/x-www-form-urlencoded
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	channelId
+1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvPlaybackSource.kt	https://tv.media.jio.com/key.pkey
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	422
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	NzNiMDhlYzQyNjJm
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	appkey
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	channelId
+1	url	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	https://tv.media.jio.com/key.pkey
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	phone
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	tvYR7NSNn7rymo3F
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	unique
+1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	uniqueId
+1	log	app/src/main/java/tv/own/owntv/providers/playback/NativePlayback.kt	NativePlayback(protocol=$protocol, headers=${headers.size}, key=$key, drm=$drm,
+1	protocol	app/src/main/java/tv/own/owntv/providers/playback/NativePlayback.kt	PlaybackKeyRequest(headers=${headers.size}, keyUrl=<redacted>)
+1	protocol	app/src/main/java/tv/own/owntv/providers/playback/NativePlayback.kt	manifestUrl=<redacted>)

@@ -147,6 +147,45 @@ class ProviderSessionManager(
     }
 
     /**
+     * Compare-and-replace for the active provider's session. The write happens only while
+     * [provider]/[revision] still identify the active session and its stored session is exactly
+     * [expected]; any switch, reauthentication, logout or earlier refresh that committed in the
+     * meantime makes this return null and writes nothing. Returns the published state on success —
+     * a genuine replacement advances [ProviderSessionState.revision] — so a conditional token
+     * refresh cannot overwrite a newer session or move the active provider.
+     *
+     * [replacement] must belong to [provider]. This method performs no provider I/O; the caller
+     * does that before asking, outside the manager's lock.
+     */
+    suspend fun replaceActiveSessionIfCurrent(
+        provider: ProviderId,
+        revision: Long,
+        expected: ProviderSession,
+        replacement: ProviderSession,
+    ): ProviderSessionState? = withContext(ioDispatcher) {
+        require(expected.provider == provider) { "expected session must belong to the provider" }
+        require(replacement.provider == provider) { "replacement session must belong to the provider" }
+        mutex.withLock {
+            ensureLoadedLocked()
+            if (unresolvedReadRejectionLocked() != null) return@withLock null
+            if (snapshot.activeProvider != provider ||
+                this@ProviderSessionManager.revision != revision
+            ) {
+                return@withLock null
+            }
+            if (snapshot.sessions[provider] != expected) return@withLock null
+            val next = ProviderSessionSnapshot(
+                activeProvider = provider,
+                sessions = snapshot.sessions + (provider to replacement),
+            )
+            when (val mutation = applyMutationLocked(next) { }) {
+                is ProviderSessionMutation.Applied -> mutation.state
+                is ProviderSessionMutation.Rejected -> null
+            }
+        }
+    }
+
+    /**
      * The intentional store/update API for import and later conditional refresh. It does not
      * consume a pending login: live login completion must use [completeLogin], which verifies the
      * flow and its account choice under the same lock as the persistent write.

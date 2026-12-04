@@ -1,11 +1,13 @@
 package tv.own.owntv.features.catalog
 
 import android.content.pm.PackageManager
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,12 +32,15 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import tv.own.owntv.R
+import tv.own.owntv.features.playback.NativeLiveChannel
+import tv.own.owntv.features.playback.NativeLivePlayerScreen
 import tv.own.owntv.features.providers.ProviderBlueThemeScope
 import tv.own.owntv.features.providers.providerName
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.catalog.ProviderChannel
 import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.ui.components.OwnTVIcon
+import tv.own.owntv.ui.components.OwnTVPopup
 import tv.own.owntv.ui.format.rememberBestDateFormatter
 import tv.own.owntv.ui.format.rememberSystemTimeFormatter
 import tv.own.owntv.ui.stage.StageFocus
@@ -55,6 +61,11 @@ internal enum class CatalogTab { CHANNELS, GUIDE }
  * The active provider's native catalogue. It owns presentation only: the Provider Manager still
  * signs in, switches and signs out, and the catalogue ViewModel keeps every session and raw error
  * off this screen.
+ *
+ * The revision key covers the catalogue's own navigation state only. The "Watch live" selection and
+ * the player overlay sit above it, so a resolver-owned refresh that advances the revision while a
+ * tune is resolving or playing re-keys the list underneath without disposing the engine. The player
+ * keeps the provider captured at launch and its controller owns reacting to a session change.
  */
 @Composable
 internal fun ProviderCatalogScreen(
@@ -62,11 +73,31 @@ internal fun ProviderCatalogScreen(
     vm: ProviderCatalogViewModel,
     onOpenProviders: () -> Unit,
     onExit: () -> Unit,
+    canWatchLive: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val isTelevision = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+    var live by remember { mutableStateOf<CatalogLiveLaunch?>(null) }
+    var restoreFocusChannelId by remember { mutableStateOf<String?>(null) }
+    // Captured at the moment the viewer asks to watch, not re-read from later catalogue states: a
+    // refresh must not hand the player a different generation mid-tune.
+    val onWatchLive: (ProviderChannel, List<ProviderChannel>) -> Unit = { channel, channels ->
+        val provider = state.activeProvider
+        if (provider != null) {
+            live = CatalogLiveLaunch(
+                provider = provider,
+                channelId = channel.id,
+                channels = channels.map { NativeLiveChannel(it.id, it.name) },
+            )
+        }
+    }
+    val closePlayer: () -> Unit = {
+        val launch = live
+        live = null
+        if (launch != null) restoreFocusChannelId = launch.channelId
     }
 
     ProviderBlueThemeScope {
@@ -74,26 +105,69 @@ internal fun ProviderCatalogScreen(
         // all restart. Ordinary programme/guide updates keep the same revision and never reset
         // navigation.
         key(state.revision) {
-            if (isTelevision) {
-                ProviderCatalogTv(
-                    state = state,
-                    vm = vm,
-                    onOpenProviders = onOpenProviders,
-                    onExit = onExit,
-                    modifier = modifier,
-                )
-            } else {
-                ProviderCatalogPhone(
-                    state = state,
-                    vm = vm,
-                    onOpenProviders = onOpenProviders,
-                    onExit = onExit,
-                    modifier = modifier,
+            Box(modifier.fillMaxSize()) {
+                if (isTelevision) {
+                    ProviderCatalogTv(
+                        state = state,
+                        vm = vm,
+                        onOpenProviders = onOpenProviders,
+                        onExit = onExit,
+                        canWatchLive = canWatchLive,
+                        onWatchLive = onWatchLive,
+                        restoreFocusChannelId = restoreFocusChannelId,
+                        onFocusRestored = { restoreFocusChannelId = null },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    ProviderCatalogPhone(
+                        state = state,
+                        vm = vm,
+                        onOpenProviders = onOpenProviders,
+                        onExit = onExit,
+                        canWatchLive = canWatchLive,
+                        onWatchLive = onWatchLive,
+                        restoreFocusChannelId = restoreFocusChannelId,
+                        onFocusRestored = { restoreFocusChannelId = null },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        val launch = live
+        if (launch != null) {
+            // The player is the app's full-screen modal (the same window OwnTVPopup opens, without
+            // the popup geometry): its own platform window keeps the remote's arrows, touch and
+            // accessibility off every catalogue control behind the video, while the catalogue
+            // underneath stays composed with the viewer's selection, scroll and focus for Back.
+            // Back dismisses through the window, which closes the player route the same way its own
+            // close action does.
+            OwnTVPopup(
+                onDismissRequest = closePlayer,
+                // Back is the player's Back: it closes this window, never the catalogue beneath it.
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                stageLayout = true,
+                stageScaled = false,
+            ) {
+                NativeLivePlayerScreen(
+                    provider = launch.provider,
+                    channels = launch.channels,
+                    startChannelId = launch.channelId,
+                    onClose = closePlayer,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
     }
 }
+
+/** One "Watch live" launch: the provider it was started against, the channel and the active list. */
+private data class CatalogLiveLaunch(
+    val provider: ProviderId,
+    val channelId: String,
+    val channels: List<NativeLiveChannel>,
+)
 
 /** A clock that advances every 30 seconds, so "On now" stays truthful without a per-frame timer. */
 @Composable
@@ -273,6 +347,41 @@ internal fun CatalogCategoryRow(
                 onClick = { onSelect(category) },
             )
         }
+    }
+}
+
+/**
+ * The Pen's primary "Watch live" action of the selected channel: the accent fill at rest and
+ * focused, its label in the on-accent colour. Shared by the television detail pane and the phone
+ * channel card, which pass their own geometry and text style.
+ */
+@Composable
+internal fun CatalogWatchLiveButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    radius: androidx.compose.ui.unit.Dp = StageRadii.Button,
+    textStyle: TextStyle = stageText(19, 700),
+    horizontalPadding: androidx.compose.ui.unit.Dp = 24.mpx,
+) {
+    val accent = stageAccent
+    val shape = RoundedCornerShape(radius)
+    StageSurface(
+        onClick = onClick,
+        radius = radius,
+        modifier = modifier,
+        focusStyle = StageFocus.PRIMARY,
+        idle = Modifier.background(accent.accent, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = textStyle,
+            color = accent.onAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+        )
     }
 }
 
