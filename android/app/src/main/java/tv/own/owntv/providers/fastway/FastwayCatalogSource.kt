@@ -36,8 +36,8 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
  * the fixed `device_timezone`/`timeshift` body from `Client::epg`, and the provider's
  * `programstart`/`programend` wall-clock values are parsed as IST when no zone is present. The
  * parsed epochs are whole seconds; [ProviderProgramme] carries milliseconds, so the conversion is
- * done once with saturation. A requested guide day keeps only programmes inside that IST day,
- * falling back to the whole channel response when nothing lines up, matching `web_epg`.
+ * done once with saturation. A requested guide day keeps only programmes that overlap that IST
+ * day, so a channel whose response has no coverage for the requested day contributes nothing.
  *
  * The source deliberately does not call the login or token-issue endpoints. A rejected access token
  * surfaces as an [IOException]; re-authentication remains the session layer's concern.
@@ -75,15 +75,16 @@ internal class FastwayCatalogSource(
         }
 
         val targetDay = day.toEpochDay()
+        val dayStartSeconds = targetDay * DAY_SECONDS - IST_OFFSET_SECONDS
+        val dayEndSeconds = dayStartSeconds + DAY_SECONDS
         return buildList {
             for ((number, ids) in channelIdsByNumber) {
                 val all = rawByNumber[number].orEmpty()
                 if (all.isEmpty()) continue
-                val filtered = all.filter { programme ->
-                    Math.floorDiv(programme.startSeconds + IST_OFFSET_SECONDS, DAY_SECONDS) == targetDay
+                val overlapping = all.filter { programme ->
+                    programme.startSeconds < dayEndSeconds && programme.endSeconds > dayStartSeconds
                 }
-                val selected = if (filtered.isEmpty()) all else filtered
-                for (programme in selected.sortedBy { it.startSeconds }) {
+                for (programme in overlapping.sortedBy { it.startSeconds }) {
                     for (channelId in ids) {
                         add(
                             ProviderProgramme(

@@ -7,6 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.catalog.CatalogHttp
@@ -55,7 +56,11 @@ internal class TataPlayCatalogSource(
         // second device identity the login did not bind.
         access.deviceId?.let { builder.header("deviceId", it) }
         val root = parse(http.read(builder.get().build()), "catalogue")
-        val payload = root.opt("data").takeUnless { it == null || it === JSONObject.NULL } ?: root
+        val payload = if (root is JSONObject) {
+            root.opt("data").takeUnless { it == null || it === JSONObject.NULL } ?: root
+        } else {
+            root
+        }
         val rails = payload as? JSONArray ?: return emptyList()
         val seen = HashSet<String>()
         val result = ArrayList<ProviderChannel>()
@@ -103,12 +108,19 @@ internal class TataPlayCatalogSource(
         )
     }
 
-    private fun parse(body: String, operation: String): JSONObject =
-        try {
-            JSONObject(body)
+    private fun parse(body: String, operation: String): Any {
+        val root = try {
+            JSONTokener(body).nextValue()
         } catch (_: Exception) {
             throw IOException("tataplay: $operation failed")
         }
+        // The verified hierarchy is either an object envelope or a bare rail array. Treat any
+        // other JSON root (including a scalar) as the same protocol failure as before.
+        if (root !is JSONObject && root !is JSONArray) {
+            throw IOException("tataplay: $operation failed")
+        }
+        return root
+    }
 
     /** The hierarchy carries `genres`/`primaryGenre` on some documents; use what is present. */
     private fun JSONObject.category(): String? {

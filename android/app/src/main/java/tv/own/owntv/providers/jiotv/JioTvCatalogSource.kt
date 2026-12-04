@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
@@ -222,7 +223,7 @@ internal class JioTvCatalogSource(
                             id = id,
                             name = stringValue(row.opt("channel_name")).orEmpty(),
                             category = categoryName(categoryId),
-                            logoUrl = stringValue(row.opt("logoUrl")),
+                            logoUrl = resolveLogoUrl(stringValue(row.opt("logoUrl"))),
                         ),
                     )
                 }
@@ -264,6 +265,35 @@ internal class JioTvCatalogSource(
         fun stringValue(value: Any?): String? =
             (value as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
+        /**
+         * A JioTV row's `logoUrl` is either an absolute URL or just a filename. Relative filenames
+         * are the Rust integration's `/jtvimage/` shape (`src/api.rs`) and `src/server.rs::jtvimage`
+         * serves them from [LOGO_CDN_BASE], so resolve them against that base. [okhttp3.HttpUrl]
+         * only parses `http://` and `https://` URLs, exactly the absolute values `src/api.rs`
+         * preserves, so those are returned unchanged (including plain HTTP).
+         *
+         * Every relative value is resolved against the pinned HTTPS CDN and must stay on the CDN
+         * host and beneath its image path. That rejects a slash-only directory, a query-only
+         * value, an off-host scheme-relative URL such as `//other.example/x.png`, and `..`
+         * segments that climb out of the image path, instead of inventing a CDN path for them.
+         */
+        fun resolveLogoUrl(value: String?): String? {
+            val raw = value?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            if (raw.toHttpUrlOrNull() != null) return raw
+            if (raw.all { it == '/' } || raw.startsWith('?') || raw.startsWith('#')) return null
+            val base = LOGO_CDN_BASE.toHttpUrl()
+            val resolved = base.resolve(raw) ?: return null
+            val underImagePath = resolved.encodedPath.startsWith(base.encodedPath) &&
+                resolved.encodedPath.length > base.encodedPath.length
+            return resolved.takeIf {
+                it.scheme == base.scheme &&
+                    it.host == base.host &&
+                    it.port == base.port &&
+                    underImagePath
+            }?.toString()
+        }
+
         fun intValue(value: Any?): Int? = when (value) {
             is Number -> value.toInt()
             is String -> value.trim().toIntOrNull()
@@ -302,6 +332,8 @@ internal class JioTvCatalogSource(
                 "?langId=6&os=android&devicetype=phone&usertype=JIO&version=315&langId=6"
         const val EPG_URL =
             "https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get"
+        const val LOGO_CDN_BASE =
+            "https://jiotv.catchup.cdn.jio.com/dare_images/images/"
         const val USER_AGENT = "User-Agent"
         const val OKHTTP_USER_AGENT = "okhttp/4.12.0"
 

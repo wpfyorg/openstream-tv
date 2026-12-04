@@ -121,6 +121,36 @@ class TataPlayCatalogSourceTest {
     }
 
     @Test
+    fun `channels accept a root-level rail array`() = runBlocking {
+        val provider = FakeProvider {
+            response(
+                it,
+                """
+                [
+                  {"railId":1,"contentList":[
+                    {"id":1918,"channelName":"Star Plus","logo":"https://img.example/star.png",
+                     "primaryGenre":"Entertainment","channelNumber":12}
+                  ]},
+                  {"railId":2,"contentList":[
+                    {"id":1918,"channelName":"A duplicate that must lose"},
+                    {"id":40,"channelName":"Sony SAB"}
+                  ]}
+                ]
+                """.trimIndent(),
+            )
+        }
+        val source = TataPlayCatalogSource(CatalogHttp(http(provider)))
+        val channels = source.channels(session())
+
+        assertEquals(listOf("tp_40", "tp_1918"), channels.map { it.id })
+        assertEquals("Star Plus", channels[1].name)
+        assertEquals("Entertainment", channels[1].category)
+        assertEquals("https://img.example/star.png", channels[1].logoUrl)
+        assertEquals(12, channels[1].number)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
     fun `a session device id is forwarded when present`() = runBlocking {
         val provider = FakeProvider { response(it, """{"data":[]}""") }
         val source = TataPlayCatalogSource(CatalogHttp(http(provider)))

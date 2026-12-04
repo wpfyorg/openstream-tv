@@ -221,6 +221,97 @@ class FastwayCatalogSourceTest {
     }
 
     @Test
+    fun `guide keeps a programme crossing midnight when another starts on the requested day`() =
+        runBlocking {
+            val requested = LocalDate.parse("2026-10-28")
+            val http = ScriptedHttp { request ->
+                if (request.url.encodedPath != "/apiv2/channels/epg/") {
+                    response("{}", 404)
+                } else {
+                    envelope(
+                        """{"number":5,"title":"Late Film",
+                            "programstart":"2026-10-27 23:00:00",
+                            "programend":"2026-10-28 01:00:00"}""",
+                        """{"number":5,"title":"Early Show",
+                            "programstart":"2026-10-28 01:00:00",
+                            "programend":"2026-10-28 02:00:00"}""",
+                        """{"number":5,"title":"Previous Day",
+                            "programstart":"2026-10-27 22:00:00",
+                            "programend":"2026-10-27 23:00:00"}""",
+                        """{"number":5,"title":"Next Day",
+                            "programstart":"2026-10-29 00:00:00",
+                            "programend":"2026-10-29 01:00:00"}""",
+                    )
+                }
+            }
+            val channels = listOf(ProviderChannel(id = "fw_5", name = "Five", number = 5))
+
+            val programmes = source(http).guide(session(), channels, requested)
+
+            // Start-date filtering would drop Late Film as soon as Early Show matched, leaving the
+            // current programme missing at 00:30. The requested IST day overlaps both.
+            assertEquals(listOf("Late Film", "Early Show"), programmes.map { it.title })
+        }
+
+    @Test
+    fun `guide drops a channel response when nothing overlaps the requested IST day`() =
+        runBlocking {
+            val requested = LocalDate.parse("2026-10-28")
+            val http = ScriptedHttp { request ->
+                if (request.url.encodedPath != "/apiv2/channels/epg/") {
+                    response("{}", 404)
+                } else {
+                    envelope(
+                        """{"number":5,"title":"Previous Day",
+                            "programstart":"2026-10-27 22:00:00",
+                            "programend":"2026-10-27 23:00:00"}""",
+                        """{"number":5,"title":"Next Day",
+                            "programstart":"2026-10-29 00:00:00",
+                            "programend":"2026-10-29 01:00:00"}""",
+                    )
+                }
+            }
+            val channels = listOf(ProviderChannel(id = "fw_5", name = "Five", number = 5))
+
+            val programmes = source(http).guide(session(), channels, requested)
+
+            // There is no fallback to the whole response: off-day entries must not leak into the
+            // requested guide day.
+            assertTrue(programmes.isEmpty())
+        }
+
+    @Test
+    fun `guide keeps overlaps per channel and drops a channel with no coverage`() = runBlocking {
+        val requested = LocalDate.parse("2026-10-28")
+        val http = ScriptedHttp { request ->
+            if (request.url.encodedPath != "/apiv2/channels/epg/") {
+                response("{}", 404)
+            } else {
+                envelope(
+                    """{"number":5,"title":"On Day",
+                        "programstart":"2026-10-28 06:00:00",
+                        "programend":"2026-10-28 07:00:00"}""",
+                    """{"number":6,"title":"Previous Day",
+                        "programstart":"2026-10-27 22:00:00",
+                        "programend":"2026-10-27 23:00:00"}""",
+                    """{"number":6,"title":"Next Day",
+                        "programstart":"2026-10-29 00:00:00",
+                        "programend":"2026-10-29 01:00:00"}""",
+                )
+            }
+        }
+        val channels = listOf(
+            ProviderChannel(id = "fw_5", name = "Five", number = 5),
+            ProviderChannel(id = "fw_6", name = "Six", number = 6),
+        )
+
+        val programmes = source(http).guide(session(), channels, requested)
+
+        assertEquals(listOf("On Day"), programmes.map { it.title })
+        assertEquals(listOf("fw_5"), programmes.map { it.channelId })
+    }
+
+    @Test
     fun `programme timestamps without a zone are IST and keep explicit offsets`() {
         val ist = istSeconds("2026-10-28T15:00:00")
         assertEquals(ist, parseFastwayEpochSeconds("2026-10-28 15:00:00"))

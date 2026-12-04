@@ -102,6 +102,50 @@ class JioTvCatalogSourceTest {
     }
 
     @Test
+    fun `channels pins logo resolution to the JioTV image CDN and drops unsafe relative values`() =
+        runBlocking {
+            val http = ScriptedHttp {
+                response(
+                    200,
+                    """
+                    {"code":200,"message":"ok","result":[
+                      {"channel_id":154,"channel_name":"Relative","logoUrl":"154.png"},
+                      {"channel_id":155,"channel_name":"Absolute HTTPS",
+                       "logoUrl":"https://jiotv.catchup.cdn.jio.com/logo/155.png"},
+                      {"channel_id":156,"channel_name":"Absolute HTTP",
+                       "logoUrl":"http://legacy.example/156.png"},
+                      {"channel_id":157,"channel_name":"Off-host scheme relative",
+                       "logoUrl":"//other.example/157.png"},
+                      {"channel_id":158,"channel_name":"Slash only","logoUrl":"/"},
+                      {"channel_id":159,"channel_name":"Query only","logoUrl":"?cache=159"},
+                      {"channel_id":160,"channel_name":"Path escape",
+                       "logoUrl":"../../elsewhere/160.png"},
+                      {"channel_id":161,"channel_name":"Blank","logoUrl":"   "}
+                    ]}
+                    """.trimIndent(),
+                )
+            }
+
+            val channels = source(http).channels(session())
+
+            assertEquals(
+                listOf(
+                    "https://jiotv.catchup.cdn.jio.com/dare_images/images/154.png",
+                    "https://jiotv.catchup.cdn.jio.com/logo/155.png",
+                    "http://legacy.example/156.png",
+                    // Off-host scheme-relative, slash-only, query-only and path escape values
+                    // have no verified image under the CDN path, so no CDN URL is invented.
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                ),
+                channels.map { it.logoUrl },
+            )
+        }
+
+    @Test
     fun `channels stays public when the session carries no credentials`() = runBlocking {
         val http = ScriptedHttp { response(200, """{"result":[]}""") }
 

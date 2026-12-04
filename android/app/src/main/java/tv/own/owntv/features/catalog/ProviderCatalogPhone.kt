@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -269,10 +272,35 @@ private fun PhoneChannels(
     val dayProgrammes = remember(state.programmes, state.day, state.revision, zone) {
         programmesByChannelForDay(state.programmes, state.day, zone)
     }
-    // The requested ids are remembered per revision/day, and a visible window that is already
-    // covered by them is not re-requested, so scrolling back does not blank "On now" subtitles.
-    // The union stays capped and is only ever requested for the day the list actually renders.
+    // The window this screen attempted is remembered per revision/day (capped in the planner).
+    // Whether an attempted id actually landed is authoritative state from the ViewModel: coverage
+    // is published with the guarded outcome for the exact window it answered, so a failed
+    // replacement or a racing scroll cannot make an evicted channel look loaded.
     var requestedIds by remember(state.revision, state.day) { mutableStateOf<List<String>>(emptyList()) }
+    // A failed window gets one automatic retry; only a later window change (or the Guide's explicit
+    // retry) asks again, so a provider that keeps failing can never loop requests.
+    var autoRetried by remember(state.revision, state.day) { mutableStateOf(false) }
+    // The collector below is not restarted by a coverage-only update, so read the latest published
+    // coverage instead of the value captured when it launched.
+    val coveredIds by rememberUpdatedState(state.guideCoveredIds)
+
+    // The published outcome decides when a failed window is retried once while it is still on
+    // screen; a landed window or an unsupported provider arms the next failure again.
+    LaunchedEffect(state.guideLoad, state.revision, state.day, today) {
+        if (state.day != today) return@LaunchedEffect
+        when (state.guideLoad) {
+            CatalogLoad.READY, CatalogLoad.UNAVAILABLE -> autoRetried = false
+
+            CatalogLoad.FAILED -> {
+                if (requestedIds.isNotEmpty() && !autoRetried) {
+                    autoRetried = true
+                    vm.loadGuide(requestedIds)
+                }
+            }
+
+            CatalogLoad.IDLE, CatalogLoad.LOADING -> Unit
+        }
+    }
 
     LaunchedEffect(listState, state.revision, state.day, channels) {
         if (state.day != today) return@LaunchedEffect
@@ -283,17 +311,19 @@ private fun PhoneChannels(
         }
             .distinctUntilChanged()
             .collect { ids ->
-                if (ids.isEmpty()) return@collect
-                // Keep the currently visible window at the front so newly visible channels are not
-                // dropped once the remembered union reaches the cap. If the window is already
-                // covered, leave the request alone so scrolling back does not refresh it again.
-                val visible = ids.take(MAX_VISIBLE_PHONE_GUIDE_ROWS)
-                if (visible.all { id -> requestedIds.contains(id) }) return@collect
-                val union = (visible + requestedIds).distinct().take(MAX_VISIBLE_PHONE_GUIDE_ROWS)
-                if (union != requestedIds) {
-                    requestedIds = union
-                    vm.loadGuide(union)
-                }
+                // Keep the visible window at the front so newly visible channels are not dropped
+                // once the remembered union reaches the cap, and leave already-covered windows
+                // alone. A window that was attempted but never covered is requested again.
+                val plan = phoneGuideWindow(
+                    visibleIds = ids,
+                    attemptedIds = requestedIds,
+                    coveredIds = coveredIds,
+                    maxIds = MAX_VISIBLE_PHONE_GUIDE_ROWS,
+                )
+                if (!plan.needsRequest) return@collect
+                requestedIds = plan.requestIds
+                autoRetried = false
+                vm.loadGuide(plan.requestIds)
             }
     }
 
@@ -637,7 +667,9 @@ private fun PhoneChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .clip(shape)
             .background(if (selected) a.accent.copy(alpha = 0.12f) else StageColors.ControlFill)
             .then(if (selected) Modifier.border(1.5.dp, a.focus, shape) else Modifier)
-            .clickable(onClick = onClick)
+            // Selectable, not just clickable: the day/category/channel chips announce which one is
+            // active, matching the paint above.
+            .selectable(selected = selected, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
@@ -661,12 +693,14 @@ private fun PhoneBottomBar(
             label = stringResource(R.string.catalog_tab_channels),
             selected = tab == CatalogTab.CHANNELS,
             onClick = { onTab(CatalogTab.CHANNELS) },
+            isTab = true,
             modifier = Modifier.weight(1f),
         )
         PhoneBottomButton(
             label = stringResource(R.string.catalog_tab_guide),
             selected = tab == CatalogTab.GUIDE,
             onClick = { onTab(CatalogTab.GUIDE) },
+            isTab = true,
             modifier = Modifier.weight(1f),
         )
         PhoneBottomButton(
@@ -684,16 +718,23 @@ private fun PhoneBottomButton(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Channels/Guide are real tabs (role + selection); Providers stays an ordinary action. */
+    isTab: Boolean = false,
 ) {
     val a = stageAccent
     val shape = RoundedCornerShape(22.dp)
+    val action = if (isTab) {
+        Modifier.selectable(selected = selected, role = Role.Tab, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Box(
         modifier
             .heightIn(min = 52.dp)
             .clip(shape)
             .background(if (selected) a.accent.copy(alpha = 0.12f) else Color.Transparent)
             .then(if (selected) Modifier.border(1.5.dp, a.focus, shape) else Modifier)
-            .clickable(onClick = onClick)
+            .then(action)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

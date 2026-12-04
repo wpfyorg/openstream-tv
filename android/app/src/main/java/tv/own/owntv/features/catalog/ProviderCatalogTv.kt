@@ -60,6 +60,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import tv.own.owntv.R
 import tv.own.owntv.providers.catalog.ProviderChannel
 import tv.own.owntv.providers.catalog.ProviderProgramme
@@ -81,15 +82,26 @@ private val GuideLabelWidth = 320.mpx
 private val GuideRowHeight = 64.mpx
 
 /**
- * Scrolls the row the grid is about to focus into view unless it is already visible. Index zero is
- * not special: a lazy list that kept a late viewport by item key can leave the first row off-screen,
- * and the focus retries cannot land on a row that was never composed.
+ * Scrolls the row the grid is about to focus into view unless it is already visible. Visibility is
+ * matched by the row's stable item key, not its index: a lazy list that kept a late viewport (or a
+ * frame from the previous category) can occupy the target index with a different channel, and
+ * treating that as "already visible" would leave focus and the first guide read waiting for a row
+ * that never arrives. [targetIndex] is still what [LazyListState.scrollToItem] needs. Callers pass
+ * an index bounded by their non-empty list, and cancellation is left to propagate so an effect that
+ * is torn down mid-scroll does not publish a positioned row it never reached.
  */
-private suspend fun scrollToVisibleRow(listState: LazyListState, targetIndex: Int) {
-    if (listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
-        runCatching { listState.scrollToItem(targetIndex) }
+private suspend fun scrollToVisibleRow(listState: LazyListState, targetIndex: Int, targetKey: Any) {
+    if (listState.layoutInfo.visibleItemsInfo.none { it.key == targetKey }) {
+        listState.scrollToItem(targetIndex)
     }
 }
+
+/**
+ * The row the screen opens or focuses: the channel the viewer came from when it is still shown,
+ * otherwise the first row. Callers only pass non-empty lists.
+ */
+private fun List<ProviderChannel>.resolvedRowIndex(selectedChannelId: String?): Int =
+    indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
 
 /**
  * The television catalogue: header navigation, a category strip, then either the two-pane Channels
@@ -274,7 +286,7 @@ private fun TvChannels(
         if (focusRequested || channels.isEmpty()) return@LaunchedEffect
         val targetIndex = channels.indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
         val target = channels[targetIndex]
-        scrollToVisibleRow(listState, targetIndex)
+        scrollToVisibleRow(listState, targetIndex, target.id)
         repeat(10) {
             delay(60)
             if (runCatching { rowFocus.getOrPut(target.id) { FocusRequester() }.requestFocus() }.getOrDefault(false)) {
@@ -628,6 +640,12 @@ private fun TvGuide(
     var gridHasFocus by remember(state.revision) { mutableStateOf(false) }
     var inCellMode by remember(state.revision, state.day) { mutableStateOf(false) }
     var focusRequested by remember(state.revision) { mutableStateOf(false) }
+    // The row the initial viewport resolved to for this revision/day/category, and whether that row
+    // has been read. The overlay can block focus, but not programmatic scrolling, so positioning is
+    // not gated by it. The read latch outlives later effect restarts so a guide-data refresh cannot
+    // re-arm the guard once the viewer has scrolled the D-pad away from the initial row.
+    var positionedRowId by remember(state.revision, state.day, category) { mutableStateOf<String?>(null) }
+    var initialRowRead by remember(state.revision, state.day, category) { mutableStateOf(false) }
 
     // One day-filtered index for every row, the empty check and the footer. The provider list is
     // never re-filtered per row, per D-pad move or per 30-second clock tick.
@@ -635,6 +653,10 @@ private fun TvGuide(
         programmesByChannelForDay(state.programmes, state.day, zone)
     }
     val windowEnd = guideWindowEnd(windowStart, state.day, zone)
+    // Stepping works across the selected day, so the cursor can leave the fixed window and the
+    // LaunchedEffect below scrolls to it. Drawing and the footer still clip to the window.
+    val dayStart = dayStartMillis(state.day, zone)
+    val dayEnd = dayEndMillis(state.day, zone)
     // A pending read keeps the grid interactive: rows the ViewModel still holds keep drawing, and
     // rows with no data yet show a loading hint instead of a premature "No programme".
     val guideReadPending = state.guideLoad == CatalogLoad.LOADING || state.guideLoad == CatalogLoad.IDLE
@@ -647,17 +669,49 @@ private fun TvGuide(
     fun channelProgrammes(channel: ProviderChannel?): List<ProviderProgramme> =
         channel?.let { dayProgrammes[it.id] }.orEmpty()
 
+    // Position the selected channel before the first visible-window read. A loading/error overlay
+    // can keep focus off the grid, but the list is still composed, so this makes the initial request
+    // (and Retry, which repeats the requested ids) cover the channel the viewer opened instead of
+    // the top rows. Once placed it is a no-op, so D-pad focus moves never scroll the grid.
+    LaunchedEffect(state.revision, state.day, category, guideChannels, selectedChannelId) {
+        if (positionedRowId != null || guideChannels.isEmpty()) return@LaunchedEffect
+        val targetIndex = guideChannels.resolvedRowIndex(selectedChannelId)
+        val targetId = guideChannels[targetIndex].id
+        // Always apply the resolved index rather than trusting key visibility: a previous
+        // category's viewport can hold the same channel key at a different position, and skipping
+        // the scroll would publish a row the viewport was never moved to.
+        listState.scrollToItem(targetIndex)
+        // Publish the resolved row only after positioning completes. If this effect is cancelled
+        // during the scroll, the next run still sees an unpositioned viewport and retries instead
+        // of leaving the first-read guard waiting forever.
+        positionedRowId = targetId
+    }
+
     // Visible rows are the only guide window requested from the provider. The list is capped so a
     // fling cannot turn into a catalogue-wide request. It stays composed under the overlay, so a
-    // loading/error/empty overlay still infers the visible window for the next read.
-    LaunchedEffect(listState, state.revision, state.day, guideChannels) {
+    // loading/error/empty overlay still infers the visible window for the next read. Waiting for
+    // [positionedRowId] keeps the first read on the positioned viewport rather than stale top rows.
+    LaunchedEffect(listState, state.revision, state.day, guideChannels, positionedRowId) {
+        val initialRowId = positionedRowId ?: return@LaunchedEffect
+        // Identify visible rows by their stable lazy key instead of their index: a frame captured
+        // before a category change can still hold the old item count, and an index would alias to a
+        // different channel in the new, shorter list.
+        val guideChannelIds = guideChannels.map { it.id }.toSet()
+        // If the catalogue replaced the positioned channel before the first read, there is no row
+        // left to wait for; read the current viewport instead of stalling forever.
+        val guardId = initialRowId.takeIf(guideChannelIds::contains)
         snapshotFlow {
             listState.layoutInfo.visibleItemsInfo
-                .mapNotNull { guideChannels.getOrNull(it.index)?.id }
+                .mapNotNull { (it.key as? String)?.takeIf(guideChannelIds::contains) }
                 .distinct()
         }
+            .dropWhile { ids -> !initialRowRead && guardId != null && guardId !in ids }
             .distinctUntilChanged()
-            .collect { ids -> if (ids.isNotEmpty()) vm.loadGuide(ids.take(MAX_VISIBLE_GUIDE_ROWS)) }
+            .collect { ids ->
+                if (ids.isEmpty()) return@collect
+                initialRowRead = true
+                vm.loadGuide(ids.take(MAX_VISIBLE_GUIDE_ROWS))
+            }
     }
 
     // A provider revision/day change (or an overlay that was hiding the grid) invalidates the
@@ -670,9 +724,9 @@ private fun TvGuide(
         if (overlayActive || focusRequested || guideChannels.isEmpty()) return@LaunchedEffect
         // Open on the channel the user came from (Channels, or the provider's guide action), not
         // always the first row. A category switch naturally falls back to the first row.
-        val targetIndex = guideChannels.indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
+        val targetIndex = guideChannels.resolvedRowIndex(selectedChannelId)
         val target = guideChannels[targetIndex]
-        scrollToVisibleRow(listState, targetIndex)
+        scrollToVisibleRow(listState, targetIndex, target.id)
         repeat(10) {
             delay(60)
             if (runCatching { rowFocus.getOrPut(target.id) { FocusRequester() }.requestFocus() }.getOrDefault(false)) {
@@ -834,10 +888,16 @@ private fun TvGuide(
                                 }
                             },
                             onStep = { delta ->
-                                val next = stepProgrammeStart(programmes, cursorTime, delta)
-                                // A right press with nothing ahead must not echo the last programme
-                                // back and snap the window backwards.
-                                if (next != null && (delta < 0 || next > cursorTime)) {
+                                val next = stepProgrammeStart(
+                                    programmes,
+                                    cursorTime,
+                                    delta,
+                                    dayStart,
+                                    dayEnd,
+                                )
+                                if (next != null && (
+                                    (delta < 0 && next < cursorTime) || (delta > 0 && next > cursorTime)
+                                )) {
                                     cursorTime = next
                                 }
                             },
@@ -1058,13 +1118,16 @@ private fun GuideLaneCanvas(
     val timeStyle = stageText(14, 400).copy(fontFeatureSettings = "tnum")
     val emptyText = stringResource(R.string.catalog_guide_no_programme)
     val loadingText = stringResource(R.string.catalog_guide_loading)
-    val labels = remember(programmes, formatTime, rangeTemplate) {
-        programmes.map {
+    val intervals = remember(programmes, windowStart, windowEnd) {
+        guideProgrammeIntervals(programmes, windowStart, windowEnd)
+    }
+    val labels = remember(intervals, formatTime, rangeTemplate) {
+        intervals.map {
             String.format(
                 java.util.Locale.getDefault(),
                 rangeTemplate,
-                formatTime(it.startMillis),
-                formatTime(it.endMillis),
+                formatTime(it.programme.startMillis),
+                formatTime(it.programme.endMillis),
             )
         }
     }
@@ -1079,13 +1142,11 @@ private fun GuideLaneCanvas(
         val corner = CornerRadius(12 * px)
         fun xAt(time: Long): Float = ((time - windowStart).toFloat() / total) * size.width
 
-        var shownUntil = windowStart
         var drawn = false
-        programmes.forEachIndexed { index, programme ->
-            val start = maxOf(programme.startMillis, windowStart, shownUntil)
-            val end = minOf(programme.endMillis, windowEnd)
-            if (end <= start) return@forEachIndexed
-            shownUntil = end
+        intervals.forEachIndexed { index, interval ->
+            val programme = interval.programme
+            val start = interval.startMillis
+            val end = interval.endMillis
 
             val x = xAt(start) + 3 * px
             val width = xAt(end) - x - 6 * px

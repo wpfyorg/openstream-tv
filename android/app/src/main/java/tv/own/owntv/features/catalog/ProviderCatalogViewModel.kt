@@ -4,13 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.ProviderSessionState
@@ -36,13 +39,28 @@ private const val MAX_GUIDE_CHANNEL_IDS = 32
  * where the provider id ends up unchanged but the revision does not).
  *
  * A switch, reauthentication or logout clears channels, programmes, the selected day and pending
- * work. A guide read is idempotent for the same revision, day and channel ids; [retryGuide] is the
- * explicit way to repeat it. While the guide scrolls, a replacement window in the same revision
+ * work. A guide read is idempotent for the same revision, day and channel ids — but only while it
+ * is in flight or has landed: a failed read forgets its key, so the same window can be requested
+ * again instead of being treated as cached, and it keeps the same-day programmes the request
+ * started with (already narrowed to the window that failed) rather than dropping usable
+ * "On now" data. [retryGuide] is the explicit way to repeat the last window, bypassing
+ * idempotency. While the guide scrolls, a replacement window in the same revision
  * and day retains the programmes of the overlapping channels until the replacement result (or a
- * failure) lands; [selectDay] and [retryCatalog] reset the guide to nothing. A null guide means
+ * failure) lands; [selectDay] and [retryCatalog] reset the guide to nothing. Coverage is published
+ * separately from the outcome: [CatalogUiState.guideCoveredIds] holds exactly the channel ids the
+ * provider answered for (a legitimately empty schedule, or an unsupported provider, still covers
+ * its ids), is pruned to the requested window whenever that window replaces the data, and is
+ * cleared with the day/generation reset. A null guide means
  * the provider has no guide support and publishes [CatalogLoad.UNAVAILABLE]; an empty list is a
  * real empty schedule and publishes [CatalogLoad.READY] — the Compose layer tells a pending
  * window from an empty one through [CatalogLoad.LOADING].
+ *
+ * Provider reads run on [catalogDispatcher], not on the dispatcher that hosts this view model's
+ * collector. The transport resumes its continuation on the caller's dispatcher, so a read started
+ * from [viewModelScope] would otherwise decode and parse the provider body on the UI thread. The
+ * same block also filters and sorts the guide result, so neither the provider response nor the
+ * local preparation runs inside [ProviderSessionManager.publishIfActiveSession]'s lock; only the
+ * cheap state copy is published while the lock is held.
  */
 internal class ProviderCatalogViewModel(
     private val manager: ProviderSessionManager,
@@ -51,6 +69,8 @@ internal class ProviderCatalogViewModel(
     private val today: () -> LocalDate = { LocalDate.now() },
     /** Overridable for tests; production runs on [viewModelScope]. */
     private val scope: CoroutineScope? = null,
+    /** Runs provider reads and their parsing/sorting; overridable so tests stay deterministic. */
+    private val catalogDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val work: CoroutineScope = scope ?: viewModelScope
@@ -85,7 +105,12 @@ internal class ProviderCatalogViewModel(
         requestedGuideIds = emptyList()
         _state.update { state ->
             if (state.activeProvider == current.activeProvider && state.revision == current.revision) {
-                state.copy(day = day, programmes = emptyList(), guideLoad = CatalogLoad.IDLE)
+                state.copy(
+                    day = day,
+                    programmes = emptyList(),
+                    guideCoveredIds = emptySet(),
+                    guideLoad = CatalogLoad.IDLE,
+                )
             } else {
                 state
             }
@@ -121,7 +146,11 @@ internal class ProviderCatalogViewModel(
             requestedGuideIds = emptyList()
             _state.update { state ->
                 if (state.activeProvider == provider && state.revision == current.revision) {
-                    state.copy(programmes = emptyList(), guideLoad = CatalogLoad.IDLE)
+                    state.copy(
+                        programmes = emptyList(),
+                        guideCoveredIds = emptySet(),
+                        guideLoad = CatalogLoad.IDLE,
+                    )
                 } else {
                     state
                 }
@@ -158,6 +187,7 @@ internal class ProviderCatalogViewModel(
                 state.copy(
                     channels = emptyList(),
                     programmes = emptyList(),
+                    guideCoveredIds = emptySet(),
                     channelsLoad = CatalogLoad.LOADING,
                     guideLoad = CatalogLoad.IDLE,
                 )
@@ -234,6 +264,7 @@ internal class ProviderCatalogViewModel(
                             it.copy(
                                 channels = emptyList(),
                                 programmes = emptyList(),
+                                guideCoveredIds = emptySet(),
                                 channelsLoad = CatalogLoad.UNAVAILABLE,
                                 guideLoad = CatalogLoad.UNAVAILABLE,
                             )
@@ -254,6 +285,7 @@ internal class ProviderCatalogViewModel(
                             it.copy(
                                 channelsLoad = CatalogLoad.UNAVAILABLE,
                                 guideLoad = CatalogLoad.UNAVAILABLE,
+                                guideCoveredIds = emptySet(),
                             )
                         }
                     }
@@ -262,7 +294,9 @@ internal class ProviderCatalogViewModel(
             }
 
             val channels: List<ProviderChannel>? = try {
-                source.channels(snapshot.session)
+                // The transport resumes on its caller's dispatcher, so the whole read — including
+                // the provider's response parsing and sorting — runs off the UI thread.
+                withContext(catalogDispatcher) { source.channels(snapshot.session) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -278,6 +312,7 @@ internal class ProviderCatalogViewModel(
                         state.copy(
                             channels = emptyList(),
                             programmes = emptyList(),
+                            guideCoveredIds = emptySet(),
                             channelsLoad = CatalogLoad.FAILED,
                             guideLoad = CatalogLoad.IDLE,
                         )
@@ -285,6 +320,7 @@ internal class ProviderCatalogViewModel(
                         state.copy(
                             channels = channels,
                             programmes = emptyList(),
+                            guideCoveredIds = emptySet(),
                             channelsLoad = CatalogLoad.READY,
                             guideLoad = CatalogLoad.IDLE,
                         )
@@ -310,24 +346,39 @@ internal class ProviderCatalogViewModel(
         val requested = channelIds.toSet()
         updateCurrent(provider, revision) { state ->
             // Scrolling keeps the overlapping part of the window on screen while its replacement
-            // read is pending; the result replaces all of it. A different day (or generation)
-            // starts from nothing, and the Compose layer tells pending from empty by LOADING.
+            // read is pending; the result replaces all of it. Coverage follows the same window, so
+            // a channel evicted by the replacement is no longer treated as loaded even if that
+            // replacement later fails. A different day (or generation) starts from nothing, and
+            // the Compose layer tells pending from empty by LOADING.
             val retained = if (state.day == day) {
                 state.programmes.filter { it.channelId in requested }
             } else {
                 emptyList()
             }
-            state.copy(programmes = retained, guideLoad = CatalogLoad.LOADING)
+            val retainedCoverage = if (state.day == day) {
+                state.guideCoveredIds intersect requested
+            } else {
+                emptySet()
+            }
+            state.copy(
+                programmes = retained,
+                guideCoveredIds = retainedCoverage,
+                guideLoad = CatalogLoad.LOADING,
+            )
         }
 
         val source = sourceByProvider[provider]
         if (source == null) {
-            updateCurrent(provider, revision) { it.copy(guideLoad = CatalogLoad.UNAVAILABLE) }
+            updateCurrent(provider, revision) {
+                it.copy(guideCoveredIds = emptySet(), guideLoad = CatalogLoad.UNAVAILABLE)
+            }
             return
         }
         val channels = _state.value.channels.filter { it.id in requested }
         if (channels.isEmpty()) {
-            updateCurrent(provider, revision) { it.copy(guideLoad = CatalogLoad.IDLE) }
+            updateCurrent(provider, revision) {
+                it.copy(guideCoveredIds = emptySet(), guideLoad = CatalogLoad.IDLE)
+            }
             return
         }
 
@@ -339,7 +390,11 @@ internal class ProviderCatalogViewModel(
                     manager.publishIfActiveSession(provider, revision) {
                         if (isCurrentGuide(requestId, provider, key)) {
                             updateCurrent(provider, revision) {
-                                it.copy(programmes = emptyList(), guideLoad = CatalogLoad.UNAVAILABLE)
+                                it.copy(
+                                    programmes = emptyList(),
+                                    guideCoveredIds = emptySet(),
+                                    guideLoad = CatalogLoad.UNAVAILABLE,
+                                )
                             }
                         }
                     }
@@ -347,8 +402,27 @@ internal class ProviderCatalogViewModel(
                 return@launch
             }
 
-            val outcome = try {
-                GuideOutcome.Answer(source.guide(snapshot.session, channels, day))
+            val outcome: GuideOutcome = try {
+                // The transport resumes on its caller's dispatcher, so the provider read, its
+                // response parsing and the local filter/sort all run off the UI thread and before
+                // the manager lock is taken. Only the prepared list is published under the lock.
+                withContext(catalogDispatcher) {
+                    when (val programmes = source.guide(snapshot.session, channels, day)) {
+                        null -> GuideOutcome.Unsupported
+                        else -> GuideOutcome.Ready(
+                            programmes
+                                .filter { it.channelId in requested }
+                                .sortedWith(
+                                    compareBy(
+                                        { it.startMillis },
+                                        { it.endMillis },
+                                        { it.channelId },
+                                        { it.title },
+                                    ),
+                                ),
+                        )
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -359,35 +433,38 @@ internal class ProviderCatalogViewModel(
             // the read was in flight (or before this view model's collector ran) cannot receive it.
             manager.publishIfActiveSession(provider, revision) {
                 if (!isCurrentGuide(requestId, provider, key)) return@publishIfActiveSession
+                if (outcome == GuideOutcome.Failed) {
+                    // A failed attempt is not coverage. Forget the key so this window can be
+                    // requested again (the phone retries it when it is still on screen), while a
+                    // successful window keeps its key and stays idempotent.
+                    guideKey = null
+                }
                 updateCurrent(provider, revision) { state ->
                     when (outcome) {
                         GuideOutcome.Failed -> state.copy(
-                            programmes = emptyList(),
+                            // Keep the same-day programmes the failed replacement started with.
+                            // startGuide already narrowed them to this window, and the same
+                            // revision/day/request guards still hold, so this restores the
+                            // overlapping "On now" data without exposing another day, another
+                            // generation or a channel that left the window. Coverage keeps the
+                            // same narrowed window: a failed read never covers its ids.
+                            programmes = state.programmes.filter { it.channelId in requested },
+                            guideCoveredIds = state.guideCoveredIds intersect requested,
                             guideLoad = CatalogLoad.FAILED,
                         )
-                        is GuideOutcome.Answer -> {
-                            val programmes = outcome.programmes
-                            if (programmes == null) {
-                                state.copy(
-                                    programmes = emptyList(),
-                                    guideLoad = CatalogLoad.UNAVAILABLE,
-                                )
-                            } else {
-                                state.copy(
-                                    programmes = programmes
-                                        .filter { it.channelId in requested }
-                                        .sortedWith(
-                                            compareBy(
-                                                { it.startMillis },
-                                                { it.endMillis },
-                                                { it.channelId },
-                                                { it.title },
-                                            ),
-                                        ),
-                                    guideLoad = CatalogLoad.READY,
-                                )
-                            }
-                        }
+                        GuideOutcome.Unsupported -> state.copy(
+                            // An unsupported provider definitively answers every requested id with
+                            // no guide, so the window is covered and is not requested again.
+                            programmes = emptyList(),
+                            guideCoveredIds = requested,
+                            guideLoad = CatalogLoad.UNAVAILABLE,
+                        )
+                        is GuideOutcome.Ready -> state.copy(
+                            programmes = outcome.programmes,
+                            // Every requested id succeeded, even when its schedule is empty.
+                            guideCoveredIds = requested,
+                            guideLoad = CatalogLoad.READY,
+                        )
                     }
                 }
             }
@@ -434,7 +511,11 @@ internal class ProviderCatalogViewModel(
     )
 
     private sealed interface GuideOutcome {
-        data class Answer(val programmes: List<ProviderProgramme>?) : GuideOutcome
+        /** Already filtered to the requested window and sorted for display, off the UI thread. */
+        data class Ready(val programmes: List<ProviderProgramme>) : GuideOutcome
+
+        /** The provider has no guide support (the source returned null). */
+        data object Unsupported : GuideOutcome
 
         data object Failed : GuideOutcome
     }

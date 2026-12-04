@@ -19,6 +19,13 @@ internal data class CatalogUiState(
     val day: LocalDate = LocalDate.now(),
     val channels: List<ProviderChannel> = emptyList(),
     val programmes: List<ProviderProgramme> = emptyList(),
+    /**
+     * Channel ids the provider answered the guide read for at [day]/[revision], including channels
+     * with a legitimately empty schedule (and an unsupported provider's request). A failed or
+     * superseded window contributes nothing, so coverage is authoritative: callers must not infer
+     * it from [guideLoad] or [programmes].
+     */
+    val guideCoveredIds: Set<String> = emptySet(),
     val channelsLoad: CatalogLoad = CatalogLoad.IDLE,
     val guideLoad: CatalogLoad = CatalogLoad.IDLE,
 )

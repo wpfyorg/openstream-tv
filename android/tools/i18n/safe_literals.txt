@@ -2053,6 +2053,7 @@
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	description
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	endEpoch
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	epg
+1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	https://jiotv.catchup.cdn.jio.com/dare_images/images/
 1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get
 1	url	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	https://jiotvapi.cdn.jio.com/apis/v3.1/getMobileChannelList/get/
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotv/JioTvCatalogSource.kt	logoUrl
@@ -2175,7 +2176,7 @@
 1	protocol	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	primaryGenre
 1	protocol	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	profileId
 2	protocol	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	sid
-1	log	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	tataplay: $operation failed
+2	log	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	tataplay: $operation failed
 1	log	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	tataplay: session has no access token
 2	log	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	tataplay: session provider mismatch
 1	protocol	app/src/main/java/tv/own/owntv/providers/tataplay/TataPlayCatalogSource.kt	tp_

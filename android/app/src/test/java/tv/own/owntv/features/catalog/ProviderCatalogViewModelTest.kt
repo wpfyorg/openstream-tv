@@ -1,8 +1,11 @@
 package tv.own.owntv.features.catalog
 
+import java.io.IOException
 import java.time.LocalDate
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.coroutines.resume
@@ -14,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -82,20 +86,27 @@ class ProviderCatalogViewModelTest {
     private class ControlledSource(override val provider: ProviderId) : ProviderCatalogSource {
         val channelRequests = mutableListOf<Continuation<List<ProviderChannel>>>()
         val guideRequests = mutableListOf<GuideRequest>()
+        var channelDispatcher: CoroutineDispatcher? = null
+        var guideDispatcher: CoroutineDispatcher? = null
 
-        override suspend fun channels(session: ProviderSession): List<ProviderChannel> =
-            suspendCoroutineUninterceptedOrReturn { continuation ->
+        override suspend fun channels(session: ProviderSession): List<ProviderChannel> {
+            channelDispatcher = coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher
+            return suspendCoroutineUninterceptedOrReturn { continuation ->
                 channelRequests += continuation
                 COROUTINE_SUSPENDED
             }
+        }
 
         override suspend fun guide(
             session: ProviderSession,
             channels: List<ProviderChannel>,
             day: LocalDate,
-        ): List<ProviderProgramme>? = suspendCoroutineUninterceptedOrReturn { continuation ->
-            guideRequests += GuideRequest(continuation, channels, day)
-            COROUTINE_SUSPENDED
+        ): List<ProviderProgramme>? {
+            guideDispatcher = coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher
+            return suspendCoroutineUninterceptedOrReturn { continuation ->
+                guideRequests += GuideRequest(continuation, channels, day)
+                COROUTINE_SUSPENDED
+            }
         }
 
         fun completeChannels(index: Int, channels: List<ProviderChannel>) {
@@ -104,6 +115,24 @@ class ProviderCatalogViewModelTest {
 
         fun completeGuide(index: Int, programmes: List<ProviderProgramme>?) {
             guideRequests[index].continuation.resume(programmes)
+        }
+
+        fun failGuide(index: Int) {
+            guideRequests[index].continuation.resumeWith(
+                Result.failure(IOException("guide unavailable")),
+            )
+        }
+    }
+
+    /** A distinct dispatcher instance for asserting where provider reads are started. */
+    private class RecordingDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean =
+            delegate.isDispatchNeeded(context)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            delegate.dispatch(context, block)
         }
     }
 
@@ -151,6 +180,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(old, next),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("initial channel read did not start") { old.channelRequests.size == 1 }
 
@@ -188,6 +218,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(old, next),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("old catalogue read did not start") { old.channelRequests.size == 1 }
             old.completeChannels(0, listOf(channel("ex_1")))
@@ -203,6 +234,7 @@ class ProviderCatalogViewModelTest {
             awaitUntil("new catalogue was not published") {
                 viewModel.state.value.channelsLoad == CatalogLoad.READY
             }
+            assertTrue(viewModel.state.value.guideCoveredIds.isEmpty())
 
             old.completeGuide(0, listOf(programme("ex_1", "stale", 1_000)))
             yield()
@@ -233,6 +265,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
             val revision = viewModel.state.value.revision
@@ -264,6 +297,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, listOf(channel("ex_old")))
@@ -301,6 +335,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
 
@@ -336,6 +371,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2")))
@@ -368,12 +404,15 @@ class ProviderCatalogViewModelTest {
             yield()
             assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
             assertTrue(viewModel.state.value.programmes.isEmpty())
+            // The superseded result covers nothing, even though it succeeded for its own window.
+            assertTrue(viewModel.state.value.guideCoveredIds.isEmpty())
 
             source.completeGuide(1, listOf(programme("ex_2", "visible", 2_000)))
             awaitUntil("replacement guide window was not published") {
                 viewModel.state.value.guideLoad == CatalogLoad.READY
             }
             assertEquals(listOf("ex_2"), viewModel.state.value.programmes.map { it.channelId })
+            assertEquals(setOf("ex_2"), viewModel.state.value.guideCoveredIds)
 
             viewModel.retryGuide()
             awaitUntil("retry did not start a fresh read") { source.guideRequests.size == 3 }
@@ -399,6 +438,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, (0 until 40).map { channel("ex_$it") })
@@ -431,6 +471,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, listOf(channel("ex_1")))
@@ -473,6 +514,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, listOf(channel("ex_1")))
@@ -487,6 +529,7 @@ class ProviderCatalogViewModelTest {
                 viewModel.state.value.guideLoad == CatalogLoad.UNAVAILABLE
             }
             assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(setOf("ex_1"), viewModel.state.value.guideCoveredIds)
 
             viewModel.retryGuide()
             awaitUntil("retry did not start") { source.guideRequests.size == 2 }
@@ -495,6 +538,8 @@ class ProviderCatalogViewModelTest {
                 viewModel.state.value.guideLoad == CatalogLoad.READY
             }
             assertTrue(viewModel.state.value.programmes.isEmpty())
+            // An empty schedule is a successful read: its ids stay covered even without programmes.
+            assertEquals(setOf("ex_1"), viewModel.state.value.guideCoveredIds)
         } finally {
             scope.cancel()
         }
@@ -515,6 +560,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(old, next),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = gate,
             )
             gate.drain()
             assertEquals(1, old.channelRequests.size)
@@ -556,6 +602,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(old, next),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = gate,
             )
             gate.drain()
             old.completeChannels(0, listOf(channel("ex_1")))
@@ -595,6 +642,7 @@ class ProviderCatalogViewModelTest {
                 sources = listOf(source),
                 today = { today },
                 scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
             )
             awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
             source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2"), channel("ex_3")))
@@ -627,10 +675,12 @@ class ProviderCatalogViewModelTest {
                 viewModel.state.value.guideLoad == CatalogLoad.READY
             }
             assertEquals(listOf("two-fresh", "three"), viewModel.state.value.programmes.map { it.title })
+            assertEquals(setOf("ex_2", "ex_3"), viewModel.state.value.guideCoveredIds)
 
             // A day change resets the guide to nothing instead of retaining it.
             viewModel.selectDay(today.plusDays(1))
             assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertTrue(viewModel.state.value.guideCoveredIds.isEmpty())
             assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
             assertEquals(today.plusDays(1), source.guideRequests.last().day)
 
@@ -638,11 +688,205 @@ class ProviderCatalogViewModelTest {
             awaitUntil("new day guide was not published") {
                 viewModel.state.value.guideLoad == CatalogLoad.READY
             }
+            assertEquals(setOf("ex_2", "ex_3"), viewModel.state.value.guideCoveredIds)
 
             // A catalogue retry resets it too.
             viewModel.retryCatalog()
             assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertTrue(viewModel.state.value.guideCoveredIds.isEmpty())
             assertEquals(CatalogLoad.IDLE, viewModel.state.value.guideLoad)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `failed guide window keeps same-day overlap and is retryable`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2"), channel("ex_3")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1", "ex_2"))
+            awaitUntil("first guide window did not start") { source.guideRequests.size == 1 }
+            source.completeGuide(
+                0,
+                listOf(programme("ex_1", "one", 1_000), programme("ex_2", "two", 1_000)),
+            )
+            awaitUntil("first guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+
+            // Scrolling to a window that adds ex_3 fails: the overlapping same-day programme
+            // survives, while ex_1 (which left the window) is dropped instead of going stale.
+            viewModel.loadGuide(listOf("ex_2", "ex_3"))
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+            awaitUntil("replacement guide window did not start") { source.guideRequests.size == 2 }
+            source.failGuide(1)
+            awaitUntil("failure was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.FAILED
+            }
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+
+            // The failed window is not cached: asking for it again starts a fresh read.
+            viewModel.loadGuide(listOf("ex_2", "ex_3"))
+            awaitUntil("failed guide window was not retried") { source.guideRequests.size == 3 }
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+            source.completeGuide(
+                2,
+                listOf(programme("ex_2", "two-fresh", 2_000), programme("ex_3", "three", 2_000)),
+            )
+            awaitUntil("retried guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("two-fresh", "three"), viewModel.state.value.programmes.map { it.title })
+
+            // A cold failure for another day keeps nothing from the previous day.
+            viewModel.selectDay(today.plusDays(1))
+            awaitUntil("new day guide did not start") { source.guideRequests.size == 4 }
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            source.failGuide(3)
+            awaitUntil("new day failure was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.FAILED
+            }
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `failed late window evicts coverage so scrolling back requests the channel again`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+                catalogDispatcher = Dispatchers.Unconfined,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2"), channel("ex_3")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1", "ex_2"))
+            awaitUntil("first guide window did not start") { source.guideRequests.size == 1 }
+            source.completeGuide(
+                0,
+                listOf(programme("ex_1", "one", 1_000), programme("ex_2", "two", 1_000)),
+            )
+            awaitUntil("first guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(setOf("ex_1", "ex_2"), viewModel.state.value.guideCoveredIds)
+
+            // A late window replaces the data, so ex_1 leaves both the retained programmes and the
+            // published coverage before its replacement read answers.
+            viewModel.loadGuide(listOf("ex_2", "ex_3"))
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(setOf("ex_2"), viewModel.state.value.guideCoveredIds)
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+
+            awaitUntil("late guide window did not start") { source.guideRequests.size == 2 }
+            source.failGuide(1)
+            awaitUntil("late window failure was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.FAILED
+            }
+            // The failure keeps the overlap it started with but never restores ex_1's coverage.
+            assertEquals(setOf("ex_2"), viewModel.state.value.guideCoveredIds)
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+
+            // Scrolling back must request ex_1 again instead of trusting the earlier success.
+            viewModel.loadGuide(listOf("ex_1", "ex_2"))
+            awaitUntil("scrolling back did not request the evicted channel") {
+                source.guideRequests.size == 3
+            }
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(setOf("ex_2"), viewModel.state.value.guideCoveredIds)
+            assertEquals(
+                listOf("ex_1", "ex_2"),
+                source.guideRequests[2].channels.map { it.id },
+            )
+
+            source.completeGuide(
+                2,
+                listOf(programme("ex_1", "one-fresh", 3_000), programme("ex_2", "two-fresh", 3_000)),
+            )
+            awaitUntil("scrolled-back window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(setOf("ex_1", "ex_2"), viewModel.state.value.guideCoveredIds)
+            assertEquals(
+                listOf("one-fresh", "two-fresh"),
+                viewModel.state.value.programmes.map { it.title },
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `provider reads and guide preparation use the injected background dispatcher`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val dispatcher = RecordingDispatcher(Dispatchers.Unconfined)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+                catalogDispatcher = dispatcher,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            assertSame(dispatcher, source.channelDispatcher)
+
+            source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1"))
+            awaitUntil("guide did not start") { source.guideRequests.size == 1 }
+            assertSame(dispatcher, source.guideDispatcher)
+
+            // The guide result carries an out-of-window channel and an unsorted order; the view
+            // model filters and sorts it on the background dispatcher before publishing.
+            source.completeGuide(
+                0,
+                listOf(
+                    programme("ex_1", "late", 3_000),
+                    programme("ex_2", "outside-window", 2_000),
+                    programme("ex_1", "early", 1_000),
+                ),
+            )
+            awaitUntil("guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("early", "late"), viewModel.state.value.programmes.map { it.title })
         } finally {
             scope.cancel()
         }

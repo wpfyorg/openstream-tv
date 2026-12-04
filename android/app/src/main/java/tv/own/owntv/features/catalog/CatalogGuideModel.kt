@@ -36,6 +36,38 @@ internal fun resolveSelectedChannelId(
     return current?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
 }
 
+/**
+ * The phone Channels list's next guide prefetch decision.
+ *
+ * [requestIds] is the attempted window: the visible ids first, then the previously attempted ones,
+ * capped by the caller's bound. [needsRequest] is false only when every visible id is published as
+ * covered by the ViewModel — an id that was merely attempted and failed stays retryable, so a
+ * failed prefetch is never treated as cached, while a window that loaded successfully keeps its
+ * deduplication and scrolling back over it does not re-request it.
+ */
+internal data class PhoneGuideWindow(
+    val requestIds: List<String>,
+    val needsRequest: Boolean,
+)
+
+/**
+ * Plans the phone Channels prefetch for the visible [visibleIds] against the [attemptedIds] already
+ * remembered and the [coveredIds] the ViewModel published for this day/revision, capped at [maxIds]
+ * ids. An empty window never needs a request.
+ */
+internal fun phoneGuideWindow(
+    visibleIds: List<String>,
+    attemptedIds: List<String>,
+    coveredIds: Set<String>,
+    maxIds: Int,
+): PhoneGuideWindow {
+    val visible = visibleIds.distinct().take(maxIds)
+    return PhoneGuideWindow(
+        requestIds = (visible + attemptedIds).distinct().take(maxIds),
+        needsRequest = visible.any { it !in coveredIds },
+    )
+}
+
 /** Local midnight at the start of [day]. */
 internal fun dayStartMillis(day: LocalDate, zone: ZoneId): Long =
     day.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -93,14 +125,48 @@ internal fun nextProgramme(programmes: List<ProviderProgramme>, after: Long): Pr
     programmes.filter { it.startMillis >= after }.minByOrNull { it.startMillis }
 
 /**
+ * A programme as one guide lane draws it: clipped to the supplied range and to the part not already
+ * covered by an earlier programme. [startMillis]/[endMillis] are the shared interval contract for
+ * the canvas, the footer cursor and D-pad stepping; [programme] keeps the raw contract fields.
+ */
+internal data class GuideProgrammeInterval(
+    val programme: ProviderProgramme,
+    val startMillis: Long,
+    val endMillis: Long,
+)
+
+/**
+ * The effective programme intervals in [rangeStart, rangeEnd), in order. An earlier programme keeps
+ * overlapping time, so a later one is clipped to start where the previous effective one ended; a
+ * programme entirely covered by them is omitted. This is the one interval normalization used by
+ * drawing, the footer cursor and stepping, so an overlap cannot highlight one cell while stepping
+ * another. Drawing and the footer pass the visible window; stepping passes the whole selected day,
+ * so a step can leave the window for the next/previous programme the viewer can scroll to.
+ */
+internal fun guideProgrammeIntervals(
+    programmes: List<ProviderProgramme>,
+    rangeStart: Long,
+    rangeEnd: Long,
+): List<GuideProgrammeInterval> {
+    var shownUntil = rangeStart
+    return programmes.mapNotNull { programme ->
+        val start = maxOf(programme.startMillis, rangeStart, shownUntil)
+        val end = minOf(programme.endMillis, rangeEnd)
+        if (end <= start) return@mapNotNull null
+        shownUntil = end
+        GuideProgrammeInterval(programme, start, end)
+    }
+}
+
+/**
  * The programme a cursor should sit on inside the visible window.
  *
  * The window comes first on purpose. A cursor left at an earlier anchor after the user pressed
  * Earlier/Later, or any preferred time that no longer overlaps the window, must not pull an
  * off-screen programme back into the highlight or snap the window back to it: the cursor anchors to
- * the first programme starting at or after [preferred] inside the window, then the last one ending
- * before it, then the first in the window. When nothing overlaps the window the result is null, so
- * the footer shows its select prompt instead of a programme the lane never drew.
+ * the first drawn interval containing [preferred], then the first starting at or after it, then the
+ * last ending before it, then the first in the window. When nothing overlaps the window the result
+ * is null, so the footer shows its select prompt instead of a programme the lane never drew.
  */
 internal fun cursorProgramme(
     programmes: List<ProviderProgramme>,
@@ -108,14 +174,12 @@ internal fun cursorProgramme(
     windowStart: Long,
     windowEnd: Long,
 ): ProviderProgramme? {
-    programmeAt(programmes, preferred)
-        ?.takeIf { overlapsWindow(it, windowStart, windowEnd) }
-        ?.let { return it }
-    programmes.firstOrNull { overlapsWindow(it, windowStart, windowEnd) && it.startMillis >= preferred }
-        ?.let { return it }
-    programmes.lastOrNull { overlapsWindow(it, windowStart, windowEnd) && it.endMillis <= preferred }
-        ?.let { return it }
-    return programmes.firstOrNull { overlapsWindow(it, windowStart, windowEnd) }
+    val intervals = guideProgrammeIntervals(programmes, windowStart, windowEnd)
+    intervals.firstOrNull { preferred >= it.startMillis && preferred < it.endMillis }
+        ?.let { return it.programme }
+    intervals.firstOrNull { it.startMillis >= preferred }?.let { return it.programme }
+    intervals.lastOrNull { it.endMillis <= preferred }?.let { return it.programme }
+    return intervals.firstOrNull()?.programme
 }
 
 /**
@@ -137,18 +201,36 @@ internal fun cursorProgramme(
     windowEnd = windowEnd,
 )
 
-/** The start of the programme before/after the cursor in an already day-filtered channel list. */
+/**
+ * The start of the effective programme before/after the cursor in an already day-filtered channel
+ * list. Stepping normalizes intervals over the whole selected day [dayStart, dayEnd), not the
+ * visible window, so a move past a window edge returns the next start anywhere on that day and the
+ * caller's cursor effect can scroll to it. Stepping shares [guideProgrammeIntervals] with the
+ * canvas, so an overlapping programme steps to where it is actually drawn and a fully obscured one
+ * is stepped past rather than trapping the cursor. At the day edges the index clamps; an empty list
+ * returns null.
+ */
 internal fun stepProgrammeStart(
     programmes: List<ProviderProgramme>,
     cursor: Long,
     delta: Int,
+    dayStart: Long,
+    dayEnd: Long,
 ): Long? {
-    if (programmes.isEmpty()) return null
-    val index = programmes.indexOfLast { it.startMillis <= cursor }.takeIf { it >= 0 } ?: 0
-    return programmes.getOrNull((index + delta).coerceIn(0, programmes.lastIndex))?.startMillis
+    val intervals = guideProgrammeIntervals(programmes, dayStart, dayEnd)
+    if (intervals.isEmpty()) return null
+    val index = intervals.indexOfLast { it.startMillis <= cursor }
+    // Before the first effective programme the cursor precedes every start. A forward step must
+    // select that first programme instead of treating the cursor as already resting on index 0 and
+    // moving on to the second; backward and zero deltas clamp to it in either case.
+    if (index < 0) return intervals.first().startMillis
+    return intervals.getOrNull((index + delta).coerceIn(0, intervals.lastIndex))?.startMillis
 }
 
-/** The start of the programme before/after the cursor, or null at the end of the day. */
+/**
+ * The start of the effective programme before/after the cursor on [day], or null when the channel
+ * has no programme that day.
+ */
 internal fun stepProgrammeStart(
     programmes: List<ProviderProgramme>,
     channelId: String,
@@ -160,6 +242,8 @@ internal fun stepProgrammeStart(
     programmes = channelProgrammesForDay(programmes, channelId, day, zone),
     cursor = cursor,
     delta = delta,
+    dayStart = dayStartMillis(day, zone),
+    dayEnd = dayEndMillis(day, zone),
 )
 
 /** True when [programme] overlaps the half-open [windowStart, windowEnd) range. */
@@ -251,12 +335,17 @@ internal fun shiftGuideWindow(
 internal fun firstHalfHourAtOrAfter(time: Long, zone: ZoneId): Long {
     val zoned = Instant.ofEpochMilli(time).atZone(zone)
     val onBoundary = zoned.minute % 30 == 0 && zoned.second == 0 && zoned.nano == 0
-    val nextMinute = if (onBoundary) zoned.minute else ((zoned.minute / 30) + 1) * 30
+    if (onBoundary) return time
+    // Count elapsed minutes up to the next :00/:30 instead of setting the wall clock to the top of
+    // the current hour and then adding an hour. A zone can skip a half hour (Australia/Lord_Howe's
+    // spring jump runs 02:00 straight to 02:30); resetting the minute first resolves the skipped
+    // 02:00 forward to 02:30 and the later hour add then returns 03:30, dropping the real 03:00
+    // tick. Adding from the current wall time keeps the first boundary after the gap and, because
+    // it is elapsed time, still moves strictly forward across an autumn overlap.
     return zoned
-        .withMinute(nextMinute % 60)
         .withSecond(0)
         .withNano(0)
-        .plusHours((nextMinute / 60).toLong())
+        .plusMinutes((30 - zoned.minute % 30).toLong())
         .toInstant()
         .toEpochMilli()
 }
