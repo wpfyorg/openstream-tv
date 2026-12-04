@@ -1348,14 +1348,14 @@
 1	technical	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	%02x
 1	technical	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	*
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	+91
-1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	+91$local
+1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	+91$subscriber
 1	url	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	/v2/user/profile/generateOtp
 1	url	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	/v5/user/login
 1	url	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	/v8/user/login
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	0
 2	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	1
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	1.124.6
-1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	91
+2	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	91
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	:
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	<#> Use {OTP} as your login OTP. OTP is confidential
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelProtocol.kt	APADdd8231gg

@@ -265,7 +265,10 @@ internal object AirtelProtocol {
             stored[KEY_DEVICE_MODEL] = device.model
             stored[KEY_DEVICE_OS_VERSION] = device.osVersionInt.toString()
             val entitlement = properties.toSortedMap()
-            if (!entitlement.containsKey("ln")) entitlement["ln"] = "hi"
+            // Airtel omits `ln` on some accounts and sends a blank/whitespace value on others;
+            // both mean "unset", so the account bootstraps in the default language instead of
+            // an empty one that would blank the UI's language selection.
+            if (entitlement["ln"].isNullOrBlank()) entitlement["ln"] = "hi"
             entitlement.forEach { (key, value) ->
                 if (key.isNotBlank() && value.isNotBlank()) stored[PROPERTY_PREFIX + key] = value
             }
@@ -289,16 +292,30 @@ internal object AirtelProtocol {
     /**
      * Airtel's middleware stores the number as `+91XXXXXXXXXX`; accept a bare 10-digit number and
      * the `91`-prefixed spelling too, and reject anything else before an SMS is spent.
+     *
+     * The text is validated before it is reduced to digits: a letter, symbol or second `+` makes
+     * the input not a phone number at all, even when enough digits are embedded in it to look
+     * like one. The visual separators a person actually types — whitespace and hyphens — are the
+     * only non-digits accepted, so `+91 98765-43210` still normalizes while `+91abc9876543210`
+     * does not. An explicit `+` promises an international number, so it is only accepted with
+     * the India prefix: `+9876543210` is not a local number wearing a plus.
      */
     fun normalizeMsisdn(raw: String): String? {
-        val digits = raw.filter { it.isDigit() }
-        val local = when (digits.length) {
-            10 -> digits
-            12 -> if (digits.startsWith("91")) digits.substring(2) else return null
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        val hasPlus = text.startsWith('+')
+        val local = if (hasPlus) text.substring(1) else text
+        if (local.isEmpty()) return null
+        if (local.any { it !in '0'..'9' && !it.isWhitespace() && it != '-' }) return null
+        val digits = local.filter { it in '0'..'9' }
+        val subscriber = when {
+            hasPlus -> if (digits.length == 12 && digits.startsWith("91")) digits.substring(2) else return null
+            digits.length == 10 -> digits
+            digits.length == 12 && digits.startsWith("91") -> digits.substring(2)
             else -> return null
         }
-        if (local.firstOrNull() !in '6'..'9') return null
-        return "+91$local"
+        if (subscriber.firstOrNull() !in '6'..'9') return null
+        return "+91$subscriber"
     }
 
     // --- signing and requests -------------------------------------------------------------

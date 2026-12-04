@@ -139,7 +139,18 @@ class AirtelXstreamAdapterTest {
         val fake = FakeMiddleware { chain -> respond(chain.request(), 200, """{"success":true}""") }
         val airtel = adapter(fake)
 
-        for (bad in listOf("", "1234567890", "+915123456789", "not-a-number", "09876543210")) {
+        for (bad in listOf(
+            "",
+            "1234567890",
+            "+915123456789",
+            "not-a-number",
+            "09876543210",
+            "+9876543210",
+            "+91abc9876543210",
+            "98765abc210",
+            "+91+9876543210",
+            "98765 43210 x",
+        )) {
             assertEquals(
                 ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
                 airtel.requestOtp(bad),
@@ -347,6 +358,87 @@ class AirtelXstreamAdapterTest {
     }
 
     @Test
+    fun `a wrong otp rejected by the primary route stays retryable within the ttl`() = runBlocking {
+        var codeAccepted = false
+        val fake = FakeMiddleware { chain ->
+            when (chain.request().url.encodedPath) {
+                AirtelProtocol.PATH_GENERATE_OTP -> respond(chain.request(), 200, """{"success":true}""")
+                "/v8/user/login" -> if (codeAccepted) {
+                    respond(chain.request(), 200, """{"success":true,"uid":"uid-1","token":"token-1"}""")
+                } else {
+                    respond(
+                        chain.request(),
+                        401,
+                        """{"success":false,"errorcode":"ATV401","errortitle":"OTP Incorrect"}""",
+                    )
+                }
+                else -> respond(chain.request(), 200, """{"success":true,"uid":"legacy","token":"legacy"}""")
+            }
+        }
+        val airtel = adapter(fake)
+        val continuation = continuationOf(airtel.requestOtp("9999999999"))
+
+        assertEquals(
+            ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED),
+            airtel.verifyOtp(continuation, "000000"),
+        )
+        assertEquals("the OTP must never replay on the legacy route", 1, fake.requests.count { it.url.encodedPath.endsWith("/user/login") })
+
+        codeAccepted = true
+        assertTrue(airtel.verifyOtp(continuation, "123456") is ProviderLoginResult.Authenticated)
+        assertEquals(listOf("/v8/user/login", "/v8/user/login"), fake.requests.filter { it.url.encodedPath.endsWith("/user/login") }.map { it.url.encodedPath })
+    }
+
+    @Test
+    fun `an expired challenge is not replayed on the legacy path`() = runBlocking {
+        var now = 1_700_000_000_000L
+        val fake = FakeMiddleware { chain ->
+            when (chain.request().url.encodedPath) {
+                AirtelProtocol.PATH_GENERATE_OTP -> respond(chain.request(), 200, """{"success":true}""")
+                "/v8/user/login" -> {
+                    // The primary request itself outlives the challenge.
+                    now += 11L * 60L * 1000L
+                    respond(chain.request(), 404, "")
+                }
+                else -> respond(chain.request(), 200, """{"success":true,"uid":"u","token":"t"}""")
+            }
+        }
+        val airtel = adapter(fake, clock = { now })
+        val continuation = continuationOf(airtel.requestOtp("9999999999"))
+
+        assertEquals(
+            ProviderLoginResult.Failed(ProviderLoginFailure.OTP_EXPIRED),
+            airtel.verifyOtp(continuation, "123456"),
+        )
+        assertEquals(
+            listOf("/v2/user/profile/generateOtp", "/v8/user/login"),
+            fake.requests.map { it.url.encodedPath },
+        )
+    }
+
+    @Test
+    fun `a live challenge still falls back when the primary route is unavailable`() = runBlocking {
+        for (unavailableStatus in listOf(404, 503)) {
+            val fake = FakeMiddleware { chain ->
+                when (chain.request().url.encodedPath) {
+                    AirtelProtocol.PATH_GENERATE_OTP -> respond(chain.request(), 200, """{"success":true}""")
+                    "/v8/user/login" -> respond(chain.request(), unavailableStatus, "")
+                    else -> respond(chain.request(), 200, """{"success":true,"uid":"u","token":"t"}""")
+                }
+            }
+            val airtel = adapter(fake)
+            val continuation = continuationOf(airtel.requestOtp("9999999999"))
+
+            val result = airtel.verifyOtp(continuation, "123456")
+            assertTrue("status $unavailableStatus must fall back, got $result", result is ProviderLoginResult.Authenticated)
+            assertEquals(
+                listOf("/v2/user/profile/generateOtp", "/v8/user/login", "/v5/user/login"),
+                fake.requests.map { it.url.encodedPath },
+            )
+        }
+    }
+
+    @Test
     fun `verify otp only accepts a real successful login`() = runBlocking {
         val fake = FakeMiddleware { chain ->
             when (chain.request().url.encodedPath) {
@@ -515,11 +607,46 @@ class AirtelXstreamAdapterTest {
     fun `msisdn normalization accepts the provider spellings and rejects the rest`() {
         assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn("9876543210"))
         assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn("+91 98765 43210"))
+        assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn("+919876543210"))
+        assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn("+91-98765-43210"))
+        assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn(" 919876543210 "))
         assertEquals("+919876543210", AirtelProtocol.normalizeMsisdn("919876543210"))
         assertNull(AirtelProtocol.normalizeMsisdn("5876543210"))
         assertNull(AirtelProtocol.normalizeMsisdn("09876543210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+9876543210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+98 765-43210"))
         assertNull(AirtelProtocol.normalizeMsisdn(""))
         assertNull(AirtelProtocol.normalizeMsisdn("+919876543210123"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+91abc9876543210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("98765abc210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+91+9876543210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+91_9876543210"))
+        assertNull(AirtelProtocol.normalizeMsisdn("+"))
+    }
+
+    @Test
+    fun `session defaults the preferred language when the provider omits or blanks it`() {
+        fun session(body: String) = AirtelProtocol
+            .parseLoginSuccess(200, body, "+919999999999")!!
+            .toProviderSession(device, 1L)
+
+        assertEquals("hi", session("""{"success":true,"uid":"u","token":"t"}""").credentials.value("prop.ln"))
+        assertEquals(
+            "hi",
+            session("""{"success":true,"uid":"u","token":"t","userConfig":{"userContentProperties":{"cp":"airtel"}}}""")
+                .credentials.value("prop.ln"),
+        )
+
+        val blank = session(
+            """{"success":true,"uid":"u","token":"t","userConfig":{"userContentProperties":{"ln":"   ","cp":"airtel"}}}""",
+        )
+        assertEquals("hi", blank.credentials.value("prop.ln"))
+        assertEquals("airtel", blank.credentials.value("prop.cp"))
+
+        val explicit = session(
+            """{"success":true,"uid":"u","token":"t","userConfig":{"userContentProperties":{"ln":"ta"}}}""",
+        )
+        assertEquals("ta", explicit.credentials.value("prop.ln"))
     }
 
     @Test

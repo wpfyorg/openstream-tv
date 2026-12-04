@@ -96,7 +96,14 @@ class AirtelXstreamAdapter(
                 return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_EXPIRED)
             }
             var rejection: ProviderLoginFailure? = null
-            for (path in AirtelProtocol.LOGIN_PATHS) {
+            for ((index, path) in AirtelProtocol.LOGIN_PATHS.withIndex()) {
+                if (index > 0 && !challenge.isLiveAt(clock(), CHALLENGE_TTL_MILLIS)) {
+                    // The primary attempt can consume the challenge's whole remaining validity
+                    // (a request may take up to the call timeout). Re-check before the legacy
+                    // fallback so an expired OTP is not replayed and reported as a fresh
+                    // rejection: the honest answer is that the challenge has expired.
+                    return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_EXPIRED)
+                }
                 val request = AirtelProtocol.signedRequest(
                     device = challenge.device,
                     credentials = null,
@@ -122,16 +129,18 @@ class AirtelXstreamAdapter(
                                 credentials.toProviderSession(challenge.device, clock()),
                             )
                         }
-                        // A definitive primary auth rejection must not spend the OTP again on v5.
-                        // Keep that response as the user-visible result.
-                        if (path == AirtelProtocol.LOGIN_PATHS.first() && outcome.status in 401..403) {
-                            challenge.consume()
-                            return ProviderLoginResult.Failed(loginFailure(outcome.status))
-                        }
-                        // v8 is known to lack service on some accounts; retain the v5 compatibility
-                        // retry only for missing/unavailable primary routes.
-                        if (path == AirtelProtocol.LOGIN_PATHS.first() && outcome.status !in setOf(404, 503)) {
-                            return ProviderLoginResult.Failed(loginFailure(outcome.status))
+                        if (path == AirtelProtocol.LOGIN_PATHS.first()) {
+                            // 401/403 is a definitive rejection for this request and must never
+                            // replay the OTP on the legacy route. Every other primary status
+                            // except the routes known to be missing on some accounts is final
+                            // too. None of them consume the challenge: an ordinary wrong code
+                            // stays retryable on the same form until the TTL runs out. The
+                            // response carries no expiry signal worth trusting, so the refusal
+                            // is reported as a rejection rather than an expiry we did not
+                            // observe.
+                            if (outcome.status !in LEGACY_FALLBACK_STATUSES) {
+                                return ProviderLoginResult.Failed(loginFailure(outcome.status))
+                            }
                         }
                         // The legacy path answers an empty 404 when it has nothing to say; the
                         // primary path's rejection is the one worth reporting then.
@@ -167,5 +176,11 @@ class AirtelXstreamAdapter(
          * restart drops every challenge, and an abandoned screen cannot keep one alive.
          */
         const val CHALLENGE_TTL_MILLIS = 10L * 60L * 1000L
+
+        /**
+         * The only primary-login statuses that still warrant the legacy route: v8 is known to
+         * lack service on some accounts (404) and to be temporarily unavailable (503).
+         */
+        val LEGACY_FALLBACK_STATUSES = setOf(404, 503)
     }
 }
