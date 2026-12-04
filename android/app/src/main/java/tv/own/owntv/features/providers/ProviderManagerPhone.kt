@@ -612,7 +612,9 @@ private fun PhoneField(
             singleLine = true,
             cursorBrush = SolidColor(stageAccent.accent),
             keyboardOptions = KeyboardOptions(
-                keyboardType = keyboardType,
+                // A password field tells the IME it is a password even though the field also masks
+                // its text: KeyboardType.Text let autocorrect/suggestions run on the secret.
+                keyboardType = if (password) KeyboardType.Password else keyboardType,
                 imeAction = imeAction,
                 autoCorrectEnabled = if (password) false else null,
             ),
