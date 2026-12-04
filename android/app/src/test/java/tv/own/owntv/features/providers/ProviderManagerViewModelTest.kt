@@ -523,6 +523,36 @@ class ProviderManagerViewModelTest {
     }
 
     @Test
+    fun `a failed guest sign-in can be retried repeatedly`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.VZY)
+        var guestCalls = 0
+        adapter.onGuest = {
+            guestCalls++
+            if (guestCalls < 3) {
+                ProviderLoginResult.Failed(ProviderLoginFailure.NETWORK)
+            } else {
+                ProviderLoginResult.Authenticated(session(ProviderId.VZY))
+            }
+        }
+        val f = fixture(adapter)
+
+        f.vm.startLogin(ProviderId.VZY)
+        assertTrue(login(f.vm) is LoginState.Failed)
+        assertEquals(1, guestCalls)
+
+        f.vm.retry()
+        assertTrue(login(f.vm) is LoginState.Failed)
+        assertEquals(2, guestCalls)
+
+        f.vm.retry()
+
+        assertNull(login(f.vm))
+        assertEquals(3, guestCalls)
+        assertEquals(ProviderId.VZY, f.vm.state.value.activeProvider)
+        assertEquals("token", f.manager.session(ProviderId.VZY)?.credentials?.value("accessToken"))
+    }
+
+    @Test
     fun `a restoring failure is surfaced until a successful write`() = runBlocking {
         val repository = FakeRepository()
         repository.failRead = SessionReadFailure.UNREADABLE_DATA

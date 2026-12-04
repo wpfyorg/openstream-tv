@@ -391,9 +391,16 @@ class ProviderManagerViewModel(
         step: LoginStep,
         call: suspend () -> ProviderLoginResult,
     ) {
-        // The stage the viewer came from is where an honest retry puts them back: the typed
-        // secret, if there was one, is gone the moment this step consumed it.
-        resumeStage = _state.value.login
+        // Only interactive forms can be resumed after a failed step. Saving a transient state
+        // such as Failed would make a later retry restore that stale failure instead of rerunning
+        // a form-less guest sign-in.
+        resumeStage = when (val stage = _state.value.login) {
+            is LoginState.Credentials,
+            is LoginState.Otp,
+            is LoginState.AccountChoice,
+            -> stage
+            else -> null
+        }
         setLogin(LoginState.Working(provider, step))
         val result = try {
             call()
