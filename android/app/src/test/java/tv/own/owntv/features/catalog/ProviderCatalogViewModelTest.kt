@@ -1,0 +1,473 @@
+package tv.own.owntv.features.catalog
+
+import java.time.LocalDate
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import tv.own.owntv.providers.ProviderCredentials
+import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderSession
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.ProviderSessionRead
+import tv.own.owntv.providers.ProviderSessionRepository
+import tv.own.owntv.providers.ProviderSessionSnapshot
+import tv.own.owntv.providers.ProviderSessionWrite
+import tv.own.owntv.providers.catalog.ProviderCatalogSource
+import tv.own.owntv.providers.catalog.ProviderChannel
+import tv.own.owntv.providers.catalog.ProviderProgramme
+
+/**
+ * Delayed-result and generation tests for the catalogue owner. The sources here suspend through
+ * `suspendCoroutine`, which deliberately does not observe cancellation: completing one after a
+ * switch/logout/supersession exercises the view model's generation checks rather than the easy
+ * cancellation path.
+ */
+class ProviderCatalogViewModelTest {
+
+    private val today = LocalDate.of(2026, 12, 4)
+
+    private class FakeRepository : ProviderSessionRepository {
+        private var stored: ProviderSessionSnapshot? = null
+
+        override fun read(): ProviderSessionRead =
+            stored?.let { ProviderSessionRead.Loaded(it) } ?: ProviderSessionRead.Empty
+
+        override fun write(snapshot: ProviderSessionSnapshot): ProviderSessionWrite {
+            stored = snapshot
+            return ProviderSessionWrite.Written
+        }
+    }
+
+    private class GuideRequest(
+        val continuation: Continuation<List<ProviderProgramme>?>,
+        val channels: List<ProviderChannel>,
+        val day: LocalDate,
+    )
+
+    private class ControlledSource(override val provider: ProviderId) : ProviderCatalogSource {
+        val channelRequests = mutableListOf<Continuation<List<ProviderChannel>>>()
+        val guideRequests = mutableListOf<GuideRequest>()
+
+        override suspend fun channels(session: ProviderSession): List<ProviderChannel> =
+            suspendCoroutine { channelRequests += it }
+
+        override suspend fun guide(
+            session: ProviderSession,
+            channels: List<ProviderChannel>,
+            day: LocalDate,
+        ): List<ProviderProgramme>? = suspendCoroutine {
+            guideRequests += GuideRequest(it, channels, day)
+        }
+
+        fun completeChannels(index: Int, channels: List<ProviderChannel>) {
+            channelRequests[index].resume(channels)
+        }
+
+        fun completeGuide(index: Int, programmes: List<ProviderProgramme>?) {
+            guideRequests[index].continuation.resume(programmes)
+        }
+    }
+
+    private fun session(provider: ProviderId, issuedAt: Long = 1_000): ProviderSession =
+        ProviderSession(
+            provider = provider,
+            credentials = ProviderCredentials.empty(),
+            issuedAtEpochMillis = issuedAt,
+        )
+
+    private fun manager(): ProviderSessionManager =
+        ProviderSessionManager(FakeRepository(), Dispatchers.Unconfined)
+
+    private fun channel(id: String, name: String = id) = ProviderChannel(id = id, name = name)
+
+    private fun programme(channelId: String, title: String, start: Long) =
+        ProviderProgramme(
+            channelId = channelId,
+            title = title,
+            startMillis = start,
+            endMillis = start + 60_000,
+        )
+
+    private suspend fun awaitUntil(message: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (!condition()) {
+            if (System.nanoTime() > deadline) fail(message)
+            yield()
+        }
+    }
+
+    private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @Test
+    fun `delayed channels from the old provider are discarded after a switch`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        manager.storeSession(session(ProviderId.FASTWAY))
+        val old = ControlledSource(ProviderId.JIOTV_PLUS)
+        val next = ControlledSource(ProviderId.FASTWAY)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(old, next),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("initial channel read did not start") { old.channelRequests.size == 1 }
+
+            manager.switchActive(ProviderId.FASTWAY)
+            awaitUntil("replacement channel read did not start") { next.channelRequests.size == 1 }
+            assertEquals(ProviderId.FASTWAY, viewModel.state.value.activeProvider)
+
+            // The old source ignores cancellation and answers after the switch.
+            old.completeChannels(0, listOf(channel("ex_old")))
+            yield()
+            assertTrue(viewModel.state.value.channels.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.channelsLoad)
+
+            next.completeChannels(0, listOf(channel("fw_new")))
+            awaitUntil("replacement channels were not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("fw_new"), viewModel.state.value.channels.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `delayed guide from the old provider is discarded after a switch`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        manager.storeSession(session(ProviderId.FASTWAY))
+        val old = ControlledSource(ProviderId.JIOTV_PLUS)
+        val next = ControlledSource(ProviderId.FASTWAY)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(old, next),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("old catalogue read did not start") { old.channelRequests.size == 1 }
+            old.completeChannels(0, listOf(channel("ex_1")))
+            awaitUntil("old catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+            viewModel.loadGuide(listOf("ex_1"))
+            awaitUntil("old guide read did not start") { old.guideRequests.size == 1 }
+
+            manager.switchActive(ProviderId.FASTWAY)
+            awaitUntil("new catalogue read did not start") { next.channelRequests.size == 1 }
+            next.completeChannels(0, listOf(channel("fw_1")))
+            awaitUntil("new catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            old.completeGuide(0, listOf(programme("ex_1", "stale", 1_000)))
+            yield()
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.IDLE, viewModel.state.value.guideLoad)
+
+            viewModel.loadGuide(listOf("fw_1"))
+            awaitUntil("new provider guide did not start") { next.guideRequests.size == 1 }
+            next.completeGuide(0, listOf(programme("fw_1", "current", 2_000)))
+            awaitUntil("new provider guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals("current", viewModel.state.value.programmes.single().title)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `delayed channels are discarded after logout`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
+            val revision = viewModel.state.value.revision
+
+            manager.logout(ProviderId.JIOTV_PLUS)
+            awaitUntil("logout did not clear the active provider") {
+                viewModel.state.value.activeProvider == null
+            }
+
+            source.completeChannels(0, listOf(channel("ex_old")))
+            yield()
+            assertTrue(viewModel.state.value.channels.isEmpty())
+            assertEquals(CatalogLoad.IDLE, viewModel.state.value.channelsLoad)
+            assertTrue(viewModel.state.value.revision > revision)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `same-provider reauthentication reloads channels for the new revision`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_old")))
+            awaitUntil("initial channels were not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+            val revision = viewModel.state.value.revision
+
+            manager.storeSession(session(ProviderId.JIOTV_PLUS, issuedAt = 2_000), makeActive = true)
+
+            awaitUntil("reauthentication did not refresh the catalogue") {
+                viewModel.state.value.revision > revision &&
+                    viewModel.state.value.channelsLoad == CatalogLoad.LOADING
+            }
+            assertEquals(2, source.channelRequests.size)
+            source.completeChannels(1, listOf(channel("ex_new")))
+            awaitUntil("new revision channels were not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("ex_new"), viewModel.state.value.channels.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `retryCatalog discards the superseded channel result`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("initial channel read did not start") { source.channelRequests.size == 1 }
+
+            viewModel.retryCatalog()
+            awaitUntil("retry did not start a fresh channel read") {
+                source.channelRequests.size == 2
+            }
+
+            source.completeChannels(0, listOf(channel("ex_stale")))
+            yield()
+            assertTrue(viewModel.state.value.channels.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.channelsLoad)
+
+            source.completeChannels(1, listOf(channel("ex_fresh")))
+            awaitUntil("retry result was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("ex_fresh"), viewModel.state.value.channels.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `guide windows are bounded idempotent and old requests cannot publish`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            // Unknown ids are ignored; duplicates and order collapse to one bounded window.
+            viewModel.loadGuide(listOf("missing"))
+            assertEquals(CatalogLoad.IDLE, viewModel.state.value.guideLoad)
+            assertEquals(0, source.guideRequests.size)
+
+            viewModel.loadGuide(listOf("ex_2", "ex_1", "ex_2"))
+            awaitUntil("first guide window did not start") { source.guideRequests.size == 1 }
+            assertEquals(
+                listOf("ex_1", "ex_2"),
+                source.guideRequests[0].channels.map { it.id },
+            )
+
+            // The same revision, day and ids are idempotent while the first read is in flight.
+            viewModel.loadGuide(listOf("ex_1", "ex_2"))
+            yield()
+            assertEquals(1, source.guideRequests.size)
+
+            // A different window supersedes the first request even though the source ignores cancel.
+            viewModel.loadGuide(listOf("ex_2"))
+            awaitUntil("replacement guide window did not start") { source.guideRequests.size == 2 }
+
+            source.completeGuide(0, listOf(programme("ex_1", "old", 1_000)))
+            yield()
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+
+            source.completeGuide(1, listOf(programme("ex_2", "visible", 2_000)))
+            awaitUntil("replacement guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("ex_2"), viewModel.state.value.programmes.map { it.channelId })
+
+            viewModel.retryGuide()
+            awaitUntil("retry did not start a fresh read") { source.guideRequests.size == 3 }
+            source.completeGuide(2, listOf(programme("ex_2", "fresh", 3_000)))
+            awaitUntil("retry result was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals("fresh", viewModel.state.value.programmes.single().title)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `guide window caps at 32 unique current ids preserving caller priority`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, (0 until 40).map { channel("ex_$it") })
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide((39 downTo 0).map { "ex_$it" })
+            awaitUntil("guide did not start") { source.guideRequests.size == 1 }
+
+            val requested = source.guideRequests[0].channels.map { it.id }
+            assertEquals(32, requested.size)
+            assertEquals((8..39).map { "ex_$it" }.toSet(), requested.toSet())
+            source.completeGuide(0, emptyList())
+            yield()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `changing day discards the previous day's delayed guide`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1"))
+            awaitUntil("guide did not start") { source.guideRequests.size == 1 }
+
+            val tomorrow = today.plusDays(1)
+            viewModel.selectDay(tomorrow)
+            awaitUntil("new day did not re-issue the guide") { source.guideRequests.size == 2 }
+            assertEquals(tomorrow, source.guideRequests[1].day)
+
+            source.completeGuide(0, listOf(programme("ex_1", "yesterday", 1_000)))
+            yield()
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+
+            source.completeGuide(1, listOf(programme("ex_1", "tomorrow", 2_000)))
+            awaitUntil("new day guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals("tomorrow", viewModel.state.value.programmes.single().title)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `unsupported guide and empty schedule stay distinct`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1"))
+            awaitUntil("guide did not start") { source.guideRequests.size == 1 }
+            source.completeGuide(0, null)
+            awaitUntil("unsupported guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.UNAVAILABLE
+            }
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+
+            viewModel.retryGuide()
+            awaitUntil("retry did not start") { source.guideRequests.size == 2 }
+            source.completeGuide(1, emptyList())
+            awaitUntil("empty guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+}

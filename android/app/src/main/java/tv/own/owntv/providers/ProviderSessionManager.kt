@@ -22,7 +22,28 @@ data class ProviderSessionState(
     val authenticated: List<ProviderSessionSummary> = emptyList(),
     val pendingLogins: Map<ProviderId, PendingProviderLogin> = emptyMap(),
     val restoreFailure: SessionReadFailure? = null,
+    /**
+     * A monotonically increasing generation for the active identity. It changes on an actual
+     * switch, reauthentication, or logout of the active provider — never for a pending-login edit
+     * or an inactive provider's change — so a consumer can discard work started for an older
+     * active session even when the provider id comes back to the same value (A -> B -> A).
+     */
+    val revision: Long = 0,
 )
+
+/**
+ * The active provider, its generation and its full session read under one lock. Callers that need
+ * to start provider work use this instead of reading [ProviderSessionState.activeProvider] and then
+ * [ProviderSessionManager.session] separately, so a switch cannot slip between the two reads.
+ */
+data class ActiveProviderSession(
+    val provider: ProviderId,
+    val revision: Long,
+    val session: ProviderSession,
+) {
+    override fun toString(): String =
+        "ActiveProviderSession(provider=$provider, revision=$revision, session=$session)"
+}
 
 enum class ProviderSessionMutationFailure {
     /** No session is stored for the provider the mutation targets. */
@@ -74,6 +95,7 @@ class ProviderSessionManager(
     private var restoreFailure: SessionReadFailure? = null
     private val pendingLogins = HashMap<ProviderId, PendingProviderLogin>()
     private var nextFlowId = 1L
+    private var revision = 0L
 
     private val _state = MutableStateFlow(ProviderSessionState())
     val state: StateFlow<ProviderSessionState> = _state.asStateFlow()
@@ -94,6 +116,17 @@ class ProviderSessionManager(
     /** The full session, credentials included; adapters only. */
     suspend fun session(provider: ProviderId): ProviderSession? =
         readLocked { snapshot.sessions[provider] }
+
+    /**
+     * The active provider and its session, with the matching generation, read atomically. A caller
+     * that compares [ActiveProviderSession.revision] with [ProviderSessionState.revision] knows
+     * whether work started from this snapshot still belongs to the live active session.
+     */
+    suspend fun activeProviderSession(): ActiveProviderSession? = readLocked {
+        val provider = snapshot.activeProvider ?: return@readLocked null
+        val session = snapshot.sessions[provider] ?: return@readLocked null
+        ActiveProviderSession(provider = provider, revision = revision, session = session)
+    }
 
     /**
      * The intentional store/update API for import and later conditional refresh. It does not
@@ -265,7 +298,7 @@ class ProviderSessionManager(
         onSuccess: () -> Unit,
     ): ProviderSessionMutation = when (val write = repository.write(next)) {
         is ProviderSessionWrite.Written -> {
-            snapshot = next
+            replaceSnapshotLocked(next)
             // A successful persist proves the store is readable again; a restore error left over
             // from an earlier corrupt or key-less state must not keep warning the UI.
             restoreFailure = null
@@ -284,13 +317,13 @@ class ProviderSessionManager(
     private fun reconcileAfterFailedWriteLocked() {
         when (val read = repository.read()) {
             is ProviderSessionRead.Loaded -> {
-                snapshot = read.snapshot
+                replaceSnapshotLocked(read.snapshot)
                 restoreFailure = null
             }
             is ProviderSessionRead.Empty -> {
                 // The store genuinely holds nothing (for example a failed first write): a restart
                 // would load no sessions, so stop showing any.
-                snapshot = ProviderSessionSnapshot()
+                replaceSnapshotLocked(ProviderSessionSnapshot())
                 restoreFailure = null
             }
             is ProviderSessionRead.Unreadable -> {
@@ -301,13 +334,33 @@ class ProviderSessionManager(
                 if (read.failure != SessionReadFailure.IO_ERROR &&
                     read.failure != SessionReadFailure.KEY_UNAVAILABLE
                 ) {
-                    snapshot = ProviderSessionSnapshot()
+                    replaceSnapshotLocked(ProviderSessionSnapshot())
                 } else {
                     loaded = false
                 }
             }
         }
         publishLocked()
+    }
+
+    /**
+     * Applies a persisted snapshot and advances the active generation only when the effective
+     * active session changed. Pending-login edits publish through [publishLocked] instead and never
+     * bump the generation.
+     */
+    private fun replaceSnapshotLocked(next: ProviderSessionSnapshot) {
+        val previous = snapshot
+        snapshot = next
+        val previousActive = previous.activeProvider
+        val nextActive = next.activeProvider
+        val changed = if (previousActive != nextActive) {
+            true
+        } else if (previousActive == null) {
+            false
+        } else {
+            previous.sessions[previousActive] != next.sessions[nextActive]
+        }
+        if (changed) revision++
     }
 
     private fun updatePendingLocked(
@@ -328,19 +381,19 @@ class ProviderSessionManager(
         when (val read = repository.read()) {
             is ProviderSessionRead.Loaded -> {
                 loaded = true
-                snapshot = read.snapshot
+                replaceSnapshotLocked(read.snapshot)
                 restoreFailure = null
             }
             is ProviderSessionRead.Empty -> {
                 loaded = true
-                snapshot = ProviderSessionSnapshot()
+                replaceSnapshotLocked(ProviderSessionSnapshot())
                 restoreFailure = null
             }
             is ProviderSessionRead.Unreadable -> {
                 restoreFailure = read.failure
                 loaded = read.failure != SessionReadFailure.IO_ERROR &&
                     read.failure != SessionReadFailure.KEY_UNAVAILABLE
-                if (loaded) snapshot = ProviderSessionSnapshot()
+                if (loaded) replaceSnapshotLocked(ProviderSessionSnapshot())
             }
         }
         publishLocked()
@@ -363,6 +416,7 @@ class ProviderSessionManager(
             .map { it.summary() },
         pendingLogins = pendingLogins.toMap(),
         restoreFailure = restoreFailure,
+        revision = revision,
     )
 
     private fun publishLocked() {

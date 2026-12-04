@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Native catalogue and guide strings. English lives here; translations can follow in Weblate after
+  merge, and a missing translation never fails a build. Programmes and channels themselves come from
+  the provider and are never hard-coded in resources.
+-->
+<resources>
+    <string name="catalog_tab_channels">Channels</string>
+    <string name="catalog_tab_guide">Guide</string>
+    <string name="catalog_tab_providers">Providers</string>
+    <string name="catalog_all_channels">All channels</string>
+    <string name="catalog_all">All</string>
+    <string name="catalog_today">Today</string>
+    <string name="catalog_tomorrow">Tomorrow</string>
+
+    <string name="catalog_channels_loading">Loading channels…</string>
+    <string name="catalog_channels_unavailable_title">Channels aren’t available</string>
+    <string name="catalog_channels_unavailable_body">This provider doesn’t offer a channel catalogue in this build.</string>
+    <string name="catalog_channels_failed_title">Channels couldn’t be loaded</string>
+    <string name="catalog_channels_failed_body">The provider didn’t answer. Check the connection and try again.</string>
+    <string name="catalog_channels_empty_title">No channels yet</string>
+    <string name="catalog_channels_empty_body">This provider returned an empty channel list.</string>
+    <string name="catalog_retry_channels">Retry channels</string>
+
+    <string name="catalog_guide_loading">Loading guide…</string>
+    <string name="catalog_guide_unavailable">This provider doesn’t offer a programme guide in this build.</string>
+    <string name="catalog_guide_failed_title">Guide couldn’t be loaded</string>
+    <string name="catalog_guide_failed_body">The programme guide didn’t answer. Try again.</string>
+    <string name="catalog_retry_guide">Retry guide</string>
+    <string name="catalog_guide_empty">No programmes for this day.</string>
+    <string name="catalog_guide_no_programme">No programme</string>
+    <string name="catalog_guide_select">Pick a channel and programme to see its details.</string>
+    <string name="catalog_select_channel">Select a channel to see its programme guide.</string>
+
+    <string name="catalog_on_now">On now</string>
+    <string name="catalog_up_next">Up next</string>
+    <string name="catalog_on_day">On %1$s</string>
+    <string name="catalog_next">Next</string>
+    <string name="catalog_nothing_now">Nothing is on now.</string>
+    <string name="catalog_open_guide">Open guide</string>
+
+    <string name="catalog_channel_column">Channel</string>
+    <string name="catalog_earlier">Earlier</string>
+    <string name="catalog_later">Later</string>
+    <string name="catalog_now">Now</string>
+    <string name="catalog_time_range">%1$s – %2$s</string>
+</resources>
