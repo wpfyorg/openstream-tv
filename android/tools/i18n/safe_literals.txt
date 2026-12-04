@@ -1026,7 +1026,10 @@
 1	file-path	app/src/main/java/tv/own/owntv/providers/EncryptedProviderSessionRepository.kt	.tmp
 1	technical	app/src/main/java/tv/own/owntv/providers/ProviderAdapter.kt	ProviderLoginContinuation(provider=$provider, kind=$kind, accounts=${accounts.size})
 1	technical	app/src/main/java/tv/own/owntv/providers/ProviderId.kt	ProviderAccount(redacted)
-3	empty	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	\0
+5	empty	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	\0
+1	protocol	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	ATV_$vzyId
+1	preference-key	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	airtel
+1	preference-key	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	vzy
 1	file-path	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	.tmp
 1	regex	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	^[0-9a-fA-F]{16}$
 1	preference-key	app/src/main/java/tv/own/owntv/providers/ProviderInstallationIds.kt	jiotv

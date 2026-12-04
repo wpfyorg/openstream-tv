@@ -12,6 +12,10 @@ import org.koin.dsl.module
 import tv.own.owntv.providers.jiotv.JioTvAdapter
 import tv.own.owntv.providers.jiotvplus.JioTvPlusAdapter
 import tv.own.owntv.providers.tataplay.TataPlayAdapter
+import tv.own.owntv.providers.airtel.AirtelXstreamAdapter
+import tv.own.owntv.providers.fastway.FastwayAdapter
+import tv.own.owntv.providers.playbox.PlayboxTvAdapter
+import tv.own.owntv.providers.vzy.VzyAdapter
 
 /**
  * The registry contract the Provider Manager relies on: every compiled adapter is a singleton under
@@ -38,12 +42,12 @@ class ProviderAdapterModuleTest {
 
         val adapters = koin.getAll<ProviderAdapter>()
 
-        assertEquals(3, adapters.size)
+        assertEquals(7, adapters.size)
         assertEquals(
-            setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS, ProviderId.TATA_PLAY),
+            ProviderId.entries.toSet(),
             adapters.map { it.provider }.toSet(),
         )
-        assertEquals(3, adapters.map { it.provider }.distinct().size)
+        assertEquals(7, adapters.map { it.provider }.distinct().size)
         assertTrue(adapters.all { it.provider.loginCapabilities.methods.isNotEmpty() })
     }
 
@@ -63,8 +67,15 @@ class ProviderAdapterModuleTest {
         assertTrue(jioTv is JioTvAdapter)
         assertTrue(jioTvPlus is JioTvPlusAdapter)
         assertTrue(tataPlay is TataPlayAdapter)
+        assertTrue(koin.get<ProviderAdapter>(named(ProviderId.AIRTEL_XSTREAM)) is AirtelXstreamAdapter)
+        assertTrue(koin.get<ProviderAdapter>(named(ProviderId.FASTWAY)) is FastwayAdapter)
+        assertTrue(koin.get<ProviderAdapter>(named(ProviderId.PLAYBOX_TV)) is PlayboxTvAdapter)
+        assertTrue(koin.get<ProviderAdapter>(named(ProviderId.VZY)) is VzyAdapter)
         assertSame(jioTv, koin.get<ProviderAdapter>(named(ProviderId.JIOTV)))
         assertSame(jioTvPlus, koin.get<ProviderAdapter>(named(ProviderId.JIOTV_PLUS)))
         assertSame(tataPlay, koin.get<ProviderAdapter>(named(ProviderId.TATA_PLAY)))
+        ProviderId.entries.forEach { id ->
+            assertEquals(id, koin.get<ProviderAdapter>(named(id)).provider)
+        }
     }
 }

@@ -7,6 +7,11 @@ import tv.own.owntv.providers.jiotv.JioTvAdapter
 import tv.own.owntv.providers.jiotvplus.JioTvPlusAdapter
 import tv.own.owntv.providers.jiotvplus.JioTvPlusDevice
 import tv.own.owntv.providers.tataplay.TataPlayAdapter
+import tv.own.owntv.providers.airtel.AirtelDeviceIdentity
+import tv.own.owntv.providers.airtel.AirtelXstreamAdapter
+import tv.own.owntv.providers.vzy.VzyAdapter
+import tv.own.owntv.providers.fastway.FastwayAdapter
+import tv.own.owntv.providers.playbox.PlayboxTvAdapter
 
 /**
  * The native provider adapters this build compiles in, each as one Koin singleton under its own
@@ -17,8 +22,8 @@ import tv.own.owntv.providers.tataplay.TataPlayAdapter
  * whose implementation has not arrived.
  *
  * Every adapter shares the app's [okhttp3.OkHttpClient]; [installationIds] supplies the separate,
- * app-owned device identities JioTV and JioTV+ need, so neither adapter invents a new identity per
- * launch. Tata Play's synthetic device details stay inside its adapter.
+ * app-owned device identities JioTV, JioTV+, Airtel and VZY need, so these adapters reuse identity
+ * across launches. Tata Play and Fastway device details stay inside their adapters.
  */
 fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = module {
     single<ProviderAdapter>(named(ProviderId.JIOTV)) {
@@ -35,5 +40,18 @@ fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = mo
     }
     single<ProviderAdapter>(named(ProviderId.TATA_PLAY)) {
         TataPlayAdapter(client = get())
+    }
+    single<ProviderAdapter>(named(ProviderId.AIRTEL_XSTREAM)) {
+        AirtelXstreamAdapter(
+            okHttpClient = get(),
+            device = AirtelDeviceIdentity.fromBuild(
+                udid = installationIds.airtelDeviceId(),
+            ),
+        )
+    }
+    single<ProviderAdapter>(named(ProviderId.FASTWAY)) { FastwayAdapter(client = get()) }
+    single<ProviderAdapter>(named(ProviderId.PLAYBOX_TV)) { PlayboxTvAdapter(client = get()) }
+    single<ProviderAdapter>(named(ProviderId.VZY)) {
+        VzyAdapter(client = get(), deviceId = installationIds.vzyDeviceId())
     }
 }

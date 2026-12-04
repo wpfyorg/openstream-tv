@@ -6,10 +6,10 @@ import java.io.IOException
 import java.security.SecureRandom
 
 /**
- * The app-owned installation identifiers the JioTV and JioTV+ adapters present as their device
- * identity. Neither provider gives us a usable hardware id, and a fresh random id per launch would
- * make the provider treat every cold start as a new device, so each provider gets one random
- * 16-hex value that survives launches and sign-outs alike.
+ * The app-owned installation identifiers the JioTV, JioTV+, Airtel, and VZY adapters present as device
+ * identity. These app-owned device ids must survive launches and sign-outs alike; a fresh random id
+ * per launch would make a provider treat every cold start as a new device. JioTV, Airtel, and VZY
+ * use 16-hex values; VZY adds its `ATV_` wire prefix. JioTV+ also uses its existing 16-hex id.
  *
  * This is non-credential installation data, not a session: it is not authenticated, never changes
  * on logout, and is not part of [ProviderSessionManager]. [forApp] stores it in
@@ -31,6 +31,8 @@ class ProviderInstallationIds(
     private var loaded = false
     private var jioTvId: String = ""
     private var jioTvPlusId: String = ""
+    private var airtelId: String = ""
+    private var vzyId: String = ""
 
     /** The 16-hex device id JioTV sends as its `androidId` / `deviceId`. */
     fun jioTvDeviceId(): String = synchronized(lock) {
@@ -44,20 +46,37 @@ class ProviderInstallationIds(
         jioTvPlusId
     }
 
+    fun airtelDeviceId(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        airtelId
+    }
+
+    fun vzyDeviceId(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        "ATV_$vzyId"
+    }
+
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
         val stored = readStored()
         val storedJioTv = stored[KEY_JIO_TV]?.takeIf { isValidId(it) }
         val storedJioTvPlus = stored[KEY_JIO_TV_PLUS]?.takeIf { isValidId(it) }
+        val storedAirtel = stored[KEY_AIRTEL]?.takeIf { isValidId(it) }
+        val storedVzy = stored[KEY_VZY]?.takeIf { isValidId(it) }
         jioTvId = storedJioTv ?: newId()
         jioTvPlusId = storedJioTvPlus ?: newId()
+        airtelId = storedAirtel ?: newId()
+        vzyId = storedVzy ?: newId()
         if (jioTvPlusId == jioTvId) {
             // The two providers must not share an installation identity, even if a stored file was
             // hand-edited to repeat one value.
             jioTvPlusId = newId()
         }
-        if (storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus) {
+        if (
+            storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
+            storedAirtel == null || storedVzy == null
+        ) {
             writeStored()
         }
     }
@@ -84,6 +103,8 @@ class ProviderInstallationIds(
         val text = buildString {
             append(KEY_JIO_TV).append('=').append(jioTvId).append('\n')
             append(KEY_JIO_TV_PLUS).append('=').append(jioTvPlusId).append('\n')
+            append(KEY_AIRTEL).append('=').append(airtelId).append('\n')
+            append(KEY_VZY).append('=').append(vzyId).append('\n')
         }
         try {
             file.parentFile?.mkdirs()
@@ -105,6 +126,8 @@ class ProviderInstallationIds(
         internal const val FILE_NAME = "provider_installation_ids.txt"
         internal const val KEY_JIO_TV = "jiotv"
         internal const val KEY_JIO_TV_PLUS = "jiotvplus"
+        internal const val KEY_AIRTEL = "airtel"
+        internal const val KEY_VZY = "vzy"
         private const val TEMP_SUFFIX = ".tmp"
         private val ID_PATTERN = Regex("^[0-9a-fA-F]{16}$")
 

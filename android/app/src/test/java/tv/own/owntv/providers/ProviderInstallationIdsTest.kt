@@ -45,11 +45,17 @@ class ProviderInstallationIdsTest {
         val first = ProviderInstallationIds(file)
         val jioTv = first.jioTvDeviceId()
         val jioTvPlus = first.jioTvPlusAndroidId()
+        val airtel = first.airtelDeviceId()
+        val vzy = first.vzyDeviceId()
 
         val second = ProviderInstallationIds(file)
 
         assertEquals(jioTv, second.jioTvDeviceId())
         assertEquals(jioTvPlus, second.jioTvPlusAndroidId())
+        assertEquals(airtel, second.airtelDeviceId())
+        assertEquals(vzy, second.vzyDeviceId())
+        assertTrue(hex.matches(airtel))
+        assertTrue(vzy.matches(Regex("^ATV_[0-9a-f]{16}$")))
     }
 
     @Test
@@ -64,11 +70,8 @@ class ProviderInstallationIdsTest {
 
         assertEquals("0123456789abcdef", ids.jioTvDeviceId())
         assertEquals("fedcba9876543210", ids.jioTvPlusAndroidId())
-        assertEquals(
-            "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n" +
-                "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n",
-            file.readText(),
-        )
+        assertTrue(file.readText().contains("${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n"))
+        assertTrue(file.readText().contains("${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n"))
     }
 
     @Test
@@ -87,6 +90,33 @@ class ProviderInstallationIdsTest {
 
         // The repaired value is what a later launch sees, so the identity is stable from here on.
         assertEquals(repaired, ProviderInstallationIds(file).jioTvDeviceId())
+    }
+
+    @Test
+    fun `invalid Airtel and VZY ids are persisted while valid Jio ids stay unchanged`() {
+        val file = newFile()
+        requireNotNull(file.parentFile).mkdirs()
+        file.writeText(
+            "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n" +
+                "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n" +
+                "${ProviderInstallationIds.KEY_AIRTEL}=invalid-airtel\n" +
+                "${ProviderInstallationIds.KEY_VZY}=invalid-vzy\n",
+        )
+
+        val first = ProviderInstallationIds(file)
+        val airtel = first.airtelDeviceId()
+        val vzy = first.vzyDeviceId()
+
+        assertTrue(hex.matches(airtel))
+        assertTrue(vzy.matches(Regex("^ATV_[0-9a-f]{16}$")))
+        assertEquals("0123456789abcdef", first.jioTvDeviceId())
+        assertEquals("fedcba9876543210", first.jioTvPlusAndroidId())
+
+        val reloaded = ProviderInstallationIds(file)
+        assertEquals(airtel, reloaded.airtelDeviceId())
+        assertEquals(vzy, reloaded.vzyDeviceId())
+        assertEquals("0123456789abcdef", reloaded.jioTvDeviceId())
+        assertEquals("fedcba9876543210", reloaded.jioTvPlusAndroidId())
     }
 
     @Test

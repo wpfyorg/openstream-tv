@@ -74,6 +74,7 @@ class AirtelDeviceIdentity(
             manufacturer: String? = Build.MANUFACTURER,
             model: String? = Build.MODEL,
             osVersion: Int = Build.VERSION.SDK_INT,
+            udid: String = newUdid(),
         ): AirtelDeviceIdentity {
             val mfg = manufacturer?.trim().orEmpty()
             val hardwareModel = model?.trim().orEmpty()
@@ -85,7 +86,7 @@ class AirtelDeviceIdentity(
                 else -> FALLBACK_MODEL
             }
             return AirtelDeviceIdentity(
-                udid = newUdid(),
+                udid = udid,
                 name = DEVICE_NAME,
                 model = resolvedModel,
                 osVersionInt = if (osVersion > 0) osVersion else FALLBACK_OS_VERSION,
