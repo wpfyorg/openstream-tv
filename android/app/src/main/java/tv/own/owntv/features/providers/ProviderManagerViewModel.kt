@@ -44,7 +44,30 @@ data class ProviderManagerUiState(
     val activeProvider: ProviderId? = null,
     val restoreFailure: SessionReadFailure? = null,
     val login: LoginState? = null,
+    /** Feedback for a row action (sign out, make active) whose persistent write was refused. */
+    val mutationNotice: ProviderMutationNotice? = null,
 )
+
+/** The two row actions that mutate the stored session boundary. */
+enum class ProviderMutationAction { SIGN_OUT, ACTIVATE }
+
+/**
+ * A refused row mutation, kept inline under its provider. Row status comes from the manager after
+ * it has reconciled the result with storage.
+ */
+data class ProviderMutationNotice(
+    val provider: ProviderId,
+    val action: ProviderMutationAction,
+    val failure: ProviderMutationFailure,
+)
+
+sealed interface ProviderMutationFailure {
+    /** The store could not confirm the sign-out or switch. */
+    data class Write(val reason: SessionWriteFailure) : ProviderMutationFailure
+
+    /** The switch target has no stored session; there is nothing to activate. */
+    data object NoSession : ProviderMutationFailure
+}
 
 /**
  * Where the login flow for one provider is standing. The credentials and code fields live only in
@@ -307,12 +330,57 @@ class ProviderManagerViewModel(
             cancelCurrentFlow()
             setLogin(null)
         }
-        work.launch { manager.logout(provider) }
+        work.launch {
+            applyMutationNotice(
+                manager.logout(provider),
+                provider,
+                ProviderMutationAction.SIGN_OUT,
+            )
+        }
     }
 
     /** Makes [provider] the active one; only authenticated providers can become active. */
     fun setActive(provider: ProviderId) {
-        work.launch { manager.switchActive(provider) }
+        work.launch {
+            applyMutationNotice(
+                manager.switchActive(provider),
+                provider,
+                ProviderMutationAction.ACTIVATE,
+            )
+        }
+    }
+
+    /**
+     * Turns a row mutation's result into inline feedback. A successful retry clears any earlier
+     * notice. A refusal is surfaced on the targeted row alongside the manager's current state.
+     */
+    private fun applyMutationNotice(
+        result: ProviderSessionMutation,
+        provider: ProviderId,
+        action: ProviderMutationAction,
+    ) {
+        val notice = when (result) {
+            is ProviderSessionMutation.Applied -> null
+            is ProviderSessionMutation.Rejected -> when (result.failure) {
+                ProviderSessionMutationFailure.WRITE_FAILED -> ProviderMutationNotice(
+                    provider = provider,
+                    action = action,
+                    failure = ProviderMutationFailure.Write(
+                        result.writeFailure ?: SessionWriteFailure.IO_ERROR,
+                    ),
+                )
+                ProviderSessionMutationFailure.NO_SESSION -> ProviderMutationNotice(
+                    provider = provider,
+                    action = action,
+                    failure = ProviderMutationFailure.NoSession,
+                )
+                // Neither call opens a pending login, so these cannot occur; if one ever did, it
+                // still must not be dressed up as a completed change.
+                ProviderSessionMutationFailure.STALE_LOGIN,
+                ProviderSessionMutationFailure.ACCOUNT_MISMATCH -> null
+            }
+        }
+        _state.update { it.copy(mutationNotice = notice) }
     }
 
     // ------------------------------------------------------------------ flow plumbing

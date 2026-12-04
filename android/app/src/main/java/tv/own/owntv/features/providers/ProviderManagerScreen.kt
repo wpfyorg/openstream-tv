@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,6 +116,7 @@ fun ProviderManagerScreen(onExit: () -> Unit, modifier: Modifier = Modifier) {
                         ProviderCard(
                             row = row,
                             vm = vm,
+                            notice = state.mutationNotice?.takeIf { it.provider == row.provider },
                             focusRequester = firstFocus.takeIf { row.provider == firstActionable },
                         )
                     }
@@ -161,6 +165,7 @@ fun ProviderManagerScreen(onExit: () -> Unit, modifier: Modifier = Modifier) {
 private fun ProviderCard(
     row: ProviderRow,
     vm: ProviderManagerViewModel,
+    notice: ProviderMutationNotice?,
     focusRequester: FocusRequester?,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 26.mpx)) {
@@ -171,6 +176,18 @@ private fun ProviderCard(
             color = StageColors.Muted,
             modifier = Modifier.padding(top = 4.mpx),
         )
+        if (notice != null) {
+            // Live region: a screen reader announces the refusal where it happened, and the row still
+            // shows the real session/active state the boundary kept.
+            Text(
+                mutationFailureText(notice),
+                style = stageText(15, 600),
+                color = StageColors.Danger,
+                modifier = Modifier
+                    .padding(top = 6.mpx)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         if (row.supported) {
             val focused = remember(focusRequester) {
                 if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
@@ -449,6 +466,16 @@ private fun failureMessage(failure: LoginFailure): String = when (failure) {
     is LoginFailure.Persistence -> stringResource(R.string.ost_providers_error_persist)
     LoginFailure.AccountMismatch -> stringResource(R.string.ost_providers_error_account_mismatch)
     LoginFailure.Expired -> stringResource(R.string.ost_providers_error_expired)
+}
+
+/** The inline text under a provider row whose sign-out or switch the boundary refused. */
+@Composable
+private fun mutationFailureText(notice: ProviderMutationNotice): String = when (notice.failure) {
+    is ProviderMutationFailure.Write -> when (notice.action) {
+        ProviderMutationAction.SIGN_OUT -> stringResource(R.string.ost_providers_error_sign_out_failed)
+        ProviderMutationAction.ACTIVATE -> stringResource(R.string.ost_providers_error_switch_failed)
+    }
+    ProviderMutationFailure.NoSession -> stringResource(R.string.ost_providers_error_switch_no_session)
 }
 
 /** A subscriber choice shows the provider-supplied label, falling back to a masked account id. */

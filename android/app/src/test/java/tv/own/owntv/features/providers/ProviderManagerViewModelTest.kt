@@ -536,6 +536,103 @@ class ProviderManagerViewModelTest {
         assertNull(f.vm.state.value.restoreFailure)
     }
 
+    @Test
+    fun `a refused sign-out keeps the session and surfaces a retryable notice`() = runBlocking {
+        val f = fixture(FakeAdapter(ProviderId.JIOTV))
+        f.manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        f.repository.failWrite = SessionWriteFailure.IO_ERROR
+
+        f.vm.logout(ProviderId.JIOTV)
+
+        assertEquals(
+            ProviderMutationNotice(
+                provider = ProviderId.JIOTV,
+                action = ProviderMutationAction.SIGN_OUT,
+                failure = ProviderMutationFailure.Write(SessionWriteFailure.IO_ERROR),
+            ),
+            f.vm.state.value.mutationNotice,
+        )
+        val row = f.vm.state.value.rows.first { it.provider == ProviderId.JIOTV }
+        assertTrue(row.signedIn)
+        assertTrue(row.active)
+        assertNotNull(f.manager.session(ProviderId.JIOTV))
+        assertEquals(ProviderId.JIOTV, f.repository.stored?.activeProvider)
+
+        f.repository.failWrite = null
+        f.vm.logout(ProviderId.JIOTV)
+
+        assertNull(f.vm.state.value.mutationNotice)
+        assertNull(f.manager.session(ProviderId.JIOTV))
+        assertNull(f.vm.state.value.activeProvider)
+    }
+
+    @Test
+    fun `a refused switch keeps the previous active provider and clears the notice on retry`() = runBlocking {
+        val f = fixture(FakeAdapter(ProviderId.JIOTV), FakeAdapter(ProviderId.FASTWAY))
+        f.manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        f.manager.storeSession(session(ProviderId.FASTWAY))
+        f.repository.failWrite = SessionWriteFailure.IO_ERROR
+
+        f.vm.setActive(ProviderId.FASTWAY)
+
+        assertEquals(
+            ProviderMutationNotice(
+                provider = ProviderId.FASTWAY,
+                action = ProviderMutationAction.ACTIVATE,
+                failure = ProviderMutationFailure.Write(SessionWriteFailure.IO_ERROR),
+            ),
+            f.vm.state.value.mutationNotice,
+        )
+        assertEquals(ProviderId.JIOTV, f.vm.state.value.activeProvider)
+        assertTrue(f.vm.state.value.rows.first { it.provider == ProviderId.JIOTV }.active)
+        assertFalse(f.vm.state.value.rows.first { it.provider == ProviderId.FASTWAY }.active)
+        assertEquals(ProviderId.JIOTV, f.repository.stored?.activeProvider)
+
+        f.repository.failWrite = null
+        f.vm.setActive(ProviderId.FASTWAY)
+
+        assertNull(f.vm.state.value.mutationNotice)
+        assertEquals(ProviderId.FASTWAY, f.vm.state.value.activeProvider)
+        assertEquals(ProviderId.FASTWAY, f.repository.stored?.activeProvider)
+    }
+
+    @Test
+    fun `switching to a provider without a session reports it without switching`() = runBlocking {
+        val f = fixture(FakeAdapter(ProviderId.JIOTV))
+        f.manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        val writesBefore = f.repository.writeCount
+
+        f.vm.setActive(ProviderId.FASTWAY)
+
+        assertEquals(
+            ProviderMutationNotice(
+                provider = ProviderId.FASTWAY,
+                action = ProviderMutationAction.ACTIVATE,
+                failure = ProviderMutationFailure.NoSession,
+            ),
+            f.vm.state.value.mutationNotice,
+        )
+        assertEquals(ProviderId.JIOTV, f.vm.state.value.activeProvider)
+        assertTrue(f.vm.state.value.rows.first { it.provider == ProviderId.JIOTV }.active)
+        assertEquals(writesBefore, f.repository.writeCount)
+    }
+
+    @Test
+    fun `a successful later mutation clears an earlier refused sign-out notice`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.JIOTV)
+        val f = fixture(adapter)
+        f.manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        f.repository.failWrite = SessionWriteFailure.IO_ERROR
+        f.vm.logout(ProviderId.JIOTV)
+        assertNotNull(f.vm.state.value.mutationNotice)
+        f.repository.failWrite = null
+
+        f.vm.setActive(ProviderId.JIOTV)
+
+        assertNull(f.vm.state.value.mutationNotice)
+        assertTrue(f.vm.state.value.rows.first { it.provider == ProviderId.JIOTV }.active)
+    }
+
     // ------------------------------------------------------------------ hints
 
     @Test

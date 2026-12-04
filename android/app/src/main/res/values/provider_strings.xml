@@ -53,4 +53,7 @@
     <string name="ost_providers_error_persist">The provider session could not be saved on this device. Try again.</string>
     <string name="ost_providers_error_account_mismatch">The provider returned a different account than the one selected. Choose the subscriber again.</string>
     <string name="ost_providers_error_expired">This sign-in attempt is no longer current. Start again.</string>
+    <string name="ost_providers_error_sign_out_failed">Sign-out could not be confirmed. Check the provider status.</string>
+    <string name="ost_providers_error_switch_failed">The provider switch could not be confirmed. Check the active provider.</string>
+    <string name="ost_providers_error_switch_no_session">This provider has no saved session on this device. Sign in again.</string>
 </resources>
