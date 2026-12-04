@@ -3,6 +3,7 @@ package tv.own.owntv.providers
 import android.content.Context
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.SecureRandom
 
 /**
@@ -18,13 +19,18 @@ import java.security.SecureRandom
  * already associated it with a different installation.
  *
  * The file is read once, on the first [jioTvDeviceId] / [jioTvPlusAndroidId] access, and written
- * only when a value is missing or unusable. A stored value that is still 16 hex characters is
- * reused verbatim; a corrupt file is repaired without touching a valid sibling value. The ids are
- * credential-adjacent and are never logged or rendered.
+ * only when the file is proven absent or a stored value is missing or unusable. A stored value that
+ * is still 16 hex characters is reused verbatim; a corrupt file is repaired without touching a
+ * valid sibling value. If the file exists but cannot be read, the record is left untouched and the
+ * in-process ids generated for this launch are never persisted, so a transient I/O or permission
+ * failure cannot replace a real installation identity. The ids are credential-adjacent and are
+ * never logged or rendered.
  */
 class ProviderInstallationIds(
     private val file: File,
     private val random: SecureRandom = SecureRandom(),
+    /** The underlying read, injectable so tests can reproduce an I/O or permission failure. */
+    private val readFile: (File) -> String = { it.readText() },
 ) {
 
     private val lock = Any()
@@ -59,7 +65,11 @@ class ProviderInstallationIds(
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
-        val stored = readStored()
+        val read = readStored()
+        val stored = when (read) {
+            is Stored.Present -> read.values
+            Stored.Absent, Stored.Unreadable -> emptyMap()
+        }
         val storedJioTv = stored[KEY_JIO_TV]?.takeIf { isValidId(it) }
         val storedJioTvPlus = stored[KEY_JIO_TV_PLUS]?.takeIf { isValidId(it) }
         val storedAirtel = stored[KEY_AIRTEL]?.takeIf { isValidId(it) }
@@ -73,30 +83,51 @@ class ProviderInstallationIds(
             // hand-edited to repeat one value.
             jioTvPlusId = newId()
         }
-        if (
-            storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
-            storedAirtel == null || storedVzy == null
-        ) {
+        // Only a proven-absent file or a readable-but-malformed record is repaired. A read that
+        // failed for any other reason may be transient (or the file merely unreadable right now),
+        // so the existing record is left untouched and these in-memory ids serve this launch only.
+        val repair = when (read) {
+            Stored.Absent -> true
+            Stored.Unreadable -> false
+            is Stored.Present ->
+                storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
+                    storedAirtel == null || storedVzy == null
+        }
+        if (repair) {
             writeStored()
         }
     }
 
-    private fun readStored(): Map<String, String> {
+    private fun readStored(): Stored {
         val text = try {
-            file.readText()
+            // Files.notExists is true only when absence is proven; a permission or path-resolution
+            // failure is "unknown" (false) and falls through to the read, so an unreadable record
+            // can never be mistaken for a fresh install and overwritten.
+            if (Files.notExists(file.toPath())) return Stored.Absent
+            readFile(file)
         } catch (_: IOException) {
-            return emptyMap()
+            return Stored.Unreadable
         } catch (_: SecurityException) {
-            return emptyMap()
+            return Stored.Unreadable
         }
-        return buildMap {
-            text.lineSequence().forEach { line ->
-                val separator = line.indexOf('=')
-                if (separator > 0) {
-                    put(line.substring(0, separator), line.substring(separator + 1).trim())
+        return Stored.Present(
+            buildMap {
+                text.lineSequence().forEach { line ->
+                    val separator = line.indexOf('=')
+                    if (separator > 0) {
+                        put(line.substring(0, separator), line.substring(separator + 1).trim())
+                    }
                 }
-            }
-        }
+            },
+        )
+    }
+
+    private sealed interface Stored {
+        data class Present(val values: Map<String, String>) : Stored
+
+        data object Absent : Stored
+
+        data object Unreadable : Stored
     }
 
     private fun writeStored() {
@@ -106,19 +137,27 @@ class ProviderInstallationIds(
             append(KEY_AIRTEL).append('=').append(airtelId).append('\n')
             append(KEY_VZY).append('=').append(vzyId).append('\n')
         }
+        val temp = File(file.parentFile, file.name + TEMP_SUFFIX)
         try {
             file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, file.name + TEMP_SUFFIX)
             temp.writeText(text)
             if (!temp.renameTo(file)) {
                 file.writeText(text)
-                temp.delete()
             }
         } catch (_: IOException) {
             // A read-only data directory leaves the in-process ids usable for this launch; the next
             // launch simply generates a new pair rather than crashing the Provider Manager.
         } catch (_: SecurityException) {
             // Same as above: storage being unavailable must not take the app down.
+        } finally {
+            // A failed write or rename must not leave a stale temp file beside the record. Cleanup
+            // is best effort: a denied stat/delete must not escape after the write failure was
+            // already handled, or it would take startup down late.
+            try {
+                if (temp.exists()) temp.delete()
+            } catch (_: SecurityException) {
+                // Leave the stale temp file behind rather than crash.
+            }
         }
     }
 

@@ -4,11 +4,9 @@ import java.io.File
 import java.security.SecureRandom
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -85,11 +83,6 @@ class EncryptedProviderSessionRepositoryTest {
             ProviderId.FASTWAY to session(ProviderId.FASTWAY, token = "fastway-secret"),
         ),
     )
-
-    @After
-    fun restorePermissions() {
-        temporaryFolder.root.walkTopDown().forEach { it.setWritable(true, false) }
-    }
 
     @Test
     fun `a written snapshot reads back unchanged`() {
@@ -306,16 +299,18 @@ class EncryptedProviderSessionRepositoryTest {
     fun `a failed filesystem write leaves the previous store intact`() {
         val directory = temporaryFolder.newFolder()
         val file = File(directory, "provider_sessions.bin")
-        repository(file).write(snapshot())
-        try {
-            assumeTrue(directory.setWritable(false, false))
+        val before = repository(file).write(snapshot())
+        assertEquals(ProviderSessionWrite.Written, before)
+        val stored = file.readBytes()
+        // A directory occupying the temp path makes the atomic write fail with an I/O error on
+        // every JVM, including a privileged one where a read-only directory would still be
+        // writable. The real store is untouched by the failure.
+        assertTrue(File(directory, "${file.name}.tmp").mkdirs())
 
-            val result = repository(file).write(snapshot(active = ProviderId.FASTWAY))
+        val result = repository(file).write(snapshot(active = ProviderId.FASTWAY))
 
-            assertEquals(ProviderSessionWrite.Failed(SessionWriteFailure.IO_ERROR), result)
-        } finally {
-            directory.setWritable(true, false)
-        }
+        assertEquals(ProviderSessionWrite.Failed(SessionWriteFailure.IO_ERROR), result)
+        assertTrue(stored.contentEquals(file.readBytes()))
         assertEquals(snapshot(), (repository(file).read() as ProviderSessionRead.Loaded).snapshot)
         assertEquals(listOf(file), directory.listFiles()?.toList())
     }

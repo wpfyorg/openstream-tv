@@ -1,8 +1,11 @@
 package tv.own.owntv.providers
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.security.SecureRandom
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,6 +138,58 @@ class ProviderInstallationIdsTest {
             ProviderInstallationIds(file).jioTvDeviceId(),
             ProviderInstallationIds(file).jioTvPlusAndroidId(),
         )
+    }
+
+    @Test
+    fun `an existing record is not replaced when reading it fails with an IOException`() {
+        val file = newFile()
+        requireNotNull(file.parentFile).mkdirs()
+        val original =
+            "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n" +
+                "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n" +
+                "${ProviderInstallationIds.KEY_AIRTEL}=0011223344556677\n" +
+                "${ProviderInstallationIds.KEY_VZY}=8899aabbccddeeff\n"
+        file.writeText(original)
+
+        val ids = ProviderInstallationIds(file, SecureRandom()) { throw IOException("transient read failure") }
+
+        assertTrue(hex.matches(ids.jioTvDeviceId()))
+        assertTrue(hex.matches(ids.jioTvPlusAndroidId()))
+        assertTrue(hex.matches(ids.airtelDeviceId()))
+        assertTrue(ids.vzyDeviceId().matches(Regex("^ATV_[0-9a-f]{16}$")))
+        // The record that could not be read is left exactly as it was, and no repair is attempted.
+        assertEquals(original, file.readText())
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+    }
+
+    @Test
+    fun `an existing record is not replaced when reading it fails with a permission error`() {
+        val file = newFile()
+        requireNotNull(file.parentFile).mkdirs()
+        val original =
+            "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n" +
+                "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n"
+        file.writeText(original)
+
+        val ids = ProviderInstallationIds(file, SecureRandom()) { throw SecurityException("permission denied") }
+
+        assertTrue(hex.matches(ids.jioTvDeviceId()))
+        assertEquals(original, file.readText())
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+    }
+
+    @Test
+    fun `an empty readable record is repaired`() {
+        val file = newFile()
+        requireNotNull(file.parentFile).mkdirs()
+        file.writeText("")
+
+        val ids = ProviderInstallationIds(file)
+
+        val jioTv = ids.jioTvDeviceId()
+        assertTrue(hex.matches(jioTv))
+        assertTrue(file.length() > 0)
+        assertEquals(jioTv, ProviderInstallationIds(file).jioTvDeviceId())
     }
 
     @Test

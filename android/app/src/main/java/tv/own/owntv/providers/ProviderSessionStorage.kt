@@ -1,5 +1,7 @@
 package tv.own.owntv.providers
 
+import java.util.Collections
+
 /**
  * The whole persisted session state in one value: every provider's session, plus which one is
  * active. Keeping the active pointer in the same persisted unit is what makes "which provider am
@@ -10,14 +12,43 @@ package tv.own.owntv.providers
  * - the active provider, when set, always has a session;
  * - every session is stored under its own provider.
  */
-data class ProviderSessionSnapshot(
+class ProviderSessionSnapshot(
     val activeProvider: ProviderId? = null,
-    val sessions: Map<ProviderId, ProviderSession> = emptyMap(),
+    sessions: Map<ProviderId, ProviderSession> = emptyMap(),
 ) {
+    /**
+     * A defensive, genuinely unmodifiable copy taken before validation: a caller that keeps and
+     * later mutates the map it passed in cannot break the "active provider has a session" /
+     * "session belongs to its key" invariants, even if it downcasts this read-only view.
+     * LinkedHashMap keeps the former data class's insertion order.
+     */
+    val sessions: Map<ProviderId, ProviderSession> =
+        Collections.unmodifiableMap(LinkedHashMap(sessions))
+
     init {
-        require(activeProvider == null || sessions.containsKey(activeProvider))
-        sessions.forEach { (id, session) -> require(session.provider == id) }
+        require(activeProvider == null || this.sessions.containsKey(activeProvider))
+        this.sessions.forEach { (id, session) -> require(session.provider == id) }
     }
+
+    /** The same copy contract as the former data class, preserving existing call sites. */
+    fun copy(
+        activeProvider: ProviderId? = this.activeProvider,
+        sessions: Map<ProviderId, ProviderSession> = this.sessions,
+    ): ProviderSessionSnapshot = ProviderSessionSnapshot(activeProvider, sessions)
+
+    operator fun component1(): ProviderId? = activeProvider
+
+    operator fun component2(): Map<ProviderId, ProviderSession> = sessions
+
+    override fun equals(other: Any?): Boolean =
+        other is ProviderSessionSnapshot &&
+            other.activeProvider == activeProvider &&
+            other.sessions == sessions
+
+    override fun hashCode(): Int = 31 * (activeProvider?.hashCode() ?: 0) + sessions.hashCode()
+
+    override fun toString(): String =
+        "ProviderSessionSnapshot(activeProvider=$activeProvider, sessions=$sessions)"
 }
 
 enum class SessionReadFailure {

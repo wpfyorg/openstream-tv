@@ -1048,6 +1048,7 @@
 1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	sessions
 1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	version
 1	file-path	app/src/main/java/tv/own/owntv/providers/ProviderSessionManager.kt	provider_sessions.bin
+1	technical	app/src/main/java/tv/own/owntv/providers/ProviderSessionStorage.kt	ProviderSessionSnapshot(activeProvider=$activeProvider, sessions=$sessions)
 1	technical	app/src/main/java/tv/own/owntv/providers/SessionCipher.kt	AES/GCM/NoPadding
 1	empty	app/src/main/java/tv/own/owntv/providers/fastway/FastwayAdapter.kt	\0
 1	json	app/src/main/java/tv/own/owntv/providers/fastway/FastwayAdapter.kt	api_version

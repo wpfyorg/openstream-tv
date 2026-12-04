@@ -133,4 +133,42 @@ class ProviderSessionTest {
         } catch (expected: IllegalArgumentException) {
         }
     }
+
+    @Test
+    fun `a snapshot copies its sessions so later caller mutation cannot break the invariants`() {
+        val sessions = mutableMapOf<ProviderId, ProviderSession>(
+            ProviderId.JIOTV to ProviderSession(ProviderId.JIOTV, ProviderCredentials.empty()),
+        )
+        val snapshot = ProviderSessionSnapshot(activeProvider = ProviderId.JIOTV, sessions = sessions)
+
+        sessions.clear()
+
+        assertEquals(ProviderId.JIOTV, snapshot.activeProvider)
+        assertTrue(snapshot.sessions.containsKey(ProviderId.JIOTV))
+        assertEquals(ProviderId.JIOTV, snapshot.sessions.getValue(ProviderId.JIOTV).provider)
+    }
+
+    @Test(expected = UnsupportedOperationException::class)
+    @Suppress("UNCHECKED_CAST")
+    fun `a snapshot sessions map rejects mutation through a downcast`() {
+        val snapshot = ProviderSessionSnapshot(
+            activeProvider = ProviderId.JIOTV,
+            sessions = mutableMapOf(
+                ProviderId.JIOTV to ProviderSession(ProviderId.JIOTV, ProviderCredentials.empty()),
+            ),
+        )
+
+        (snapshot.sessions as MutableMap<ProviderId, ProviderSession>).clear()
+    }
+
+    @Test
+    fun `copy preserves the snapshot contract and equality`() {
+        val snapshot = ProviderSessionSnapshot(
+            activeProvider = ProviderId.JIOTV,
+            sessions = mapOf(ProviderId.JIOTV to ProviderSession(ProviderId.JIOTV, ProviderCredentials.empty())),
+        )
+
+        assertEquals(snapshot, snapshot.copy(activeProvider = ProviderId.JIOTV))
+        assertEquals(snapshot, ProviderSessionSnapshot(snapshot.activeProvider, snapshot.sessions))
+    }
 }
