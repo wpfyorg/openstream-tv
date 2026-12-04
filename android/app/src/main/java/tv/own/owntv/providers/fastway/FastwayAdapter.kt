@@ -159,7 +159,8 @@ class FastwayAdapter(
             }
         }
         val rows: JSONArray = envelope.optJSONArray(RESPONSE_OBJECT) ?: JSONArray()
-        val token = rows.optJSONObject(0)?.optString(ACCESS_TOKEN).orEmpty()
+        val token = rows.optJSONObject(0)?.opt(ACCESS_TOKEN) as? String
+            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         if (token.isEmpty()) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }

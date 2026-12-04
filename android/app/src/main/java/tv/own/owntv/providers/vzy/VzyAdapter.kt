@@ -103,7 +103,7 @@ class VzyAdapter(
         }
         val result = json.optJSONObject(KEY_RESULT)
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
-        val ks = result.optString(KEY_KS)
+        val ks = (result.opt(KEY_KS) as? String).orEmpty()
         if (ks.isEmpty()) {
             // A 200 without a KS is how the endpoint says no anonymous session was issued.
             return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)

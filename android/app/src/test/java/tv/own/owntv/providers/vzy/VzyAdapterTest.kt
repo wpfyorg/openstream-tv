@@ -246,6 +246,18 @@ class VzyAdapterTest {
     }
 
     @Test
+    fun `a null or non string KS is rejected`() = runBlocking {
+        for (ks in listOf("null", "42", "{}", "[]")) {
+            provider.reply(200, bootstrapBody())
+            provider.reply(200, """{"result":{"ks":$ks}}""")
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED),
+                adapter().signInAnonymously(),
+            )
+        }
+    }
+
+    @Test
     fun `a provider session that already expired is rejected`() = runBlocking {
         provider.reply(200, bootstrapBody())
         provider.reply(200, loginBody(expiry = (now / 1000L) - 60L))

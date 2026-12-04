@@ -455,14 +455,20 @@ internal object AirtelProtocol {
         if (status !in 200..299) return null
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         if (!root.optBoolean("success", false)) return null
-        val uid = root.optString("uid")
-        val token = root.optString("token")
+        // uid may be a provider numeric identifier; credentials must be JSON strings.
+        val uidValue = root.opt("uid")
+        val uid = when (uidValue) {
+            is String -> uidValue
+            is Number -> uidValue.toString()
+            else -> return null
+        }
+        val token = (root.opt("token") as? String).orEmpty()
         if (uid.isEmpty() || token.isEmpty()) return null
         val config = root.optJSONObject("userConfig") ?: root.optJSONObject("userconfig")
         return AirtelCredentials(
             uid = uid,
             token = token,
-            authToken = root.optString("authToken"),
+            authToken = (root.opt("authToken") as? String).orEmpty(),
             // The submitted number is authoritative; the middleware does not always echo it.
             msisdn = msisdn,
             properties = config?.let(::flattenProperties) ?: emptyMap(),

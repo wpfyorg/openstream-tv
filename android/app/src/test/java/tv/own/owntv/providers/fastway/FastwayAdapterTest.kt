@@ -142,12 +142,13 @@ class FastwayAdapterTest {
 
     @Test
     fun `successful status without an access token is a provider failure`() = runBlocking {
-        val http = ScriptedHttp { response(200, """{"status_code":200,"response_object":[]}""") }
-
-        assertEquals(
-            ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
-            adapter(http).signInWithPassword("fastuser", "secret-pass"),
-        )
+        for (row in listOf("{}", "{\"access_token\":null}", "{\"access_token\":[]}", "{\"access_token\":42}")) {
+            val http = ScriptedHttp { response(200, """{"status_code":200,"response_object":[$row]}""") }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(http).signInWithPassword("fastuser", "secret-pass"),
+            )
+        }
     }
 
     @Test

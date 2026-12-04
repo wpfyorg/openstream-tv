@@ -122,6 +122,17 @@ class AirtelXstreamAdapter(
                                 credentials.toProviderSession(challenge.device, clock()),
                             )
                         }
+                        // A definitive primary auth rejection must not spend the OTP again on v5.
+                        // Keep that response as the user-visible result.
+                        if (path == AirtelProtocol.LOGIN_PATHS.first() && outcome.status in 401..403) {
+                            challenge.consume()
+                            return ProviderLoginResult.Failed(loginFailure(outcome.status))
+                        }
+                        // v8 is known to lack service on some accounts; retain the v5 compatibility
+                        // retry only for missing/unavailable primary routes.
+                        if (path == AirtelProtocol.LOGIN_PATHS.first() && outcome.status !in setOf(404, 503)) {
+                            return ProviderLoginResult.Failed(loginFailure(outcome.status))
+                        }
                         // The legacy path answers an empty 404 when it has nothing to say; the
                         // primary path's rejection is the one worth reporting then.
                         if (rejection == null || outcome.status != 404) {

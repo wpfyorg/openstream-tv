@@ -308,7 +308,7 @@ class AirtelXstreamAdapterTest {
     }
 
     @Test
-    fun `verify otp keeps the v8 rejection when the legacy path is an empty miss`() = runBlocking {
+    fun `verify otp keeps the v8 rejection without replaying after 403`() = runBlocking {
         val fake = FakeMiddleware { chain ->
             when (chain.request().url.encodedPath) {
                 AirtelProtocol.PATH_GENERATE_OTP ->
@@ -328,7 +328,22 @@ class AirtelXstreamAdapterTest {
             ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED),
             airtel.verifyOtp(continuation, "000000"),
         )
-        assertEquals(2, fake.requests.count { it.url.encodedPath.endsWith("/user/login") })
+        assertEquals(1, fake.requests.count { it.url.encodedPath.endsWith("/user/login") })
+    }
+
+    @Test
+    fun `verify otp does not replay a definitive v8 auth rejection`() = runBlocking {
+        val fake = FakeMiddleware { chain ->
+            when (chain.request().url.encodedPath) {
+                AirtelProtocol.PATH_GENERATE_OTP -> respond(chain.request(), 200, """{"success":true}""")
+                "/v8/user/login" -> respond(chain.request(), 403, """{"success":false}""")
+                else -> respond(chain.request(), 200, """{"success":true,"uid":"u","token":"t"}""")
+            }
+        }
+        val airtel = adapter(fake)
+        val continuation = continuationOf(airtel.requestOtp("9999999999"))
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED), airtel.verifyOtp(continuation, "123456"))
+        assertEquals(1, fake.requests.count { it.url.encodedPath.endsWith("/user/login") })
     }
 
     @Test
@@ -387,7 +402,7 @@ class AirtelXstreamAdapterTest {
                 else -> if (accepted) {
                     respond(chain.request(), 200, """{"success":true,"uid":"uid-1","token":"token-1"}""")
                 } else {
-                    respond(chain.request(), 403, """{"success":false}""")
+                    respond(chain.request(), 400, """{"success":false}""")
                 }
             }
         }
@@ -539,6 +554,14 @@ class AirtelXstreamAdapterTest {
                 "+919999999999",
             ),
         )
+    }
+
+    @Test
+    fun `login credentials reject null and non string tokens but keep numeric uid`() {
+        assertNull(AirtelProtocol.parseLoginSuccess(200, """{"success":true,"uid":null,"token":"t"}""", "+919999999999"))
+        assertNull(AirtelProtocol.parseLoginSuccess(200, """{"success":true,"uid":"u","token":{}}""", "+919999999999"))
+        assertNull(AirtelProtocol.parseLoginSuccess(200, """{"success":true,"uid":"u","token":"t","authToken":[]}""", "+919999999999")?.authToken?.takeIf { it.isNotEmpty() })
+        assertEquals("42", AirtelProtocol.parseLoginSuccess(200, """{"success":true,"uid":42,"token":"t"}""", "+919999999999")?.uid)
     }
 
     @Test
