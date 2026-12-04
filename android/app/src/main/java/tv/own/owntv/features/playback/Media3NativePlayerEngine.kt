@@ -107,14 +107,11 @@ internal class Media3NativePlayerEngine(
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) return
-                // Media3 pauses the stream itself when the audio route becomes noisy (headphones
-                // unplugged). That pause is invisible to the controller unless it is forwarded here,
-                // which would leave the panel saying PLAYING and make the next Play/Pause press
-                // pause again. A pause this engine or the user requested arrives as USER_REQUEST
-                // and is deliberately not forwarded: the controller already knows about it. Audio
-                // focus pauses are not forwarded either, because Media3 resumes those itself when
-                // focus returns.
-                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) return
+                // Media3 clears playWhenReady after a noisy route or permanent audio focus loss.
+                // Transient focus loss suppresses playback separately and Media3 resumes it.
+                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY &&
+                    reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) return
                 eventSink?.invoke(NativePlayerEvent.PausedExternally)
             }
 
