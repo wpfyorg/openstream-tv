@@ -99,7 +99,8 @@ internal fun nextProgramme(programmes: List<ProviderProgramme>, after: Long): Pr
  * Earlier/Later, or any preferred time that no longer overlaps the window, must not pull an
  * off-screen programme back into the highlight or snap the window back to it: the cursor anchors to
  * the first programme starting at or after [preferred] inside the window, then the last one ending
- * before it, then the first in the window.
+ * before it, then the first in the window. When nothing overlaps the window the result is null, so
+ * the footer shows its select prompt instead of a programme the lane never drew.
  */
 internal fun cursorProgramme(
     programmes: List<ProviderProgramme>,
@@ -114,7 +115,7 @@ internal fun cursorProgramme(
         ?.let { return it }
     programmes.lastOrNull { overlapsWindow(it, windowStart, windowEnd) && it.endMillis <= preferred }
         ?.let { return it }
-    return programmes.firstOrNull { overlapsWindow(it, windowStart, windowEnd) } ?: programmes.firstOrNull()
+    return programmes.firstOrNull { overlapsWindow(it, windowStart, windowEnd) }
 }
 
 /**

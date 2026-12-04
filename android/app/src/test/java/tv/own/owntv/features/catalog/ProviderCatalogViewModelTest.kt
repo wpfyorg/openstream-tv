@@ -2,8 +2,11 @@ package tv.own.owntv.features.catalog
 
 import java.time.LocalDate
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,13 +31,35 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
 
 /**
  * Delayed-result and generation tests for the catalogue owner. The sources here suspend through
- * `suspendCoroutine`, which deliberately does not observe cancellation: completing one after a
- * switch/logout/supersession exercises the view model's generation checks rather than the easy
- * cancellation path.
+ * `suspendCoroutineUninterceptedOrReturn`, which deliberately does not observe cancellation and
+ * whose result is not dispatched: completing one after a switch/logout/supersession exercises the
+ * view model's generation checks rather than the easy cancellation path, on the very thread that
+ * completes it.
  */
 class ProviderCatalogViewModelTest {
 
     private val today = LocalDate.of(2026, 12, 4)
+
+    /**
+     * A dispatcher that only runs queued work when the test drains it. The view model's state
+     * collector is parked behind it, so a session switch can be committed in the manager while the
+     * collector still shows the previous generation — the window a delayed result must not publish
+     * into.
+     */
+    private class GatedDispatcher : CoroutineDispatcher() {
+        private val tasks = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            tasks.addLast(block)
+        }
+
+        fun drain() {
+            while (true) {
+                val task = tasks.removeFirstOrNull() ?: return
+                task.run()
+            }
+        }
+    }
 
     private class FakeRepository : ProviderSessionRepository {
         private var stored: ProviderSessionSnapshot? = null
@@ -59,14 +84,18 @@ class ProviderCatalogViewModelTest {
         val guideRequests = mutableListOf<GuideRequest>()
 
         override suspend fun channels(session: ProviderSession): List<ProviderChannel> =
-            suspendCoroutine { channelRequests += it }
+            suspendCoroutineUninterceptedOrReturn { continuation ->
+                channelRequests += continuation
+                COROUTINE_SUSPENDED
+            }
 
         override suspend fun guide(
             session: ProviderSession,
             channels: List<ProviderChannel>,
             day: LocalDate,
-        ): List<ProviderProgramme>? = suspendCoroutine {
-            guideRequests += GuideRequest(it, channels, day)
+        ): List<ProviderProgramme>? = suspendCoroutineUninterceptedOrReturn { continuation ->
+            guideRequests += GuideRequest(continuation, channels, day)
+            COROUTINE_SUSPENDED
         }
 
         fun completeChannels(index: Int, channels: List<ProviderChannel>) {
@@ -466,6 +495,154 @@ class ProviderCatalogViewModelTest {
                 viewModel.state.value.guideLoad == CatalogLoad.READY
             }
             assertTrue(viewModel.state.value.programmes.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `old channel result cannot publish before the collector sees the switch`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        manager.storeSession(session(ProviderId.FASTWAY))
+        val old = ControlledSource(ProviderId.JIOTV_PLUS)
+        val next = ControlledSource(ProviderId.FASTWAY)
+        val gate = GatedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + gate)
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(old, next),
+                today = { today },
+                scope = scope,
+            )
+            gate.drain()
+            assertEquals(1, old.channelRequests.size)
+
+            // The switch commits in the manager, but the collector update is still parked behind
+            // the gate: the view model still shows the old provider and revision.
+            manager.switchActive(ProviderId.FASTWAY)
+            assertEquals(ProviderId.JIOTV_PLUS, viewModel.state.value.activeProvider)
+
+            // The old source answers on this thread, before any collector has run.
+            old.completeChannels(0, listOf(channel("ex_old")))
+            assertTrue(viewModel.state.value.channels.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.channelsLoad)
+
+            gate.drain()
+            assertEquals(ProviderId.FASTWAY, viewModel.state.value.activeProvider)
+            assertEquals(1, next.channelRequests.size)
+            assertTrue(viewModel.state.value.channels.isEmpty())
+
+            next.completeChannels(0, listOf(channel("fw_new")))
+            assertEquals(listOf("fw_new"), viewModel.state.value.channels.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `old guide result cannot publish before the collector sees the switch`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        manager.storeSession(session(ProviderId.FASTWAY))
+        val old = ControlledSource(ProviderId.JIOTV_PLUS)
+        val next = ControlledSource(ProviderId.FASTWAY)
+        val gate = GatedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + gate)
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(old, next),
+                today = { today },
+                scope = scope,
+            )
+            gate.drain()
+            old.completeChannels(0, listOf(channel("ex_1")))
+            assertEquals(CatalogLoad.READY, viewModel.state.value.channelsLoad)
+
+            viewModel.loadGuide(listOf("ex_1"))
+            gate.drain()
+            assertEquals(1, old.guideRequests.size)
+
+            manager.switchActive(ProviderId.FASTWAY)
+            assertEquals(ProviderId.JIOTV_PLUS, viewModel.state.value.activeProvider)
+
+            // The old guide answers on this thread, before any collector has run.
+            old.completeGuide(0, listOf(programme("ex_1", "stale", 1_000)))
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+
+            gate.drain()
+            assertEquals(ProviderId.FASTWAY, viewModel.state.value.activeProvider)
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.IDLE, viewModel.state.value.guideLoad)
+            assertEquals(1, next.channelRequests.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `guide scrolling retains overlapping programmes until the window is replaced`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV_PLUS), makeActive = true)
+        val source = ControlledSource(ProviderId.JIOTV_PLUS)
+        val scope = newScope()
+        try {
+            val viewModel = ProviderCatalogViewModel(
+                manager = manager,
+                sources = listOf(source),
+                today = { today },
+                scope = scope,
+            )
+            awaitUntil("catalogue read did not start") { source.channelRequests.size == 1 }
+            source.completeChannels(0, listOf(channel("ex_1"), channel("ex_2"), channel("ex_3")))
+            awaitUntil("catalogue was not published") {
+                viewModel.state.value.channelsLoad == CatalogLoad.READY
+            }
+
+            viewModel.loadGuide(listOf("ex_1", "ex_2"))
+            awaitUntil("first guide window did not start") { source.guideRequests.size == 1 }
+            source.completeGuide(
+                0,
+                listOf(programme("ex_1", "one", 1_000), programme("ex_2", "two", 1_000)),
+            )
+            awaitUntil("first guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+
+            // A scrolling window that overlaps keeps the overlapping programmes on screen while its
+            // replacement read is pending; the channel that left the window is dropped.
+            viewModel.loadGuide(listOf("ex_2", "ex_3"))
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(listOf("two"), viewModel.state.value.programmes.map { it.title })
+
+            awaitUntil("replacement guide window did not start") { source.guideRequests.size == 2 }
+            source.completeGuide(
+                1,
+                listOf(programme("ex_2", "two-fresh", 2_000), programme("ex_3", "three", 2_000)),
+            )
+            awaitUntil("replacement guide window was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+            assertEquals(listOf("two-fresh", "three"), viewModel.state.value.programmes.map { it.title })
+
+            // A day change resets the guide to nothing instead of retaining it.
+            viewModel.selectDay(today.plusDays(1))
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.LOADING, viewModel.state.value.guideLoad)
+            assertEquals(today.plusDays(1), source.guideRequests.last().day)
+
+            source.completeGuide(2, listOf(programme("ex_2", "tomorrow", 3_000)))
+            awaitUntil("new day guide was not published") {
+                viewModel.state.value.guideLoad == CatalogLoad.READY
+            }
+
+            // A catalogue retry resets it too.
+            viewModel.retryCatalog()
+            assertTrue(viewModel.state.value.programmes.isEmpty())
+            assertEquals(CatalogLoad.IDLE, viewModel.state.value.guideLoad)
         } finally {
             scope.cancel()
         }

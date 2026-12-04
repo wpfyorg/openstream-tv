@@ -28,14 +28,21 @@ private const val MAX_GUIDE_CHANNEL_IDS = 32
  * atomic [ProviderSessionManager.activeProviderSession] snapshot. Every request carries the active
  * provider/revision and a local request generation, so a result is applied only if the session,
  * day and channel window it was started for are still current. Cancelling the previous job is the
- * fast path; the generation checks are the correctness path for a source that ignores cancellation
- * (or answers after a conflated A -> B -> A switch, where the provider id ends up unchanged).
+ * fast path; the request-id checks are the fast correctness path for a source that ignores
+ * cancellation. The authoritative check is [ProviderSessionManager.publishIfActiveSession]: a
+ * result is published while holding the manager's lock, so a session that was committed after the
+ * request started can never observe it — not even in the window before this view model's state
+ * collector has caught up with the newer generation (or after a conflated A -> B -> A switch,
+ * where the provider id ends up unchanged but the revision does not).
  *
  * A switch, reauthentication or logout clears channels, programmes, the selected day and pending
  * work. A guide read is idempotent for the same revision, day and channel ids; [retryGuide] is the
- * explicit way to repeat it. A null guide means the provider has no guide support and publishes
- * [CatalogLoad.UNAVAILABLE]; an empty list is a real empty schedule and publishes
- * [CatalogLoad.READY].
+ * explicit way to repeat it. While the guide scrolls, a replacement window in the same revision
+ * and day retains the programmes of the overlapping channels until the replacement result (or a
+ * failure) lands; [selectDay] and [retryCatalog] reset the guide to nothing. A null guide means
+ * the provider has no guide support and publishes [CatalogLoad.UNAVAILABLE]; an empty list is a
+ * real empty schedule and publishes [CatalogLoad.READY] — the Compose layer tells a pending
+ * window from an empty one through [CatalogLoad.LOADING].
  */
 internal class ProviderCatalogViewModel(
     private val manager: ProviderSessionManager,
@@ -218,14 +225,19 @@ internal class ProviderCatalogViewModel(
         channelsJob = work.launch {
             val snapshot = manager.activeProviderSession()
             if (snapshot == null) {
-                if (isCurrent(provider, revision)) {
-                    updateCurrent(provider, revision) {
-                        it.copy(
-                            channels = emptyList(),
-                            programmes = emptyList(),
-                            channelsLoad = CatalogLoad.UNAVAILABLE,
-                            guideLoad = CatalogLoad.UNAVAILABLE,
-                        )
+                // The manager no longer has this active session; its collector will publish the
+                // replacement state. The guarded update only does anything for the degenerate
+                // case where the provider/revision are still nominally current.
+                manager.publishIfActiveSession(provider, revision) {
+                    if (requestId == channelsRequestId) {
+                        updateCurrent(provider, revision) {
+                            it.copy(
+                                channels = emptyList(),
+                                programmes = emptyList(),
+                                channelsLoad = CatalogLoad.UNAVAILABLE,
+                                guideLoad = CatalogLoad.UNAVAILABLE,
+                            )
+                        }
                     }
                 }
                 return@launch
@@ -236,12 +248,14 @@ internal class ProviderCatalogViewModel(
 
             val source = sourceByProvider[provider]
             if (source == null) {
-                if (isCurrent(provider, revision)) {
-                    updateCurrent(provider, revision) {
-                        it.copy(
-                            channelsLoad = CatalogLoad.UNAVAILABLE,
-                            guideLoad = CatalogLoad.UNAVAILABLE,
-                        )
+                manager.publishIfActiveSession(provider, revision) {
+                    if (requestId == channelsRequestId) {
+                        updateCurrent(provider, revision) {
+                            it.copy(
+                                channelsLoad = CatalogLoad.UNAVAILABLE,
+                                guideLoad = CatalogLoad.UNAVAILABLE,
+                            )
+                        }
                     }
                 }
                 return@launch
@@ -255,22 +269,26 @@ internal class ProviderCatalogViewModel(
                 null
             }
 
-            if (requestId != channelsRequestId || !isCurrent(provider, revision)) return@launch
-            updateCurrent(provider, revision) { state ->
-                if (channels == null) {
-                    state.copy(
-                        channels = emptyList(),
-                        programmes = emptyList(),
-                        channelsLoad = CatalogLoad.FAILED,
-                        guideLoad = CatalogLoad.IDLE,
-                    )
-                } else {
-                    state.copy(
-                        channels = channels,
-                        programmes = emptyList(),
-                        channelsLoad = CatalogLoad.READY,
-                        guideLoad = CatalogLoad.IDLE,
-                    )
+            // Publish under the manager's lock so a switch/logout/reauthentication committed while
+            // the read was in flight (or before this view model's collector ran) cannot receive it.
+            manager.publishIfActiveSession(provider, revision) {
+                if (requestId != channelsRequestId) return@publishIfActiveSession
+                updateCurrent(provider, revision) { state ->
+                    if (channels == null) {
+                        state.copy(
+                            channels = emptyList(),
+                            programmes = emptyList(),
+                            channelsLoad = CatalogLoad.FAILED,
+                            guideLoad = CatalogLoad.IDLE,
+                        )
+                    } else {
+                        state.copy(
+                            channels = channels,
+                            programmes = emptyList(),
+                            channelsLoad = CatalogLoad.READY,
+                            guideLoad = CatalogLoad.IDLE,
+                        )
+                    }
                 }
             }
         }
@@ -289,8 +307,17 @@ internal class ProviderCatalogViewModel(
         guideJob?.cancel()
         guideKey = key
         requestedGuideIds = channelIds
-        updateCurrent(provider, revision) {
-            it.copy(programmes = emptyList(), guideLoad = CatalogLoad.LOADING)
+        val requested = channelIds.toSet()
+        updateCurrent(provider, revision) { state ->
+            // Scrolling keeps the overlapping part of the window on screen while its replacement
+            // read is pending; the result replaces all of it. A different day (or generation)
+            // starts from nothing, and the Compose layer tells pending from empty by LOADING.
+            val retained = if (state.day == day) {
+                state.programmes.filter { it.channelId in requested }
+            } else {
+                emptyList()
+            }
+            state.copy(programmes = retained, guideLoad = CatalogLoad.LOADING)
         }
 
         val source = sourceByProvider[provider]
@@ -298,7 +325,6 @@ internal class ProviderCatalogViewModel(
             updateCurrent(provider, revision) { it.copy(guideLoad = CatalogLoad.UNAVAILABLE) }
             return
         }
-        val requested = channelIds.toSet()
         val channels = _state.value.channels.filter { it.id in requested }
         if (channels.isEmpty()) {
             updateCurrent(provider, revision) { it.copy(guideLoad = CatalogLoad.IDLE) }
@@ -308,9 +334,14 @@ internal class ProviderCatalogViewModel(
         guideJob = work.launch {
             val snapshot = manager.activeProviderSession()
             if (snapshot == null || snapshot.provider != provider || snapshot.revision != revision) {
-                if (snapshot == null && isCurrentGuide(requestId, provider, key)) {
-                    updateCurrent(provider, revision) {
-                        it.copy(programmes = emptyList(), guideLoad = CatalogLoad.UNAVAILABLE)
+                if (snapshot == null) {
+                    // The manager no longer has this active session; its collector owns the reset.
+                    manager.publishIfActiveSession(provider, revision) {
+                        if (isCurrentGuide(requestId, provider, key)) {
+                            updateCurrent(provider, revision) {
+                                it.copy(programmes = emptyList(), guideLoad = CatalogLoad.UNAVAILABLE)
+                            }
+                        }
                     }
                 }
                 return@launch
@@ -324,36 +355,38 @@ internal class ProviderCatalogViewModel(
                 GuideOutcome.Failed
             }
 
-            if (requestId != guideRequestId || !isCurrentGuide(requestId, provider, key)) {
-                return@launch
-            }
-            updateCurrent(provider, revision) { state ->
-                when (outcome) {
-                    GuideOutcome.Failed -> state.copy(
-                        programmes = emptyList(),
-                        guideLoad = CatalogLoad.FAILED,
-                    )
-                    is GuideOutcome.Answer -> {
-                        val programmes = outcome.programmes
-                        if (programmes == null) {
-                            state.copy(
-                                programmes = emptyList(),
-                                guideLoad = CatalogLoad.UNAVAILABLE,
-                            )
-                        } else {
-                            state.copy(
-                                programmes = programmes
-                                    .filter { it.channelId in requested }
-                                    .sortedWith(
-                                        compareBy(
-                                            { it.startMillis },
-                                            { it.endMillis },
-                                            { it.channelId },
-                                            { it.title },
+            // Publish under the manager's lock so a switch/logout/reauthentication committed while
+            // the read was in flight (or before this view model's collector ran) cannot receive it.
+            manager.publishIfActiveSession(provider, revision) {
+                if (!isCurrentGuide(requestId, provider, key)) return@publishIfActiveSession
+                updateCurrent(provider, revision) { state ->
+                    when (outcome) {
+                        GuideOutcome.Failed -> state.copy(
+                            programmes = emptyList(),
+                            guideLoad = CatalogLoad.FAILED,
+                        )
+                        is GuideOutcome.Answer -> {
+                            val programmes = outcome.programmes
+                            if (programmes == null) {
+                                state.copy(
+                                    programmes = emptyList(),
+                                    guideLoad = CatalogLoad.UNAVAILABLE,
+                                )
+                            } else {
+                                state.copy(
+                                    programmes = programmes
+                                        .filter { it.channelId in requested }
+                                        .sortedWith(
+                                            compareBy(
+                                                { it.startMillis },
+                                                { it.endMillis },
+                                                { it.channelId },
+                                                { it.title },
+                                            ),
                                         ),
-                                    ),
-                                guideLoad = CatalogLoad.READY,
-                            )
+                                    guideLoad = CatalogLoad.READY,
+                                )
+                            }
                         }
                     }
                 }

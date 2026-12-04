@@ -80,4 +80,31 @@ class ProviderSessionRevisionTest {
 
         assertNull(manager.activeProviderSession())
     }
+
+    @Test
+    fun `guarded publication runs only for the live active revision`() = runBlocking {
+        val manager = manager()
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        manager.storeSession(session(ProviderId.FASTWAY))
+        var published = 0
+
+        val jioRevision = manager.state.value.revision
+        manager.publishIfActiveSession(ProviderId.JIOTV, jioRevision) { published++ }
+        assertEquals("the live session publishes", 1, published)
+
+        manager.switchActive(ProviderId.FASTWAY)
+        assertEquals(ProviderId.FASTWAY, manager.state.value.activeProvider)
+        manager.publishIfActiveSession(ProviderId.JIOTV, jioRevision) { published++ }
+        assertEquals("a superseded provider cannot publish", 1, published)
+
+        // A -> B -> A keeps the provider id but not the generation, so the old result stays out.
+        val fastwayRevision = manager.state.value.revision
+        manager.switchActive(ProviderId.JIOTV)
+        val returnedRevision = manager.state.value.revision
+        manager.publishIfActiveSession(ProviderId.JIOTV, fastwayRevision) { published++ }
+        assertEquals("a stale generation cannot publish after A -> B -> A", 1, published)
+
+        manager.publishIfActiveSession(ProviderId.JIOTV, returnedRevision) { published++ }
+        assertEquals("the returned session publishes", 2, published)
+    }
 }

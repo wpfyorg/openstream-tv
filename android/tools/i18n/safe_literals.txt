@@ -1949,10 +1949,16 @@
 2	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelCatalogSource.kt	success
 2	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelCatalogSource.kt	title
 1	protocol	app/src/main/java/tv/own/owntv/providers/airtel/AirtelCatalogSource.kt	x-atv-lang
+1	log	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	catalog read failed: status={0} category={1}
 1	log	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	catalog request failed
 1	log	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	catalog request failed (HTTP ${open.code})
 1	log	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	catalog response too large
+1	protocol	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	http
+1	protocol	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	io
 1	assertion	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	maxBytes must be positive
+1	protocol	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	timeout
+1	protocol	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	too_large
+1	protocol	app/src/main/java/tv/own/owntv/providers/catalog/CatalogHttp.kt	unexpected
 1	empty	app/src/main/java/tv/own/owntv/providers/fastway/FastwayCatalogSource.kt	\0
 1	uri	app/src/main/java/tv/own/owntv/providers/fastway/FastwayCatalogSource.kt	/apiv2/channels/epg/
 1	uri	app/src/main/java/tv/own/owntv/providers/fastway/FastwayCatalogSource.kt	/apiv2/channels/genre

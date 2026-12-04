@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +81,17 @@ private val GuideLabelWidth = 320.mpx
 private val GuideRowHeight = 64.mpx
 
 /**
+ * Scrolls the row the grid is about to focus into view unless it is already visible. Index zero is
+ * not special: a lazy list that kept a late viewport by item key can leave the first row off-screen,
+ * and the focus retries cannot land on a row that was never composed.
+ */
+private suspend fun scrollToVisibleRow(listState: LazyListState, targetIndex: Int) {
+    if (listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+        runCatching { listState.scrollToItem(targetIndex) }
+    }
+}
+
+/**
  * The television catalogue: header navigation, a category strip, then either the two-pane Channels
  * board or the aligned, time-based Guide. Back leaves the Guide for Channels first, then exits.
  */
@@ -101,6 +113,12 @@ internal fun ProviderCatalogTv(
 
     LaunchedEffect(state.channels, category) {
         selectedChannelId = resolveSelectedChannelId(state.channels, category, selectedChannelId)
+    }
+    // Channels renders today's schedule: returning from a Tomorrow guide view (or a day rollover
+    // while Channels is open) restores the current day so the detail pane and row subtitles move
+    // back to "On now". Guide keeps its own day selection, so Tomorrow stays browsable there.
+    LaunchedEffect(tab, today, state.revision, state.day) {
+        if (tab == CatalogTab.CHANNELS && state.day != today) vm.selectDay(today)
     }
     // Each tab owns its bounded guide window: Channels asks for its visible channel rows (which
     // includes the selected detail), the Guide for its visible guide rows. Neither overwrites the
@@ -256,7 +274,7 @@ private fun TvChannels(
         if (focusRequested || channels.isEmpty()) return@LaunchedEffect
         val targetIndex = channels.indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
         val target = channels[targetIndex]
-        if (targetIndex > 0) runCatching { listState.scrollToItem(targetIndex) }
+        scrollToVisibleRow(listState, targetIndex)
         repeat(10) {
             delay(60)
             if (runCatching { rowFocus.getOrPut(target.id) { FocusRequester() }.requestFocus() }.getOrDefault(false)) {
@@ -617,6 +635,9 @@ private fun TvGuide(
         programmesByChannelForDay(state.programmes, state.day, zone)
     }
     val windowEnd = guideWindowEnd(windowStart, state.day, zone)
+    // A pending read keeps the grid interactive: rows the ViewModel still holds keep drawing, and
+    // rows with no data yet show a loading hint instead of a premature "No programme".
+    val guideReadPending = state.guideLoad == CatalogLoad.LOADING || state.guideLoad == CatalogLoad.IDLE
     val overlayActive = when (state.guideLoad) {
         CatalogLoad.READY -> guideChannels.isEmpty()
         CatalogLoad.LOADING -> !focusRequested
@@ -651,7 +672,7 @@ private fun TvGuide(
         // always the first row. A category switch naturally falls back to the first row.
         val targetIndex = guideChannels.indexOfFirst { it.id == selectedChannelId }.takeIf { it >= 0 } ?: 0
         val target = guideChannels[targetIndex]
-        if (targetIndex > 0) runCatching { listState.scrollToItem(targetIndex) }
+        scrollToVisibleRow(listState, targetIndex)
         repeat(10) {
             delay(60)
             if (runCatching { rowFocus.getOrPut(target.id) { FocusRequester() }.requestFocus() }.getOrDefault(false)) {
@@ -785,6 +806,7 @@ private fun TvGuide(
                 ) {
                     itemsIndexed(guideChannels, key = { _, channel -> channel.id }) { index, channel ->
                         val programmes = channelProgrammes(channel)
+                        val lanePending = guideReadPending && programmes.isEmpty()
                         val isFocusedRow = !overlayActive && gridHasFocus && focusedIndex == index
                         TvGuideRow(
                             channel = channel,
@@ -795,6 +817,7 @@ private fun TvGuide(
                             highlightTime = if (isFocusedRow) cursorTime else null,
                             focused = isFocusedRow,
                             interactive = !overlayActive,
+                            pending = lanePending,
                             focusRequester = rowFocus.getOrPut(channel.id) { FocusRequester() },
                             measurer = measurer,
                             inCellMode = inCellMode,
@@ -921,6 +944,7 @@ private fun TvGuideRow(
     highlightTime: Long?,
     focused: Boolean,
     interactive: Boolean,
+    pending: Boolean,
     focusRequester: FocusRequester,
     measurer: TextMeasurer,
     inCellMode: Boolean,
@@ -1009,6 +1033,7 @@ private fun TvGuideRow(
                 windowEnd = windowEnd,
                 now = now,
                 highlightTime = highlightTime,
+                pending = pending,
                 measurer = measurer,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1023,6 +1048,7 @@ private fun GuideLaneCanvas(
     windowEnd: Long,
     now: Long,
     highlightTime: Long?,
+    pending: Boolean,
     measurer: TextMeasurer,
     modifier: Modifier = Modifier,
 ) {
@@ -1031,6 +1057,7 @@ private fun GuideLaneCanvas(
     val titleStyle = stageText(18, 700)
     val timeStyle = stageText(14, 400).copy(fontFeatureSettings = "tnum")
     val emptyText = stringResource(R.string.catalog_guide_no_programme)
+    val loadingText = stringResource(R.string.catalog_guide_loading)
     val labels = remember(programmes, formatTime, rangeTemplate) {
         programmes.map {
             String.format(
@@ -1065,7 +1092,9 @@ private fun GuideLaneCanvas(
             if (width <= 0f) return@forEachIndexed
             drawn = true
 
-            val focused = highlightTime != null && highlightTime in programme.startMillis until programme.endMillis
+            // The cursor highlights the cell as drawn: an overlapping programme clipped to a later
+            // start must not light up for a cursor inside the cell before it.
+            val focused = highlightTime != null && highlightTime in start until end
             val isNow = now in programme.startMillis until programme.endMillis
             val alpha = if (isNow) 0.085f else 0.045f
             val box = androidx.compose.ui.geometry.Rect(x, 0f, x + width, size.height)
@@ -1110,7 +1139,12 @@ private fun GuideLaneCanvas(
 
         if (!drawn) {
             drawRoundRect(ink.copy(alpha = 0.03f), Offset(3 * px, 0f), Size(size.width - 6 * px, size.height), corner)
-            val label = measurer.measure(emptyText, timeStyle.copy(color = dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val label = measurer.measure(
+                if (pending) loadingText else emptyText,
+                timeStyle.copy(color = dim),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             drawText(label, topLeft = Offset(17 * px, (size.height - label.size.height) / 2f))
         }
     }

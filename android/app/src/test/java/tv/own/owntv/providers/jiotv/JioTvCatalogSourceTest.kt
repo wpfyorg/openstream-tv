@@ -197,6 +197,33 @@ class JioTvCatalogSourceTest {
     }
 
     @Test
+    fun `guide falls back to the first response when the corrected retry is not JSON`() = runBlocking {
+        val http = ScriptedHttp { request ->
+            if (request.url.queryParameter("offset") == "0") {
+                response(
+                    200,
+                    """
+                    {"epg":[{"serverDate":"2026-10-01T00:00:00.000Z",
+                             "showname":"Original","startEpoch":10,"endEpoch":20}]}
+                    """.trimIndent(),
+                )
+            } else {
+                // HTTP 200 with a body that is not the guide's JSON: the correction read itself
+                // succeeded, but parsing the corrected response fails.
+                response(200, "not json")
+            }
+        }
+
+        val channels = listOf(
+            ProviderChannel(id = "154", name = "Sony SAB"),
+        )
+        val programmes = source(http).guide(session(), channels, LocalDate.parse("2026-10-28"))
+
+        assertEquals(listOf("Original"), programmes.map { it.title })
+        assertEquals(listOf("0", "27"), http.requests.map { it.url.queryParameter("offset") })
+    }
+
+    @Test
     fun `guide returns an empty list for a supported provider with no programmes`() = runBlocking {
         val http = ScriptedHttp { response(200, """{"epg":[{"serverDate":"2026-10-28T00:00:00Z"}]}""") }
 

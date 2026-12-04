@@ -129,6 +129,24 @@ class ProviderSessionManager(
     }
 
     /**
+     * Runs [publish] only while [provider]/[revision] still identify the active session, holding
+     * the same lock as every session mutation. Because a switch, reauthentication or logout must
+     * take that lock to commit, a result that passed this check can never be published after a
+     * newer session committed — not even in the window before a state collector has observed the
+     * new generation. The check and the callback are pure memory work on the caller's dispatcher:
+     * no store read, provider I/O or network happens here, and [publish] must not suspend.
+     */
+    internal suspend fun publishIfActiveSession(
+        provider: ProviderId,
+        revision: Long,
+        publish: () -> Unit,
+    ) {
+        mutex.withLock {
+            if (snapshot.activeProvider == provider && this.revision == revision) publish()
+        }
+    }
+
+    /**
      * The intentional store/update API for import and later conditional refresh. It does not
      * consume a pending login: live login completion must use [completeLogin], which verifies the
      * flow and its account choice under the same lock as the persistent write.

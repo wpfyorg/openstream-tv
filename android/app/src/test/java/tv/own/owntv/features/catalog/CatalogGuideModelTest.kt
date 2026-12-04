@@ -135,6 +135,23 @@ class CatalogGuideModelTest {
     }
 
     @Test
+    fun `cursor is null when no programme overlaps the visible window`() {
+        val programmes = listOf(programme("a", "Dawn", 6, 7), programme("a", "Prime", 20, 21))
+
+        // A late window must not pull the 06:00 programme into the footer; the guide shows its
+        // select prompt until a programme actually overlaps the visible span.
+        assertNull(cursorProgramme(programmes, start + 23 * hour, start + 22 * hour, start + 24 * hour))
+        assertNull(
+            cursorProgramme(
+                programmes, "a", day, zone,
+                start + 23 * hour,
+                start + 22 * hour,
+                start + 24 * hour,
+            ),
+        )
+    }
+
+    @Test
     fun `list overloads step and cursor without re-filtering a channel`() {
         val programmes = listOf(programme("a", "One", 10, 11), programme("a", "Two", 11, 12))
 

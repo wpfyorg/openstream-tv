@@ -122,18 +122,15 @@ internal class JioTvCatalogSource(
     ): List<ProviderProgramme> {
         val first = readGuide(upstreamId, offset)
         val correction = serverDayOffset(first, now)
-        val body = if (correction > 0) {
-            try {
-                readGuide(upstreamId, offset + correction)
-            } catch (_: IOException) {
-                // A failed correction keeps the original schedule, exactly as the Rust proxy
-                // falls back to the response it already has.
-                first
-            }
-        } else {
-            first
+        if (correction <= 0) return parseGuide(channel.id, first)
+        return try {
+            parseGuide(channel.id, readGuide(upstreamId, offset + correction))
+        } catch (_: IOException) {
+            // A failed correction read, or a corrected body that is not the guide's JSON, keeps
+            // the original schedule, exactly as the Rust proxy falls back to the response it
+            // already has.
+            parseGuide(channel.id, first)
         }
-        return parseGuide(channel.id, body)
     }
 
     /** The result of one channel's isolated guide read. */

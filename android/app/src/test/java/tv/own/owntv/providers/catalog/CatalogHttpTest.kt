@@ -3,8 +3,20 @@ package tv.own.owntv.providers.catalog
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.text.MessageFormat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,6 +32,7 @@ import okio.Source
 import okio.Timeout
 import okio.buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -250,5 +263,102 @@ class CatalogHttpTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `coroutine deadline covers time queued in the dispatcher`() {
+        val entered = CountDownLatch(1)
+        val provider = FakeProvider { request ->
+            entered.countDown()
+            Thread.sleep(1_500)
+            response(request, 200, """{"ok":true}""")
+        }
+        val client = OkHttpClient.Builder()
+            // One dispatcher slot so the second call really queues behind the first.
+            .dispatcher(Dispatcher().apply { maxRequests = 1 })
+            .addInterceptor(provider)
+            .build()
+        val http = CatalogHttp(client, timeoutMillis = 150)
+        val request = Request.Builder().url("https://catalog.invalid/read").build()
+
+        runBlocking {
+            val first = async(Dispatchers.IO) { runCatching { http.read(request) } }
+            assertTrue("first call did not start", entered.await(2, TimeUnit.SECONDS))
+
+            val startedAt = System.nanoTime()
+            val queued = runCatching { http.read(request) }
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+            assertTrue("queued read must fail at its deadline", queued.isFailure)
+            assertEquals("catalog request failed", queued.exceptionOrNull()?.message)
+            assertTrue(
+                "queued read waited ${elapsedMillis}ms, past its 150ms deadline",
+                elapsedMillis < 900,
+            )
+            first.await()
+        }
+    }
+
+    @Test
+    fun `caller cancellation is preserved and fixed failures stay fixed`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val provider = FakeProvider { request ->
+            started.countDown()
+            release.await()
+            response(request, 200, """{"ok":true}""")
+        }
+        val http = CatalogHttp(
+            OkHttpClient.Builder().addInterceptor(provider).build(),
+            timeoutMillis = 10_000,
+        )
+        val request = Request.Builder().url("https://catalog.invalid/read").build()
+
+        runBlocking {
+            val job = launch(Dispatchers.IO) { http.read(request) }
+            assertTrue("call did not start", started.await(2, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertTrue("caller cancellation must not become a timeout failure", job.isCancelled)
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `operational diagnostics keep only the status and category`() {
+        val records = mutableListOf<LogRecord>()
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) {
+                records += record
+            }
+
+            override fun flush() {}
+
+            override fun close() {}
+        }
+        val logger = Logger.getLogger(CatalogHttp::class.java.name)
+        val previousLevel = logger.level
+        logger.addHandler(handler)
+        logger.level = Level.ALL
+        try {
+            val provider = FakeProvider { request ->
+                response(request, 403, """{"secret":"https://provider.invalid/?token=x"}""")
+            }
+            val error = runCatching { read(provider) }.exceptionOrNull()
+            assertEquals("catalog request failed (HTTP 403)", error?.message)
+        } finally {
+            logger.removeHandler(handler)
+            logger.level = previousLevel
+        }
+
+        val record = records.single()
+        val parameters = record.parameters ?: emptyArray()
+        val message = MessageFormat.format(record.message, *parameters)
+        assertTrue(message, message.contains("status=403"))
+        assertTrue(message, message.contains("category=http"))
+        assertFalse(message, message.contains("catalog.invalid"))
+        assertFalse(message, message.contains("provider.invalid"))
+        assertFalse(message, message.contains("token"))
+        assertFalse(message, message.contains("secret"))
+        assertNull(record.thrown)
     }
 }

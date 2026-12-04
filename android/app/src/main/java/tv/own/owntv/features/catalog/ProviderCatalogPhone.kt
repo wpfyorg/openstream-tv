@@ -98,6 +98,13 @@ internal fun ProviderCatalogPhone(
         }
     }
 
+    // Channels renders today's schedule: returning from a Tomorrow guide view (or a day rollover
+    // while Channels is open) restores the current day so "On now" subtitles are requested again.
+    // Guide keeps its own day selection, so Tomorrow stays browsable there.
+    LaunchedEffect(tab, today, state.revision, state.day) {
+        if (tab == CatalogTab.CHANNELS && state.day != today) vm.selectDay(today)
+    }
+
     BackHandler {
         if (tab == CatalogTab.GUIDE) tab = CatalogTab.CHANNELS else onExit()
     }
