@@ -78,7 +78,7 @@ class ProviderSessionManager(
     private val _state = MutableStateFlow(ProviderSessionState())
     val state: StateFlow<ProviderSessionState> = _state.asStateFlow()
 
-    /** Loads the persisted snapshot once; later calls report the (possibly failed) restore. */
+    /** Loads the persisted snapshot; transient read failures are retried on later calls. */
     suspend fun restore(): ProviderSessionState = withContext(ioDispatcher) {
         mutex.withLock {
             ensureLoadedLocked()
@@ -104,6 +104,7 @@ class ProviderSessionManager(
         withContext(ioDispatcher) {
             mutex.withLock {
                 ensureLoadedLocked()
+                unresolvedReadRejectionLocked()?.let { return@withLock it }
                 val nextActive = if (makeActive) session.provider else snapshot.activeProvider
                 val next = ProviderSessionSnapshot(
                     activeProvider = nextActive,
@@ -139,6 +140,7 @@ class ProviderSessionManager(
                     )
                 }
             }
+            unresolvedReadRejectionLocked()?.let { return@withLock it }
             val nextActive = if (makeActive) session.provider else snapshot.activeProvider
             val next = ProviderSessionSnapshot(
                 activeProvider = nextActive,
@@ -152,6 +154,7 @@ class ProviderSessionManager(
     suspend fun switchActive(provider: ProviderId): ProviderSessionMutation = withContext(ioDispatcher) {
         mutex.withLock {
             ensureLoadedLocked()
+            unresolvedReadRejectionLocked()?.let { return@withLock it }
             if (!snapshot.sessions.containsKey(provider)) {
                 return@withLock ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.NO_SESSION)
             }
@@ -169,6 +172,7 @@ class ProviderSessionManager(
     suspend fun logout(provider: ProviderId): ProviderSessionMutation = withContext(ioDispatcher) {
         mutex.withLock {
             ensureLoadedLocked()
+            unresolvedReadRejectionLocked()?.let { return@withLock it }
             if (!snapshot.sessions.containsKey(provider)) {
                 if (pendingLogins.remove(provider) != null) publishLocked()
                 return@withLock ProviderSessionMutation.Applied(currentStateLocked())
@@ -298,6 +302,8 @@ class ProviderSessionManager(
                     read.failure != SessionReadFailure.KEY_UNAVAILABLE
                 ) {
                     snapshot = ProviderSessionSnapshot()
+                } else {
+                    loaded = false
                 }
             }
         }
@@ -319,13 +325,35 @@ class ProviderSessionManager(
 
     private fun ensureLoadedLocked() {
         if (loaded) return
-        loaded = true
         when (val read = repository.read()) {
-            is ProviderSessionRead.Loaded -> snapshot = read.snapshot
-            is ProviderSessionRead.Empty -> Unit
-            is ProviderSessionRead.Unreadable -> restoreFailure = read.failure
+            is ProviderSessionRead.Loaded -> {
+                loaded = true
+                snapshot = read.snapshot
+                restoreFailure = null
+            }
+            is ProviderSessionRead.Empty -> {
+                loaded = true
+                snapshot = ProviderSessionSnapshot()
+                restoreFailure = null
+            }
+            is ProviderSessionRead.Unreadable -> {
+                restoreFailure = read.failure
+                loaded = read.failure != SessionReadFailure.IO_ERROR &&
+                    read.failure != SessionReadFailure.KEY_UNAVAILABLE
+                if (loaded) snapshot = ProviderSessionSnapshot()
+            }
         }
         publishLocked()
+    }
+
+    private fun unresolvedReadRejectionLocked(): ProviderSessionMutation.Rejected? {
+        if (loaded) return null
+        val cause = when (restoreFailure) {
+            SessionReadFailure.IO_ERROR -> SessionWriteFailure.IO_ERROR
+            SessionReadFailure.KEY_UNAVAILABLE -> SessionWriteFailure.KEY_UNAVAILABLE
+            else -> SessionWriteFailure.IO_ERROR
+        }
+        return ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.WRITE_FAILED, cause)
     }
 
     private fun currentStateLocked() = ProviderSessionState(

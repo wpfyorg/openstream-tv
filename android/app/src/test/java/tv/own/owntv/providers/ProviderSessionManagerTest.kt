@@ -18,8 +18,10 @@ class ProviderSessionManagerTest {
         var failRead: SessionReadFailure? = null
         var applyBeforeFailure = false
         var writeCount = 0
+        var readCount = 0
 
         override fun read(): ProviderSessionRead {
+            readCount++
             failRead?.let { return ProviderSessionRead.Unreadable(it) }
             return stored?.let { ProviderSessionRead.Loaded(it) } ?: ProviderSessionRead.Empty
         }
@@ -417,6 +419,71 @@ class ProviderSessionManagerTest {
         assertTrue(restored.authenticated.isEmpty())
         assertEquals(SessionReadFailure.UNREADABLE_DATA, restored.restoreFailure)
         assertNull(manager.session(ProviderId.JIOTV))
+    }
+
+    @Test
+    fun `transient initial restore retries and recovered store preserves other providers`() = runBlocking {
+        val repository = FakeRepository()
+        repository.stored = ProviderSessionSnapshot(
+            activeProvider = ProviderId.JIOTV,
+            sessions = mapOf(ProviderId.JIOTV to session(ProviderId.JIOTV, "old")),
+        )
+        repository.failRead = SessionReadFailure.IO_ERROR
+        val manager = management(repository)
+
+        assertEquals(SessionReadFailure.IO_ERROR, manager.restore().restoreFailure)
+        repository.failRead = null
+        assertTrue(manager.storeSession(session(ProviderId.FASTWAY, "new")) is ProviderSessionMutation.Applied)
+
+        assertEquals(setOf(ProviderId.JIOTV, ProviderId.FASTWAY), repository.stored?.sessions?.keys)
+        assertEquals("old", manager.session(ProviderId.JIOTV)?.credentials?.value("accessToken"))
+        assertNull(manager.state.value.restoreFailure)
+        assertTrue(repository.readCount >= 2)
+    }
+
+    @Test
+    fun `persistent transient initial restore refuses mutations without writing`() = runBlocking {
+        val repository = FakeRepository()
+        repository.stored = ProviderSessionSnapshot(
+            activeProvider = ProviderId.JIOTV,
+            sessions = mapOf(ProviderId.JIOTV to session(ProviderId.JIOTV)),
+        )
+        repository.failRead = SessionReadFailure.KEY_UNAVAILABLE
+        val manager = management(repository)
+
+        val result = manager.storeSession(session(ProviderId.FASTWAY))
+
+        assertEquals(
+            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.WRITE_FAILED, SessionWriteFailure.KEY_UNAVAILABLE),
+            result,
+        )
+        assertEquals(
+            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.STALE_LOGIN),
+            manager.completeLogin(123L, session(ProviderId.JIOTV)),
+        )
+        assertEquals(0, repository.writeCount)
+        assertEquals(SessionReadFailure.KEY_UNAVAILABLE, manager.state.value.restoreFailure)
+    }
+
+    @Test
+    fun `transient reconciliation after failed write reloads before later mutation`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV, "old"), makeActive = true)
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+        repository.failRead = SessionReadFailure.IO_ERROR
+
+        manager.storeSession(session(ProviderId.FASTWAY, "failed"))
+        val writesAtFailure = repository.writeCount
+        repository.failWrite = null
+        repository.failRead = null
+        val result = manager.storeSession(session(ProviderId.TATA_PLAY, "later"))
+
+        assertTrue(result is ProviderSessionMutation.Applied)
+        assertEquals(writesAtFailure + 1, repository.writeCount)
+        assertEquals(setOf(ProviderId.JIOTV, ProviderId.TATA_PLAY), repository.stored?.sessions?.keys)
+        assertEquals("old", manager.session(ProviderId.JIOTV)?.credentials?.value("accessToken"))
+        assertNull(manager.session(ProviderId.FASTWAY))
     }
 
     @Test
