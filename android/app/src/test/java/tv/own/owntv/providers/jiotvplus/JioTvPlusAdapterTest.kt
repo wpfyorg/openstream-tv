@@ -9,8 +9,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +36,32 @@ class JioTvPlusAdapterTest {
 
         fun reply(code: Int, body: String, location: String? = null) {
             replies += { request -> response(request, code, body, location) }
+        }
+
+        /**
+         * A reply whose body declares no length, the shape a chunked response takes: the reader
+         * cannot know its size ahead of time and must bound it while reading.
+         */
+        fun replyWithoutLength(code: Int, body: String) {
+            replies += { request ->
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("synthetic")
+                    .body(
+                        object : ResponseBody() {
+                            private val buffer = Buffer().writeUtf8(body)
+
+                            override fun contentType() = "application/json".toMediaType()
+
+                            override fun contentLength(): Long = -1L
+
+                            override fun source(): BufferedSource = buffer
+                        },
+                    )
+                    .build()
+            }
         }
 
         fun fail() {
@@ -79,10 +107,12 @@ class JioTvPlusAdapterTest {
         Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
 
     /** An unsigned JWT carrying only the `exp` claim, as the auth token does. */
-    private fun jwt(exp: Long): String {
+    private fun jwt(exp: Long): String = jwtWithPayload("{\"exp\":$exp}")
+
+    private fun jwtWithPayload(payload: String): String {
         fun encode(value: String): String =
             Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
-        return "eyJhbGciOiJIUzI1NiJ9." + encode("{\"exp\":$exp}") + ".signature"
+        return "eyJhbGciOiJIUzI1NiJ9." + encode(payload) + ".signature"
     }
 
     private fun connectionsBody(): String = JSONObject()
@@ -121,8 +151,10 @@ class JioTvPlusAdapterTest {
         )
         .toString()
 
-    private fun exchangedBody(exp: Long): String = JSONObject()
-        .put("authToken", jwt(exp))
+    private fun exchangedBody(exp: Long): String = exchangedBody(jwt(exp))
+
+    private fun exchangedBody(token: String): String = JSONObject()
+        .put("authToken", token)
         .put("refreshToken", "refresh-plus")
         .put("userId", "user-plus")
         .put("subscriberId", "sub-exchange")
@@ -366,5 +398,83 @@ class JioTvPlusAdapterTest {
 
         assertNull(result.session.expiresAtEpochMillis)
         assertEquals("sub-plus", result.session.account?.id)
+    }
+
+    @Test
+    fun `an oversized verification reply is a coarse protocol failure`() = runBlocking {
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        // 300 KiB of junk: far past the adapter's 256 KiB body cap, on a reply with no declared
+        // length, the shape a chunked response takes.
+        provider.replyWithoutLength(200, "x".repeat(300 * 1024))
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter.verifyOtp(started.continuation, "0000")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+    }
+
+    @Test
+    fun `an oversized exchange reply never yields a session`() = runBlocking {
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        provider.reply(200, verifiedBody())
+        provider.replyWithoutLength(200, "x".repeat(300 * 1024))
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter.verifyOtp(started.continuation, "0000")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+    }
+
+    @Test
+    fun `an oversized send reply never yields a challenge`() = runBlocking {
+        provider.replyWithoutLength(200, "x".repeat(300 * 1024))
+
+        val result = adapter().requestOtp("9120031376")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+    }
+
+    @Test
+    fun `an already expired auth token is rejected instead of stored`() = runBlocking {
+        val expiredExp = now / 1000 - 60
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        provider.reply(200, verifiedBody())
+        provider.reply(200, exchangedBody(expiredExp))
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter.verifyOtp(started.continuation, "0000")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+    }
+
+    @Test
+    fun `an overflowing exp claim leaves the session without an expiry`() = runBlocking {
+        // The first second whose epoch-millis value no longer fits a Long.
+        val overflowingExp = Long.MAX_VALUE / 1000 + 1
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        provider.reply(200, verifiedBody())
+        provider.reply(200, exchangedBody(overflowingExp))
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter.verifyOtp(started.continuation, "0000") as ProviderLoginResult.Authenticated
+
+        assertNull(result.session.expiresAtEpochMillis)
+    }
+
+    @Test
+    fun `a malformed exp claim leaves the session without an expiry`() = runBlocking {
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        provider.reply(200, verifiedBody())
+        provider.reply(200, exchangedBody(jwtWithPayload("{\"exp\":\"soon\"}")))
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter.verifyOtp(started.continuation, "0000") as ProviderLoginResult.Authenticated
+
+        assertNull(result.session.expiresAtEpochMillis)
     }
 }

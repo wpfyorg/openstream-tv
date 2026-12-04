@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -65,9 +66,10 @@ data class JioTvPlusDevice(
  * owns the [tv.own.owntv.providers.ProviderSessionManager] flow and commits the returned session.
  *
  * The [OkHttpClient] the app already builds is reused, but every call runs on a derived client that
- * refuses redirects (so credentials can never be replayed against another origin) and bounds the
- * whole call to [REQUEST_TIMEOUT_SECONDS] seconds. Calls are enqueued asynchronously and cancelled
- * with the coroutine, so leaving the login screen cannot leave a request running.
+ * refuses redirects (so credentials can never be replayed against another origin), bounds the
+ * whole call to [REQUEST_TIMEOUT_SECONDS] seconds and reads at most [MAX_BODY_BYTES] of the reply.
+ * Calls are enqueued asynchronously and cancelled with the coroutine, so leaving the login screen
+ * cannot leave a request running.
  *
  * Flow: [requestOtp] sends the OTP for the number; when the number has several fibre connections
  * the result is an account selection first (the same MSISDN/FLN choice the Rust server offers) and
@@ -123,7 +125,9 @@ class JioTvPlusAdapter(
                 if (!outcome.isSuccessful) {
                     return ProviderLoginResult.Failed(outcome.sendOtpFailure())
                 }
-                val parsed = parseSendOtp(outcome.body)
+                val body = outcome.body
+                    ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+                val parsed = parseSendOtp(body)
                     ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
                 if (parsed.connections.isNotEmpty()) {
                     ProviderLoginResult.Continue(
@@ -180,7 +184,9 @@ class JioTvPlusAdapter(
                 if (!outcome.isSuccessful) {
                     return ProviderLoginResult.Failed(outcome.sendOtpFailure())
                 }
-                val parsed = parseSendOtp(outcome.body)
+                val body = outcome.body
+                    ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+                val parsed = parseSendOtp(body)
                     ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
                 if (parsed.identifier.isEmpty()) {
                     ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
@@ -245,7 +251,9 @@ class JioTvPlusAdapter(
         if (!httpOutcome.isSuccessful) {
             return ProviderLoginResult.Failed(verifyFailure(httpOutcome.code))
         }
-        val verified = parseVerifiedCredentials(httpOutcome.body)
+        val verifiedBody = httpOutcome.body
+            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        val verified = parseVerifiedCredentials(verifiedBody)
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         if (verified.ssoToken.isEmpty()) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED)
@@ -259,12 +267,20 @@ class JioTvPlusAdapter(
             // session, so the login fails and the viewer signs in again.
             return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         }
-        val tokens = parseExchangedTokens(exchanged.body)
+        val exchangedBody = exchanged.body
+            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        val tokens = parseExchangedTokens(exchangedBody)
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         if (tokens.authToken.isEmpty()) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         }
         val now = clock()
+        val expiry = tokenExpiry(tokens.authToken, now)
+        if (expiry is TokenExpiry.Expired) {
+            // A token the provider already considers expired never becomes a session: the
+            // boundary requires the expiry to be at or after the issue time.
+            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        }
         val subscriberId = tokens.subscriberId.ifEmpty { verified.subscriberId }
         return ProviderLoginResult.Authenticated(
             ProviderSession(
@@ -286,7 +302,7 @@ class JioTvPlusAdapter(
                 ),
                 account = subscriberId.takeIf { it.isNotBlank() }?.let { ProviderAccount(it) },
                 issuedAtEpochMillis = now,
-                expiresAtEpochMillis = jwtExpiryMillis(tokens.authToken),
+                expiresAtEpochMillis = (expiry as? TokenExpiry.At)?.epochMillis,
             ),
         )
     }
@@ -527,26 +543,55 @@ internal fun normalizeNumber(identity: String): String? {
     return trimmed
 }
 
-/** The auth token's `exp` claim, in epoch millis, when the token is a parseable JWT. */
-internal fun jwtExpiryMillis(token: String): Long? = try {
+/**
+ * What the access token's `exp` claim says about the session's expiry. An opaque token, or an
+ * `exp` that is not a positive value representable as epoch millis, has no known expiry; a
+ * positive, representable `exp` that has already passed makes the token expired.
+ */
+internal sealed interface TokenExpiry {
+    object Unknown : TokenExpiry
+
+    object Expired : TokenExpiry
+
+    data class At(val epochMillis: Long) : TokenExpiry
+}
+
+/**
+ * Reads the auth token's `exp` claim, in epoch millis, against [nowMillis]. Opaque tokens and
+ * claims that cannot be trusted stay [TokenExpiry.Unknown]; `exp * 1000` is only computed for
+ * values that fit without overflow, so no representable claim can turn into a bogus past expiry.
+ */
+internal fun tokenExpiry(token: String, nowMillis: Long): TokenExpiry = try {
     val parts = token.split('.')
     if (parts.size < 2) {
-        null
+        TokenExpiry.Unknown
     } else {
         val payload = parts[1]
         val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
         val decoded = Base64.getUrlDecoder().decode(padded)
-        JSONObject(String(decoded, Charsets.UTF_8)).optLong("exp").takeIf { it > 0 }?.times(1000L)
+        val exp = JSONObject(String(decoded, Charsets.UTF_8)).optLong("exp")
+        if (exp <= 0L || exp > MAX_EXP_SECONDS) {
+            TokenExpiry.Unknown
+        } else {
+            val expiryMillis = exp * MILLIS_PER_SECOND
+            if (expiryMillis <= nowMillis) TokenExpiry.Expired else TokenExpiry.At(expiryMillis)
+        }
     }
 } catch (_: IllegalArgumentException) {
-    null
+    TokenExpiry.Unknown
 } catch (_: JSONException) {
-    null
+    TokenExpiry.Unknown
 }
+
+private const val MILLIS_PER_SECOND = 1000L
+
+/** `exp` values above this would overflow when converted to epoch millis. */
+private const val MAX_EXP_SECONDS = Long.MAX_VALUE / MILLIS_PER_SECOND
 
 /** The outcome of one provider call, already read off the network thread. */
 private sealed interface CallOutcome {
-    class Http(val code: Int, val body: String) : CallOutcome {
+    /** [body] is null when the response exceeded [MAX_BODY_BYTES]; callers treat that as unusable. */
+    class Http(val code: Int, val body: String?) : CallOutcome {
         val isSuccessful: Boolean get() = code in 200..299
     }
 
@@ -560,8 +605,9 @@ private fun CallOutcome.Http.sendOtpFailure(): ProviderLoginFailure = when {
 }
 
 /**
- * Enqueues [request] and resumes with the status and body, or a coarse failure. Cancelling the
- * coroutine cancels the call; the derived client's call timeout bounds it either way.
+ * Enqueues [request] and resumes with the status and a body capped at [MAX_BODY_BYTES], or a
+ * coarse failure. Cancelling the coroutine cancels the call; the derived client's call timeout
+ * bounds it either way.
  */
 private suspend fun callProvider(client: OkHttpClient, request: Request): CallOutcome =
     suspendCancellableCoroutine { continuation ->
@@ -578,14 +624,9 @@ private suspend fun callProvider(client: OkHttpClient, request: Request): CallOu
 
                 override fun onResponse(call: Call, response: Response) {
                     val outcome = try {
-                        response.use { CallOutcome.Http(it.code, it.body.string()) }
-                    } catch (e: IOException) {
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                CallOutcome.Failed(ProviderLoginFailure.NETWORK),
-                            )
-                        }
-                        return
+                        response.use { open -> CallOutcome.Http(open.code, readBounded(open)) }
+                    } catch (_: IOException) {
+                        CallOutcome.Failed(ProviderLoginFailure.NETWORK)
                     }
                     if (continuation.isActive) {
                         continuation.resume(outcome)
@@ -594,3 +635,21 @@ private suspend fun callProvider(client: OkHttpClient, request: Request): CallOu
             },
         )
     }
+
+/**
+ * Reads at most [MAX_BODY_BYTES] off the wire, so a hostile or broken reply is never fully
+ * buffered or decoded. Reads chunk by chunk from the source, so a chunked body without a
+ * Content-Length is bounded the same way; null means the reply was larger than this slice trusts.
+ */
+private fun readBounded(response: Response): String? {
+    val source = response.body.source()
+    val buffer = Buffer()
+    while (buffer.size <= MAX_BODY_BYTES) {
+        val read = source.read(buffer, minOf(MAX_BODY_BYTES + 1L - buffer.size, READ_CHUNK_BYTES))
+        if (read == -1L) break
+    }
+    return if (buffer.size > MAX_BODY_BYTES) null else buffer.readUtf8()
+}
+
+private const val MAX_BODY_BYTES = 256L * 1024L
+private const val READ_CHUNK_BYTES = 8L * 1024L
