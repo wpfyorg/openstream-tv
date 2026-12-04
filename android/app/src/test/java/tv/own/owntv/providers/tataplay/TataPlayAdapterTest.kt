@@ -232,8 +232,17 @@ class TataPlayAdapterTest {
 
         val result = adapter(provider).verifyOtp(continuation, "000000")
 
-        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS), result)
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED), result)
         assertFalse(result.toString().contains("000000"))
+    }
+
+    @Test
+    fun `requestOtp maps throttling to provider unavailable`() = runBlocking {
+        val provider = FakeProvider { request -> response(request, 429) }
+
+        val result = adapter(provider).requestOtp("9876543210")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE), result)
     }
 
     @Test

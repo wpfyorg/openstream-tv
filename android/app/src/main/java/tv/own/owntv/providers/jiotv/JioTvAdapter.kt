@@ -176,17 +176,19 @@ class JioTvAdapter(
         val json = JSONObject(body)
         val user = json.optJSONObject(KEY_SESSION_ATTRIBUTES)?.optJSONObject(KEY_USER)
         VerifiedCredentials(
-            authToken = json.optString(KEY_AUTH_TOKEN),
-            refreshToken = json.optString(KEY_REFRESH_TOKEN),
-            ssoToken = json.optString(KEY_SSO_TOKEN),
-            subscriberId = user?.optString(KEY_SUBSCRIBER_ID).orEmpty(),
-            unique = user?.optString(KEY_UNIQUE).orEmpty(),
+            authToken = json.stringOrEmpty(KEY_AUTH_TOKEN),
+            refreshToken = json.stringOrEmpty(KEY_REFRESH_TOKEN),
+            ssoToken = json.stringOrEmpty(KEY_SSO_TOKEN),
+            subscriberId = user?.stringOrEmpty(KEY_SUBSCRIBER_ID).orEmpty(),
+            unique = user?.stringOrEmpty(KEY_UNIQUE).orEmpty(),
         )
     } catch (_: JSONException) {
         // A body that never arrived in one piece is a transport/protocol problem, not a
         // rejected OTP: reporting "invalid OTP" here would send the user to retype a good code.
         null
     }
+
+    private fun JSONObject.stringOrEmpty(key: String): String = opt(key)?.let { it as? String }.orEmpty()
 
     private fun sendFailure(status: Int): ProviderLoginFailure = when {
         status in 300..399 || status == 408 || status == 429 || status >= 500 ->

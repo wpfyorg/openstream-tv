@@ -167,6 +167,9 @@ class JioTvPlusAdapter(
         if (continuation.provider != provider) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         }
+        if (continuation.kind != ProviderLoginContinuation.Kind.ACCOUNT_SELECTION) {
+            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        }
         val challenge = continuation.adapterState as? LoginChallenge
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         if (challenge.connections.none { it.identifier == account.id }) {
@@ -200,6 +203,9 @@ class JioTvPlusAdapter(
         otp: String,
     ): ProviderLoginResult {
         if (continuation.provider != provider) {
+            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        }
+        if (continuation.kind != ProviderLoginContinuation.Kind.CHALLENGE) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         }
         val challenge = continuation.adapterState as? LoginChallenge
@@ -294,11 +300,11 @@ class JioTvPlusAdapter(
 
     private fun parseVerifiedCredentials(body: String): VerifiedCredentials? = try {
         val json = JSONObject(body)
-        val user = json.getJSONObject(KEY_SESSION_ATTRIBUTES).getJSONObject(KEY_USER)
+        val user = json.optJSONObject(KEY_SESSION_ATTRIBUTES)?.optJSONObject(KEY_USER)
         VerifiedCredentials(
-            ssoToken = json.optString(KEY_SSO_TOKEN),
-            subscriberId = user.optString(KEY_SUBSCRIBER_ID),
-            unique = user.optString(KEY_UNIQUE),
+            ssoToken = json.stringOrEmpty(KEY_SSO_TOKEN),
+            subscriberId = user?.stringOrEmpty(KEY_SUBSCRIBER_ID).orEmpty(),
+            unique = user?.stringOrEmpty(KEY_UNIQUE).orEmpty(),
         )
     } catch (_: JSONException) {
         // Not a rejected OTP: a body that never arrived in one piece is a protocol failure.
@@ -336,7 +342,7 @@ class JioTvPlusAdapter(
                 }
             }
         }
-        ParsedSendOtp(identifier = json.optString(KEY_IDENTIFIER), connections = connections)
+        ParsedSendOtp(identifier = json.stringOrEmpty(KEY_IDENTIFIER), connections = connections)
     } catch (_: JSONException) {
         null
     }
@@ -354,14 +360,16 @@ class JioTvPlusAdapter(
     private fun parseExchangedTokens(body: String): ExchangedTokens? = try {
         val json = JSONObject(body)
         ExchangedTokens(
-            authToken = json.optString(KEY_AUTH_TOKEN),
-            refreshToken = json.optString(KEY_REFRESH_TOKEN),
-            userId = json.optString(KEY_USER_ID),
-            subscriberId = json.optString(KEY_SUBSCRIBER_ID),
+            authToken = json.stringOrEmpty(KEY_AUTH_TOKEN),
+            refreshToken = json.stringOrEmpty(KEY_REFRESH_TOKEN),
+            userId = json.stringOrEmpty(KEY_USER_ID),
+            subscriberId = json.stringOrEmpty(KEY_SUBSCRIBER_ID),
         )
     } catch (_: JSONException) {
         null
     }
+
+    private fun JSONObject.stringOrEmpty(key: String): String = opt(key)?.let { it as? String }.orEmpty()
 
     private suspend fun sendOtp(number: String, identifierId: String): CallOutcome {
         val request = Request.Builder()

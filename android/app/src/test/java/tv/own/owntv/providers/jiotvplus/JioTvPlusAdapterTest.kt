@@ -314,6 +314,17 @@ class JioTvPlusAdapterTest {
     }
 
     @Test
+    fun `verifyOtp rejects account selection continuation before request`() = runBlocking {
+        provider.reply(200, connectionsBody())
+        val selection = adapter().requestOtp("9120031376") as ProviderLoginResult.Continue
+
+        val result = adapter().verifyOtp(selection.continuation, "1234")
+
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
     fun `a continuation from another provider is refused without a request`() = runBlocking {
         val foreign = ProviderLoginContinuation(
             provider = ProviderId.JIOTV,

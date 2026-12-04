@@ -77,10 +77,10 @@ class TataPlayAdapter(
                 deviceDetails = false,
             )
             if (!response.isSuccessful) {
-                return@runLogin ProviderLoginResult.Failed(statusFailure(response.statusCode))
+                return@runLogin ProviderLoginResult.Failed(statusFailure(response.statusCode, verifying = false))
             }
             val data = response.payload()
-            val jwtToken = data.optString("jwtToken").trim()
+            val jwtToken = data.stringOrEmpty("jwtToken").trim()
             if (jwtToken.isEmpty()) {
                 return@runLogin ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
             }
@@ -165,7 +165,7 @@ class TataPlayAdapter(
             )
             if (!response.isSuccessful) {
                 // A wrong or spent OTP comes back as a non-2xx; the OTP is never echoed back.
-                return@runLogin ProviderLoginResult.Failed(statusFailure(response.statusCode))
+                return@runLogin ProviderLoginResult.Failed(statusFailure(response.statusCode, verifying = true))
             }
             val session = sessionFromResponse(response.payload(), pending.selected)
                 ?: return@runLogin ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
@@ -236,15 +236,15 @@ class TataPlayAdapter(
         }
 
     private fun sessionFromResponse(data: JSONObject, selected: TataPlayLoginRef): ProviderSession? {
-        val accessToken = data.optString("accessToken").trim()
+        val accessToken = data.stringOrEmpty("accessToken").trim()
         if (accessToken.isEmpty()) return null
-        val sid = data.optJSONObject("userDetails")?.optString("sid")?.trim()
+        val sid = data.optJSONObject("userDetails")?.stringOrEmpty("sid")?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: data.optString("sid").trim()
+            ?: data.stringOrEmpty("sid").trim()
         val credentials = linkedMapOf("access_token" to accessToken)
-        data.optString("refreshToken").trim().takeIf { it.isNotEmpty() }
+        data.stringOrEmpty("refreshToken").trim().takeIf { it.isNotEmpty() }
             ?.let { credentials["refresh_token"] = it }
-        data.optString("subscriberId").trim().takeIf { it.isNotEmpty() }
+        data.stringOrEmpty("subscriberId").trim().takeIf { it.isNotEmpty() }
             ?.let { credentials["subscriber_id"] = it }
         sid.takeIf { it.isNotEmpty() }?.let { credentials["sid"] = it }
         return ProviderSession(
@@ -259,6 +259,8 @@ class TataPlayAdapter(
             expiresAtEpochMillis = null,
         )
     }
+
+    private fun JSONObject.stringOrEmpty(key: String): String = opt(key)?.let { it as? String }.orEmpty()
 
     private fun deviceDetails(): String = JSONObject()
         .put("device_type", "android")
@@ -326,7 +328,7 @@ class TataPlayAdapter(
                 val services = candidate.optJSONArray("services")?.let { array ->
                     buildList {
                         for (serviceIndex in 0 until array.length()) {
-                            array.optString(serviceIndex).takeIf { it.isNotBlank() }?.let(::add)
+                            array.opt(serviceIndex).credentialId()?.takeIf { it.isNotBlank() }?.let(::add)
                         }
                     }
                 }.orEmpty()
@@ -337,7 +339,7 @@ class TataPlayAdapter(
                 ) {
                     continue
                 }
-                val refId = candidate.optString("refId").trim()
+                val refId = candidate.opt("refId").credentialId()?.trim().orEmpty()
                 if (refId.isEmpty()) continue
                 add(
                     TataPlayLoginRef(
@@ -351,15 +353,23 @@ class TataPlayAdapter(
         }
     }
 
+    /** Rust accepts numeric subscriber identifiers; credentials/tokens must remain JSON strings. */
+    private fun Any?.credentialId(): String? = when (this) {
+        is String -> this
+        is Number -> toString()
+        else -> null
+    }
+
     private val CompletedResponse.isSuccessful: Boolean get() = statusCode in 200..299
 
     /** An upstream refusal: a client error is an input/credential problem, anything else a fault. */
-    private fun statusFailure(statusCode: Int): ProviderLoginFailure =
-        if (statusCode in 400..499) {
-            ProviderLoginFailure.INVALID_CREDENTIALS
-        } else {
+    private fun statusFailure(statusCode: Int, verifying: Boolean): ProviderLoginFailure = when {
+        statusCode == 408 || statusCode == 429 || statusCode in 300..399 || statusCode >= 500 ->
             ProviderLoginFailure.PROVIDER_UNAVAILABLE
-        }
+        verifying && statusCode in 400..499 -> ProviderLoginFailure.OTP_REJECTED
+        statusCode in 400..499 -> ProviderLoginFailure.INVALID_CREDENTIALS
+        else -> ProviderLoginFailure.PROVIDER_UNAVAILABLE
+    }
 
     private fun CompletedResponse.payload(): JSONObject {
         val root = try {
