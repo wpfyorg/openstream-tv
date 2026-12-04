@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tv.own.owntv.providers.ProviderAccount
 import tv.own.owntv.providers.ProviderAdapter
 import tv.own.owntv.providers.ProviderId
@@ -161,6 +163,14 @@ class ProviderManagerViewModel(
     private var attempt = 0L
 
     /**
+     * Serializes opening a pending login with the ownership check that precedes it. Without this,
+     * a superseded same-provider start could reach `beginLogin` after the current one, replacing
+     * the current flow's pending login; cancelling its own abandoned flow would then leave the
+     * viewer's live flow with nothing to commit against.
+     */
+    private val loginStart = Mutex()
+
+    /**
      * The job running the current login attempt's provider-facing step. Back/cancel, applicable
      * logout and supersession cancel it so a suspended adapter call stops instead of running on
      * with its result merely ignored. Switch, logout and restore work stays outside this job.
@@ -187,13 +197,23 @@ class ProviderManagerViewModel(
         flowProvider = provider
         flowId = null
         work.launch {
-            val pending = manager.beginLogin(provider, method)
-            if (myAttempt != attempt) {
-                manager.cancelPendingLogin(provider, pending.flowId)
-                return@launch
+            // Open the pending flow and publish the first stage under one gate. A start that was
+            // superseded before it got here must never reach beginLogin, and one superseded while
+            // beginLogin was in flight drops only its own flow: a newer start cannot have opened
+            // one yet, because it is waiting on this same gate.
+            loginStart.withLock {
+                if (myAttempt != attempt) return@launch
+                val opened = manager.beginLogin(provider, method)
+                if (myAttempt != attempt) {
+                    manager.cancelPendingLogin(provider, opened.flowId)
+                    return@launch
+                }
+                flowId = opened.flowId
+                flowIdentity = null
             }
-            flowId = pending.flowId
-            flowIdentity = null
+            // Ownership can have been revoked on another dispatcher between releasing the gate
+            // and publishing a stage; never show a stage for a flow that no longer owns the attempt.
+            if (myAttempt != attempt) return@launch
             when (method) {
                 // Guest providers have no form: the sign-in is the whole flow.
                 ProviderLoginMethod.GUEST ->

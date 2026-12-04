@@ -2,6 +2,7 @@ package tv.own.owntv.features.providers
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -12,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.CoroutineContext
 import tv.own.owntv.providers.ProviderAccount
 import tv.own.owntv.providers.ProviderAdapter
 import tv.own.owntv.providers.ProviderCredentials
@@ -114,14 +116,43 @@ class ProviderManagerViewModelTest {
     private class Fixture(
         repository: FakeRepository,
         adapters: List<ProviderAdapter>,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) {
         val repository = repository
-        val manager = ProviderSessionManager(repository, Dispatchers.Unconfined)
+        val manager = ProviderSessionManager(repository, ioDispatcher)
         val vm = ProviderManagerViewModel(
             manager = manager,
             boundAdapters = adapters,
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
+    }
+
+    /**
+     * Holds every manager I/O task until the test pumps it. [runNewest] releases the newest queued
+     * task first, the ordering a multi-threaded I/O dispatcher can produce when two login starts
+     * race; [drain] then finishes whatever that unblocked. [open] makes later I/O run inline so the
+     * rest of the flow needs no pumping.
+     */
+    private class GatedDispatcher : CoroutineDispatcher() {
+        private val queued = ArrayDeque<Runnable>()
+        private var open = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (open) block.run() else queued.addLast(block)
+        }
+
+        fun runNewest() {
+            check(queued.isNotEmpty()) { "expected queued manager I/O to reorder" }
+            queued.removeLast().run()
+        }
+
+        fun drain() {
+            while (queued.isNotEmpty()) queued.removeFirst().run()
+        }
+
+        fun open() {
+            open = true
+        }
     }
 
     private fun fixture(vararg adapters: ProviderAdapter) = Fixture(FakeRepository(), adapters.toList())
@@ -456,6 +487,89 @@ class ProviderManagerViewModelTest {
             LoginState.Credentials(ProviderId.JIOTV_PLUS, ProviderLoginMethod.OTP),
             login(f.vm),
         )
+    }
+
+    @Test
+    fun `a superseded same-provider start cannot invalidate the current flow`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.FASTWAY)
+        adapter.onPassword = { _, _ -> ProviderLoginResult.Authenticated(session(ProviderId.FASTWAY)) }
+        val io = GatedDispatcher()
+        val f = Fixture(FakeRepository(), listOf(adapter), io)
+        io.drain() // let the initial restore settle
+
+        // Two rapid starts for the same provider: the second is the flow the viewer keeps.
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.startLogin(ProviderId.FASTWAY)
+
+        // Run the newer opening job's I/O first, then the older, superseded one's: the ordering a
+        // multi-threaded dispatcher can produce when the newer call wins the race.
+        io.runNewest()
+        io.drain()
+        io.open()
+
+        assertTrue(login(f.vm) is LoginState.Credentials)
+        // The current flow's pending login is still there: the abandoned start removed only its
+        // own flow, so its authentication can still commit.
+        assertNotNull(f.manager.pendingLogin(ProviderId.FASTWAY))
+
+        f.vm.submitCredentials("viewer", "s3cret")
+
+        assertNull(login(f.vm))
+        assertEquals(ProviderId.FASTWAY, f.vm.state.value.activeProvider)
+        assertEquals("token", f.manager.session(ProviderId.FASTWAY)?.credentials?.value("accessToken"))
+        assertEquals(ProviderId.FASTWAY, f.repository.stored?.activeProvider)
+        assertNull(f.manager.pendingLogin(ProviderId.FASTWAY))
+    }
+
+    @Test
+    fun `cancelling a rapid restart leaves no orphaned pending login`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.FASTWAY)
+        adapter.onPassword = { _, _ -> ProviderLoginResult.Authenticated(session(ProviderId.FASTWAY)) }
+        val io = GatedDispatcher()
+        val f = Fixture(FakeRepository(), listOf(adapter), io)
+        io.drain()
+
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.cancelLogin()
+
+        // Let both abandoned opening jobs run in the adversarial order; neither may leave a
+        // pending login behind that a later flow would have to displace.
+        io.runNewest()
+        io.drain()
+        io.open()
+
+        assertNull(login(f.vm))
+        assertNull(f.manager.pendingLogin(ProviderId.FASTWAY))
+        assertEquals(0, f.repository.writeCount)
+
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.submitCredentials("viewer", "s3cret")
+
+        assertEquals(ProviderId.FASTWAY, f.vm.state.value.activeProvider)
+        assertNotNull(f.manager.session(ProviderId.FASTWAY))
+    }
+
+    @Test
+    fun `logout during a rapid restart leaves no orphaned pending login`() = runBlocking {
+        val adapter = FakeAdapter(ProviderId.FASTWAY)
+        adapter.onPassword = { _, _ -> ProviderLoginResult.Authenticated(session(ProviderId.FASTWAY)) }
+        val io = GatedDispatcher()
+        val f = Fixture(FakeRepository(), listOf(adapter), io)
+        io.drain()
+
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.startLogin(ProviderId.FASTWAY)
+        f.vm.logout(ProviderId.FASTWAY)
+
+        io.runNewest()
+        io.drain()
+        io.open()
+
+        assertNull(login(f.vm))
+        assertNull(f.manager.pendingLogin(ProviderId.FASTWAY))
+        assertEquals(0, f.repository.writeCount)
+        assertNull(f.manager.session(ProviderId.FASTWAY))
     }
 
     @Test
