@@ -5,7 +5,8 @@
 -->
 <resources>
     <string name="ost_providers_title">Providers</string>
-    <string name="ost_providers_subtitle">Sign in to a TV provider, switch the active one, or sign out.</string>
+    <string name="ost_providers_subtitle">Sign in to a provider or switch between your signed-in accounts.</string>
+    <string name="ost_providers_subtitle_phone">Sign in or switch providers.</string>
     <string name="ost_providers_restore_failed">Saved provider sessions could not be read on this device. You can sign in again; nothing else was affected.</string>
     <string name="ost_providers_exit">Exit</string>
 
@@ -18,9 +19,9 @@
     <string name="ost_provider_vzy">VZY</string>
 
     <string name="ost_providers_not_available">Not available in this build</string>
-    <string name="ost_providers_method_otp">Sign in with a one-time code</string>
-    <string name="ost_providers_method_password">Sign in with a password</string>
-    <string name="ost_providers_method_guest">Start a guest session</string>
+    <string name="ost_providers_method_otp">One-time code</string>
+    <string name="ost_providers_method_password">Password</string>
+    <string name="ost_providers_method_guest">Guest access</string>
     <string name="ost_providers_connected">Signed in</string>
     <string name="ost_providers_signed_in_with">Signed in · %1$s</string>
     <string name="ost_providers_active">Active provider</string>
@@ -29,17 +30,24 @@
     <string name="ost_providers_sign_in">Sign in</string>
     <string name="ost_providers_sign_out">Sign out</string>
     <string name="ost_providers_make_active">Make active</string>
-    <string name="ost_providers_verify">Verify code</string>
+    <string name="ost_providers_send_code">Send code</string>
+    <string name="ost_providers_verify">Verify</string>
     <string name="ost_providers_resend">Resend code</string>
 
     <string name="ost_providers_sign_in_title">Sign in to %1$s</string>
+    <string name="ost_providers_identity_body">Enter your phone number or subscriber ID.</string>
+    <string name="ost_providers_password_body">Enter your %1$s account details.</string>
     <string name="ost_providers_identity_label">Phone or subscriber ID</string>
+    <string name="ost_providers_identity_placeholder">Enter phone number or ID</string>
     <string name="ost_providers_password_label">Password</string>
-    <string name="ost_providers_otp_title">Enter the code</string>
-    <string name="ost_providers_otp_body">Enter the one-time code that was sent to you.</string>
+    <string name="ost_providers_password_placeholder">Enter password</string>
+    <string name="ost_providers_otp_title">Enter your code</string>
+    <string name="ost_providers_otp_body">Use the one-time code you received from %1$s.</string>
     <string name="ost_providers_otp_label">One-time code</string>
-    <string name="ost_providers_choose_account_title">Choose a subscriber</string>
-    <string name="ost_providers_choose_account_body">Choose which subscriber account to sign in as.</string>
+    <string name="ost_providers_otp_placeholder">Enter code</string>
+    <string name="ost_providers_choose_account_title">Choose a subscription</string>
+    <string name="ost_providers_choose_account_body">Select the %1$s subscription you want to use.</string>
+    <string name="ost_providers_subscriber_ending">Subscriber ending %1$s</string>
     <string name="ost_providers_working">Signing in…</string>
 
     <string name="ost_providers_error_credentials">That username or password was not accepted.</string>
