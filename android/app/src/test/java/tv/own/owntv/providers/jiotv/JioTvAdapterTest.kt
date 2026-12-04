@@ -110,6 +110,27 @@ class JioTvAdapterTest {
         return "eyJhbGciOiJIUzI1NiJ9." + encode(payload) + ".signature"
     }
 
+    /** A complete verification body carrying a real token, before any padding is added. */
+    private fun verifiedBody(token: String): String = JSONObject()
+        .put("ssoToken", "sso-secret")
+        .put("authToken", token)
+        .put("refreshToken", "refresh-secret")
+        .put(
+            "sessionAttributes",
+            JSONObject().put(
+                "user",
+                JSONObject().put("subscriberId", "crm-secret").put("unique", "unique-secret"),
+            ),
+        )
+        .toString()
+
+    /** A valid body pushed past the adapter's 256 KiB cap by a JSON padding field. */
+    private fun paddedBeyondCap(body: String): String =
+        JSONObject(body).put("padding", "x".repeat(300 * 1024)).toString()
+
+    /** A valid body pushed past the cap by trailing JSON whitespace, which JSON parsers ignore. */
+    private fun paddedWithWhitespace(body: String): String = body + " ".repeat(300 * 1024)
+
     @Test
     fun `send and verify OTP produce a session with the Rust store schema`() = runBlocking {
         val exp = 1_700_003_600L
@@ -282,10 +303,12 @@ class JioTvAdapterTest {
 
     @Test
     fun `an oversized verification reply is a coarse protocol failure`() = runBlocking {
+        // A complete, otherwise valid verification body whose only defect is being padded past the
+        // cap with trailing JSON whitespace, on a reply with no declared length (a chunked reply).
+        // Uncapped, this exact payload authenticates, so this assertion pins the bound itself.
+        val oversized = paddedWithWhitespace(verifiedBody(jwt(now / 1000 + 3_600)))
         provider.reply(204, "")
-        // 300 KiB of junk: far past the adapter's 256 KiB body cap, on a reply with no declared
-        // length, the shape a chunked response takes.
-        provider.replyWithoutLength(200, "x".repeat(300 * 1024))
+        provider.replyWithoutLength(200, oversized)
         val adapter = adapter()
         val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
 
@@ -296,7 +319,9 @@ class JioTvAdapterTest {
 
     @Test
     fun `an oversized send reply never yields a challenge`() = runBlocking {
-        provider.replyWithoutLength(200, "x".repeat(300 * 1024))
+        // The same 2xx JSON an accepting endpoint could send, padded past the cap: uncapped, the
+        // adapter yields a challenge, so only the bound can produce the coarse failure asserted.
+        provider.reply(200, paddedBeyondCap(JSONObject().put("status", "ok").toString()))
 
         val result = adapter().requestOtp("9120031376")
 
