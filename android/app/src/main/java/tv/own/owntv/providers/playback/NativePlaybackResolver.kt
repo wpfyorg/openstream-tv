@@ -1,9 +1,11 @@
 package tv.own.owntv.providers.playback
 
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,7 +35,12 @@ import tv.own.owntv.providers.ProviderSessionManager
  * external reauthentication, import or provider switch is a different login and is rejected rather
  * than silently retuned. If the provider has no refresh flow, or its credentials do not permit one,
  * the stored session stays present and the caller receives a sanitized
- * [PlaybackFailure.UNAUTHORIZED].
+ * [PlaybackFailure.UNAUTHORIZED]. A refresh transport/parse failure or a local write refusal is
+ * reported as [PlaybackFailure.UNAVAILABLE] instead, so a provider outage or a failed save is
+ * retryable rather than shown as a sign-in failure. Once a refresh request has started, the rotation
+ * and its compare-and-replace run together under [NonCancellable]: a cancelled tune must not drop a
+ * single-use token the provider already rotated, and the request itself stays bounded by
+ * [tv.own.owntv.providers.catalog.CatalogHttp]'s deadline.
  */
 internal class NativePlaybackResolver(
     private val manager: ProviderSessionManager,
@@ -243,33 +250,45 @@ internal class NativePlaybackResolver(
                 throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
             }
 
-            val refreshed = try {
-                source.refresh(live.session)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: PlaybackResolutionException) {
-                throw failure
-            } catch (_: Exception) {
-                // Refresh failures are provider material too; never forward their messages.
-                throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
-            }
-
-            // Null means the provider cannot refresh (no flow, or the stored credentials do not
-            // permit it). Leave the session exactly as it is and report the denial sanitized.
-            if (refreshed == null ||
-                refreshed == live.session ||
-                refreshed.provider != source.provider
-            ) {
-                throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
-            }
-
-            // The provider has already rotated a token, so this commit and its record must not be
-            // torn by cancellation: otherwise a persisted generation could exist without the
-            // record that proves it belongs to this tune. Only this compare-and-replace-and-record
-            // tail is non-cancellable; the provider refresh above stays fully cancellable. The tail
-            // runs under this provider's gate mutex, so committedRefreshRevision either blocks here
-            // or sees the exact committed revision, never an intermediate publication.
+            // A cancelled tune must not be able to drop a refresh response the provider has
+            // already issued. JioTV and JioTV+ refresh tokens are single-use and rotate on every
+            // call, so a discarded response leaves the stored session holding a token the server
+            // has already retired; the next tune that needs a refresh then fails and the user must
+            // sign in again. Once the rotation starts, the provider call and its
+            // compare-and-replace + record therefore run together under NonCancellable. Each
+            // request is still bounded: CatalogHttp enforces a request deadline (20 s) and its own
+            // timeout, so this window cannot outlive one refresh. Cancellation before the rotation
+            // starts is still preserved, because the check below runs on the caller's job first.
+            coroutineContext.ensureActive()
             val refreshedActive = withContext(NonCancellable) {
+                val refreshed = try {
+                    source.refresh(live.session)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: PlaybackResolutionException) {
+                    throw failure
+                } catch (_: Exception) {
+                    // A transport or parse failure is not a confirmed credential rejection: report
+                    // it as unavailable so the panel offers a retry rather than a sign-in prompt.
+                    // Provider messages are never forwarded.
+                    throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+                }
+
+                // Null means the provider cannot refresh (no flow, or the stored credentials do
+                // not permit it). Leave the session exactly as it is and report the denial
+                // sanitized.
+                if (refreshed == null ||
+                    refreshed == live.session ||
+                    refreshed.provider != source.provider
+                ) {
+                    throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+                }
+
+                // The provider has already rotated a token, so this commit and its record must not
+                // be torn by cancellation: otherwise a persisted generation could exist without the
+                // record that proves it belongs to this tune. The tail runs under this provider's
+                // gate mutex, so committedRefreshRevision either blocks here or sees the exact
+                // committed revision, never an intermediate publication.
                 val committed = manager.replaceActiveSessionIfCurrent(
                     provider = source.provider,
                     revision = live.revision,
@@ -302,33 +321,19 @@ internal class NativePlaybackResolver(
                 }
             }
             if (refreshedActive == null) {
-                rejectLostRefresh(source.provider, live)
+                rejectLostRefresh()
             }
             refreshedActive
         }
     }
 
     /**
-     * After a lost compare-and-replace: a write refusal with the session unchanged is an
-     * authorization failure; any actual session change is an external login and is superseded.
+     * A lost compare-and-replace never persisted or recorded anything, so there is no rotation to
+     * record and the provider's replacement must not be replayed. Whether the exact failed session
+     * survived (a local write refusal) or a different login committed while the refresh was in
+     * flight, the provider accepted the refresh and this is not a credential denial: the caller gets
+     * a retryable availability failure instead of a sign-in prompt.
      */
-    private suspend fun rejectLostRefresh(
-        provider: ProviderId,
-        expected: ActiveProviderSession,
-    ): Nothing {
-        val now = manager.activeProviderSession()
-            ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-        if (now.provider != provider) {
-            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-        }
-        if (now.session == expected.session && now.revision == expected.revision) {
-            // The same session and generation survived: the persistent write was refused or
-            // nothing changed. Keep the session present and let the caller see the sanitized
-            // authorization failure.
-            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
-        }
-        // A -> B -> A, an external reauthentication or a logout changed the live generation while
-        // the refresh was in flight. Never retune it as if this resolver's refresh had committed.
+    private fun rejectLostRefresh(): Nothing =
         throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-    }
 }

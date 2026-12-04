@@ -117,6 +117,22 @@ class JioTvPlusPlaybackSourceTest {
             playback.headers["User-Agent"])
         assertTrue(playback.headers.keys.none { it.equals("ssotoken", ignoreCase = true) })
         assertTrue(playback.headers.keys.none { it.equals("x-accesstoken", ignoreCase = true) })
+        val keyRequest = requireNotNull(playback.key) { "expected an HLS key request" }
+        assertEquals("https://tv.media.jio.com/key.pkey", keyRequest.keyUrl.toString())
+        assertEquals("sso-secret", keyRequest.headers["ssotoken"])
+        assertEquals("access-secret", keyRequest.headers["accesstoken"])
+        assertEquals("230203144000", keyRequest.headers["srno"])
+        assertEquals("101", keyRequest.headers["channelId"])
+        assertEquals("subscriber-secret", keyRequest.headers["subscriberid"])
+        assertEquals("subscriber-secret", keyRequest.headers["crmid"])
+        assertEquals("unique-account-secret", keyRequest.headers["uniqueId"])
+        assertEquals("device-android", keyRequest.headers["deviceId"])
+        assertEquals("NzNiMDhlYzQyNjJm", keyRequest.headers["appkey"])
+        assertEquals("tvYR7NSNn7rymo3F", keyRequest.headers["usergroup"])
+        assertEquals("android", keyRequest.headers["os"])
+        assertEquals("phone", keyRequest.headers["devicetype"])
+        assertEquals("422", keyRequest.headers["versionCode"])
+        assertTrue(playback.headers.keys.none { it.equals("accesstoken", ignoreCase = true) })
 
         val recorded = provider.requests.single()
         assertEquals("POST", recorded.request.method)
@@ -159,6 +175,7 @@ class JioTvPlusPlaybackSourceTest {
         assertEquals("https://cdn.invalid/auto.m3u8?hdnea=token-plus",
             playback.manifestUrl.toString())
         assertEquals("__hdnea__=token-plus", playback.headers["Cookie"])
+        assertEquals("__hdnea__=token-plus", playback.key?.headers?.get("Cookie"))
     }
 
     @Test
@@ -331,6 +348,31 @@ class JioTvPlusPlaybackSourceTest {
         val drm = requireNotNull(playback.drm)
         assertFalse(drm.toString().contains("license.invalid"))
         assertFalse(drm.toString().contains("sso-secret"))
+    }
+
+    @Test
+    fun `an hls key request never renders its endpoint or account headers`() = runBlocking {
+        provider.reply(
+            200,
+            """
+            {"code":200,"data":{"contentId":"101",
+             "m3u8":{"auto":"https://cdn.invalid/live.m3u8?hdnea=stream-secret"},
+             "mpd":{},"keyURL":""}}
+            """.trimIndent(),
+        )
+
+        val playback = source.resolve(session(), "ex_101")
+        val key = requireNotNull(playback.key)
+
+        listOf(playback.toString(), key.toString()).forEach { rendered ->
+            assertFalse(rendered.contains("tv.media.jio.com"))
+            assertFalse(rendered.contains("key.pkey"))
+            assertFalse(rendered.contains("access-secret"))
+            assertFalse(rendered.contains("sso-secret"))
+            assertFalse(rendered.contains("subscriber-secret"))
+            assertFalse(rendered.contains("stream-secret"))
+            assertFalse(rendered.contains("ssotoken"))
+        }
     }
 
     private companion object {

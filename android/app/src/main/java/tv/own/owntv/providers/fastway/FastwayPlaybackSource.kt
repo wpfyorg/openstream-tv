@@ -34,13 +34,25 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * than resolved; only a live row with a non-empty stream URL can play. Every catalogue row is
  * DASH, so no HLS fallback is invented.
  *
+ * Row selection mirrors `FastwayCatalogSource`: the catalogue's eligibility test (subscribed,
+ * non-empty stream URL, live mode, not the radio/Favorites genres) is applied in feed order, and
+ * the last surviving duplicate of an id wins. Selecting the first matching feed row instead would
+ * resolve a row the catalogue replaced, for example a non-live duplicate that precedes the live
+ * row the user actually sees. The subscription list stays a separate step and is authoritative.
+ *
+ * A malformed subscription envelope (a missing or non-list `response_object`) is a provider
+ * failure, reported as unavailable; only a well-formed list that omits the channel is an
+ * entitlement denial, reported as unauthorized.
+ *
  * Clear rows return the manifest with the player user agent the Fastway CDN expects
  * (`UlkaExoPlayer/...`, from `src/fastway.rs`). Encrypted rows first exchange
  * `encryption_url` for a short-lived PallyCon token at the provider's own token-issue endpoint,
  * then return the PallyCon license URL with the token and client-meta headers the Rust license
  * proxy sends. The legacy Fastway API has no TLS listener and therefore still needs plain HTTP
  * (issue #63), while the license itself is acquired over TLS on the same PallyCon host and path;
- * this source adds no endpoint, bypass or fallback.
+ * this source adds no invented endpoint, bypass or fallback. The genre lookup that reproduces the
+ * catalogue's radio/Favorites exclusion is the same `/apiv2/channels/genre` call the catalogue
+ * makes.
  *
  * The access token has no refresh endpoint separate from a full username/password login, so
  * [refresh] keeps the default and the session is preserved. Nothing here logs, and
@@ -62,17 +74,19 @@ internal class FastwayPlaybackSource(
         }
         val auth = AUTH_PREFIX + accessToken
 
-        val row = fetchChannelRow(auth, providerChannelId)
-            ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-        if (!isSubscribed(auth, row.id)) {
+        val rows = fetchChannelRows(auth)
+        val matching = rows.filter { it.id == providerChannelId }
+        if (matching.isEmpty()) {
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
+        if (providerChannelId !in subscribedIds(auth)) {
             throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
         }
-        if (row.channelMode.isNotEmpty() &&
-            !row.channelMode.equals(CHANNEL_MODE_LIVE, ignoreCase = true)
-        ) {
-            throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
-        }
-        val manifest = row.streamUrl.trim().toHttpUrlOrNull()
+        val genres = fetchGenres(auth)
+        // The catalogue keys rows by id, so the last eligible duplicate is the one it exposes.
+        val row = matching.lastOrNull { it.isCatalogueEligible(genres) }
+            ?: throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
+        val manifest = row.streamUrl.toHttpUrlOrNull()
             ?.takeIf { it.scheme == SCHEME_HTTPS || it.scheme == SCHEME_HTTP }
             ?: throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
 
@@ -88,32 +102,52 @@ internal class FastwayPlaybackSource(
     }
 
     /**
-     * Fetches the catalogue row for [contentId]. A missing row is reported by the caller as
-     * unavailable; the row itself is not proof of entitlement, which only the subscribed list is.
+     * The full catalogue in feed order. Rows keep `genre_id` so playback can apply the catalogue's
+     * radio/Favorites exclusion; duplicate ids stay in order because the catalogue's last
+     * eligible duplicate is the row it exposes.
      */
-    private suspend fun fetchChannelRow(auth: String, contentId: Long): ChannelRow? {
+    private suspend fun fetchChannelRows(auth: String): List<ChannelRow> {
         val rows = envelopeRows(read(channelsRequest(auth)))
+        val channels = ArrayList<ChannelRow>(rows.length())
         for (index in 0 until rows.length()) {
             val row = rows.optJSONObject(index) ?: continue
-            if (longValue(row.opt(KEY_ID)) != contentId) continue
-            return ChannelRow(
-                id = contentId,
+            val id = longValue(row.opt(KEY_ID)) ?: continue
+            channels += ChannelRow(
+                id = id,
+                genreId = longValue(row.opt(KEY_GENRE_ID)) ?: 0L,
                 streamUrl = stringValue(row.opt(KEY_STREAM_URL)).orEmpty(),
                 channelMode = stringValue(row.opt(KEY_CHANNEL_MODE)).orEmpty(),
                 encryptionUrl = stringValue(row.opt(KEY_ENCRYPTION_URL)).orEmpty(),
             )
         }
-        return null
+        return channels
     }
 
-    /** The account-scoped subscribed list; `channels/list` also contains unsubscribed rows. */
-    private suspend fun isSubscribed(auth: String, contentId: Long): Boolean {
-        val rows = envelopeRows(read(subscribedRequest(auth)))
+    /**
+     * The account-scoped subscribed list; `channels/list` also contains unsubscribed rows. A valid
+     * list is a JSON array of row objects: anything else is a response we could not read, not an
+     * empty account, so it must not become an authorization denial.
+     */
+    private suspend fun subscribedIds(auth: String): Set<Long> {
+        val rows = subscriptionRows(read(subscribedRequest(auth)))
+        val ids = HashSet<Long>(rows.length())
         for (index in 0 until rows.length()) {
             val row = rows.optJSONObject(index) ?: continue
-            if (longValue(row.opt(KEY_ID)) == contentId) return true
+            longValue(row.opt(KEY_ID))?.let { ids += it }
         }
-        return false
+        return ids
+    }
+
+    /** The genre names the catalogue's radio/Favorites exclusion needs, keyed by genre id. */
+    private suspend fun fetchGenres(auth: String): Map<Long, String> {
+        val rows = envelopeRows(read(genresRequest(auth)))
+        val genres = HashMap<Long, String>(rows.length())
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val id = longValue(row.opt(KEY_ID)) ?: continue
+            genres[id] = stringValue(row.opt(KEY_NAME)).orEmpty()
+        }
+        return genres
     }
 
     /**
@@ -128,15 +162,7 @@ internal class FastwayPlaybackSource(
             .get()
             .build()
         val root = parse(read(request))
-        val status = root.optLong(KEY_STATUS_CODE, 0L)
-        if (status == BAD_TOKEN_STATUS || root.optString(KEY_ERROR_DESCRIPTION)
-                .equals(BAD_TOKEN, ignoreCase = true)
-        ) {
-            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
-        }
-        if (status != 0L && status !in 200L..202L) {
-            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-        }
+        requireEnvelope(root)
         val token = root.optJSONArray(KEY_RESPONSE_OBJECT)
             ?.optJSONObject(0)
             ?.stringValue(KEY_BASE64_TOKEN)
@@ -170,6 +196,12 @@ internal class FastwayPlaybackSource(
         .get()
         .build()
 
+    private fun genresRequest(auth: String): Request = Request.Builder()
+        .url(API_BASE + GENRES_PATH)
+        .header(HEADER_AUTH, auth)
+        .get()
+        .build()
+
     private suspend fun read(request: Request): String = try {
         http.read(request)
     } catch (failure: IOException) {
@@ -178,6 +210,32 @@ internal class FastwayPlaybackSource(
 
     private fun envelopeRows(body: String): JSONArray {
         val root = parse(body)
+        requireEnvelope(root)
+        return root.optJSONArray(KEY_RESPONSE_OBJECT) ?: JSONArray()
+    }
+
+    /**
+     * A subscription denial is only a denial when the provider returned a readable list. A
+     * successful envelope with a missing or non-list `response_object` is a provider/parse failure
+     * and must stay unavailable, otherwise an unreadable list would look like an account that
+     * subscribes to nothing.
+     */
+    private fun subscriptionRows(body: String): JSONArray {
+        val root = parse(body)
+        requireEnvelope(root)
+        val response = root.opt(KEY_RESPONSE_OBJECT)
+        if (response !is JSONArray) {
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
+        for (index in 0 until response.length()) {
+            if (response.opt(index) !is JSONObject) {
+                throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+            }
+        }
+        return response
+    }
+
+    private fun requireEnvelope(root: JSONObject) {
         val status = root.optLong(KEY_STATUS_CODE, 0L)
         if (status == BAD_TOKEN_STATUS || root.optString(KEY_ERROR_DESCRIPTION)
                 .equals(BAD_TOKEN, ignoreCase = true)
@@ -187,7 +245,6 @@ internal class FastwayPlaybackSource(
         if (status != 0L && status !in 200L..202L) {
             throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
-        return root.optJSONArray(KEY_RESPONSE_OBJECT) ?: JSONArray()
     }
 
     private fun parse(body: String): JSONObject = try {
@@ -217,8 +274,26 @@ internal class FastwayPlaybackSource(
             else -> null
         }
 
+    /**
+     * `Catalogue::build`/`FastwayCatalogSource.buildChannels` eligibility. A row that the catalogue
+     * drops is never the playable row for an id, even if it comes last in the feed, so the same
+     * predicates must decide which duplicate playback uses.
+     */
+    private fun ChannelRow.isCatalogueEligible(genres: Map<Long, String>): Boolean {
+        if (streamUrl.isBlank()) return false
+        if (channelMode.isNotEmpty() && !channelMode.equals(CHANNEL_MODE_LIVE, ignoreCase = true)) {
+            return false
+        }
+        val genreName = genres[genreId].orEmpty()
+        return genreId != RADIO_GENRE_ID &&
+            genreId != FAVORITES_GENRE_ID &&
+            !genreName.equals(RADIO_GENRE_NAME, ignoreCase = true) &&
+            !genreName.equals(FAVORITES_GENRE_NAME, ignoreCase = true)
+    }
+
     private class ChannelRow(
         val id: Long,
+        val genreId: Long,
         val streamUrl: String,
         val channelMode: String,
         val encryptionUrl: String,
@@ -228,13 +303,15 @@ internal class FastwayPlaybackSource(
         /**
          * The Fastway client endpoints. The legacy provider API is plain HTTP in the shipped
          * client and has no TLS listener, so it stays HTTP (issue #63); the PallyCon license is the
-         * same host and path the provider token targets, acquired over TLS. The source contacts
-         * nothing else except the provider-supplied manifest CDN.
+         * same host and path the provider token targets, acquired over TLS. `channels/genre` is the
+         * same catalogue endpoint `FastwayCatalogSource` reads. The source contacts nothing else
+         * except the provider-supplied manifest CDN.
          */
         const val API_BASE = "http://fwlivetvapp.netplus.co.in:8080"
         const val PALLYCON_LICENSE_URL = "https://license.pallycon.com/ri/licenseManager.do"
         const val CHANNELS_PATH = "/apiv2/channels/list"
         const val SUBSCRIBED_PATH = "/apiv2/channels/sublist?platform=2"
+        const val GENRES_PATH = "/apiv2/channels/genre"
         const val TOKEN_ISSUE_PATH = "/apiv2/pallycon/TokenIssueV3?contentId="
 
         /** `PLAYER_USER_AGENT` from `src/fastway.rs`; the Fastway CDN expects this agent. */
@@ -266,9 +343,17 @@ internal class FastwayPlaybackSource(
         const val KEY_RESPONSE_OBJECT = "response_object"
         const val KEY_BASE64_TOKEN = "base64Token"
         const val KEY_ID = "id"
+        const val KEY_GENRE_ID = "genre_id"
+        const val KEY_NAME = "name"
         const val KEY_STREAM_URL = "stream_url"
         const val KEY_CHANNEL_MODE = "channel_mode"
         const val KEY_ENCRYPTION_URL = "encryption_url"
+
+        /** `Catalogue::build`: the radio and pseudo "Favorites" genres are not live channels. */
+        const val RADIO_GENRE_ID = 52L
+        const val FAVORITES_GENRE_ID = 666L
+        const val RADIO_GENRE_NAME = "radio"
+        const val FAVORITES_GENRE_NAME = "favorites"
 
         const val BAD_TOKEN_STATUS = 888L
         const val BAD_TOKEN = "BAD_TOKEN"

@@ -33,21 +33,41 @@ internal data class PlaybackDrm(
 }
 
 /**
+ * The provider's HLS AES-128 key authorization: the exact key endpoint that may receive [headers].
+ *
+ * Jio's key endpoint rejects a UA/cookie-only request, but its account headers must never travel to
+ * the manifests, the segments or an arbitrary redirect target. [keyUrl] is therefore the provider's
+ * fixed key origin and path, never the manifest origin; the player sends [headers] only to a key
+ * request whose URL matches that origin and path exactly (query string aside). [toString] renders
+ * neither the URL nor a header value.
+ */
+internal data class PlaybackKeyRequest(
+    val keyUrl: HttpUrl,
+    val headers: Map<String, String> = emptyMap(),
+) {
+    override fun toString(): String =
+        "PlaybackKeyRequest(headers=${headers.size}, keyUrl=<redacted>)"
+}
+
+/**
  * One playable provider stream: the manifest URL the player opens, the container it uses, the
- * headers every manifest/segment request needs, and the licence request when it is protected.
+ * headers every manifest/segment request needs, the trusted HLS key request when it has one, and
+ * the licence request when it is protected.
  *
  * Manifest query parameters are integration data, not identity: they can carry short-lived
- * signatures, so the URL, the headers and the DRM licence URL are never rendered by [toString] or
- * a log. [drm]'s own [PlaybackDrm.toString] applies the same rule.
+ * signatures, so the URL, the headers, the key request and the DRM licence URL are never rendered
+ * by [toString] or a log. [key] and [drm] apply the same rule through their own [toString]s.
  */
 internal data class NativePlayback(
     val manifestUrl: HttpUrl,
     val protocol: PlaybackProtocol,
     val headers: Map<String, String> = emptyMap(),
+    val key: PlaybackKeyRequest? = null,
     val drm: PlaybackDrm? = null,
 ) {
     override fun toString(): String =
-        "NativePlayback(protocol=$protocol, headers=${headers.size}, drm=$drm, manifestUrl=<redacted>)"
+        "NativePlayback(protocol=$protocol, headers=${headers.size}, key=$key, drm=$drm, " +
+            "manifestUrl=<redacted>)"
 }
 
 /**

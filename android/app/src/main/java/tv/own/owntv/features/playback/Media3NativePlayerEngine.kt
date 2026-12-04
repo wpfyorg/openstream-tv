@@ -5,14 +5,17 @@ import android.net.Uri
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -63,6 +69,12 @@ internal class Media3NativePlayerEngine(
     // No engine-level MediaSourceFactory: prepare builds a local one per tune and passes the
     // created source to the player, so a retune has no shared factory to mutate.
     private val player: ExoPlayer = ExoPlayer.Builder(context).build()
+
+    // The decoded display ratio of the tune's current video, cleared by clear(), which prepare()
+    // calls before every retune, and by release(). The screen collects this to fit the picture
+    // inside its bounds without distortion.
+    private val aspectRatio = VideoAspectRatioTracker()
+    val videoAspectRatio: StateFlow<Float?> = aspectRatio.ratio
 
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
     private var released = false
@@ -111,6 +123,10 @@ internal class Media3NativePlayerEngine(
                 NativePlaybackLog.marker(NativePlaybackMarker.FIRST_FRAME)
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                aspectRatio.onVideoSize(videoSize)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val sink = eventSink ?: return
                 val status = httpStatusOf(error)
@@ -147,8 +163,7 @@ internal class Media3NativePlayerEngine(
         // factory it was built with, so reusing a provider would let a cached manager outlive the
         // tune whose licence policy it captured. Here both objects belong only to this prepare,
         // and an unprotected tune gets a provider with no licence factory at all.
-        val mediaFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(OkHttpDataSource.Factory(mediaClient))
+        val mediaDataSourceFactory = OkHttpDataSource.Factory(mediaClient)
         val drmProvider = DefaultDrmSessionManagerProvider()
         request.drm?.let { drm ->
             // The transport is handed this tune's policy by value. It cannot read engine state, so
@@ -159,9 +174,28 @@ internal class Media3NativePlayerEngine(
                 OkHttpDataSource.Factory(licenseTransport(licensePolicy)),
             )
         }
-        mediaFactory.setDrmSessionManagerProvider(drmProvider)
 
-        player.setMediaSource(mediaFactory.createMediaSource(mediaItemOf(request)))
+        val mediaItem = mediaItemOf(request)
+        val key = request.key
+        val mediaSource = if (key != null && request.mimeType == MimeTypes.APPLICATION_M3U8) {
+            // Media3 asks an HlsDataSourceFactory for a data source per data type. The media
+            // factory is used for the manifest and the segments; a separate, from-scratch key
+            // transport is used only for the AES-128 encryption keys (C.DATA_TYPE_DRM), with this
+            // tune's exact key origin/path policy and redirects refused.
+            val keyFactory = OkHttpDataSource.Factory(keyTransport(PlaybackHeaderPolicy.forKey(key), policy))
+            HlsMediaSource.Factory(
+                NativeHlsDataSourceFactory(media = mediaDataSourceFactory, key = keyFactory),
+            )
+                .setDrmSessionManagerProvider(drmProvider)
+                .createMediaSource(mediaItem)
+        } else {
+            DefaultMediaSourceFactory(context)
+                .setDataSourceFactory(mediaDataSourceFactory)
+                .setDrmSessionManagerProvider(drmProvider)
+                .createMediaSource(mediaItem)
+        }
+
+        player.setMediaSource(mediaSource)
         player.playWhenReady = true
         player.prepare()
         startPositionMarker()
@@ -172,6 +206,7 @@ internal class Media3NativePlayerEngine(
         positionJob?.cancel()
         positionJob = null
         eventSink = null
+        aspectRatio.clear()
         if (released) return
         player.stop()
         player.clearMediaItems()
@@ -194,6 +229,7 @@ internal class Media3NativePlayerEngine(
         positionJob?.cancel()
         positionJob = null
         eventSink = null
+        aspectRatio.clear()
         player.stop()
         player.clearMediaItems()
         player.clearVideoSurface()
@@ -276,5 +312,38 @@ internal class Media3NativePlayerEngine(
 
     private companion object {
         const val POSITION_SAMPLE_MS = 2_000L
+    }
+}
+
+/**
+ * The decoded video's display width-to-height ratio, or null while no valid size is known.
+ *
+ * Media3 reports the pixel width-to-height ratio alongside the decoded size. A settling or malformed
+ * report (zero/negative dimensions, a zero/negative/non-finite pixel ratio, or a non-finite result)
+ * is reported as null so the surface falls back to its designed bounds instead of collapsing.
+ */
+internal fun videoDisplayAspectRatio(videoSize: VideoSize): Float? {
+    if (videoSize.width <= 0 || videoSize.height <= 0) return null
+    val pixelRatio = videoSize.pixelWidthHeightRatio
+    if (!pixelRatio.isFinite() || pixelRatio <= 0f) return null
+    val ratio = videoSize.width * pixelRatio / videoSize.height
+    return ratio.takeIf { it.isFinite() && it > 0f }
+}
+
+/**
+ * Holds one tune's decoded aspect ratio. The engine feeds it from
+ * [Player.Listener.onVideoSizeChanged] and clears it on every retune (via [clear]) and on release, so
+ * the screen never fits a new channel to the previous channel's shape.
+ */
+internal class VideoAspectRatioTracker {
+    private val _ratio = MutableStateFlow<Float?>(null)
+    val ratio: StateFlow<Float?> = _ratio.asStateFlow()
+
+    fun onVideoSize(videoSize: VideoSize) {
+        _ratio.value = videoDisplayAspectRatio(videoSize)
+    }
+
+    fun clear() {
+        _ratio.value = null
     }
 }

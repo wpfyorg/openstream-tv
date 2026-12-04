@@ -1,6 +1,10 @@
 package tv.own.owntv.features.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -27,21 +31,28 @@ internal data class PlaybackOrigin(val scheme: String, val host: String, val por
 }
 
 /**
- * The origin-scoped header policy of one request origin: the media headers of a [NativePlayback], or
- * its licence key-request headers.
+ * The origin-scoped header policy of one request: the media headers of a [NativePlayback], its
+ * licence key-request headers, or its HLS AES-key headers.
  *
  * Media3's data sources are the only consumers: a network interceptor asks this policy for the
  * headers of each *actual* request, so a same-origin redirect and a normal segment request keep
- * working while a cross-origin redirect or an unrelated request loses them. The policy never
- * renders a URL or a header value.
+ * working while a cross-origin redirect or an unrelated request loses them. A key policy adds the
+ * exact key path to the origin, so the same origin but a different path is still refused. The policy
+ * never renders a URL or a header value.
  */
 internal class PlaybackHeaderPolicy(
     private val origin: PlaybackOrigin,
     private val headers: Map<String, String>,
+    /** Exact encoded path for a key request; null lets the whole origin use the policy. */
+    private val path: String? = null,
 ) {
-    /** The headers this policy allows for [url]; empty when it is not the manifest's origin. */
+    /** The headers this policy allows for [url]; empty when it is not this policy's exact target. */
     fun headersFor(url: HttpUrl): Map<String, String> =
-        if (PlaybackOrigin.of(url) == origin) headers else emptyMap()
+        if (PlaybackOrigin.of(url) == origin && (path == null || url.encodedPath == path)) {
+            headers
+        } else {
+            emptyMap()
+        }
 
     /**
      * The form both transports install: a request to any other origin does not merely skip the
@@ -78,6 +89,16 @@ internal class PlaybackHeaderPolicy(
             origin = PlaybackOrigin.of(drm.licenseUrl.toHttpUrl()),
             headers = drm.headers,
         )
+
+        /**
+         * The policy for [key]'s exact provider key origin and path. A request to any other origin,
+         * or to the same origin at another path, gets no key header.
+         */
+        fun forKey(key: NativeKeyRequest): PlaybackHeaderPolicy = PlaybackHeaderPolicy(
+            origin = PlaybackOrigin.of(key.keyUrl),
+            headers = key.headers,
+            path = key.keyUrl.encodedPath,
+        )
     }
 }
 
@@ -97,20 +118,36 @@ internal data class NativeDrmRequest(
 }
 
 /**
- * Everything the Media3 player needs, with media headers and licence headers deliberately kept
- * apart: a media request never sees a licence credential and a licence request never sees the media
- * cookie/session header. [toString] redacts the manifest URL and both header sets for the same
- * reason [NativeDrmRequest] does.
+ * The provider's HLS AES-key request: the exact key URL whose origin/path may receive [headers].
+ *
+ * The URL often carries a provider signature and the headers are account credentials, so [toString]
+ * renders only the header count. A key request is routinely a log argument; it must never be able
+ * to print what it holds.
+ */
+internal data class NativeKeyRequest(
+    val keyUrl: HttpUrl,
+    val headers: Map<String, String>,
+) {
+    override fun toString(): String = "NativeKeyRequest(headers=${headers.size}, keyUrl=<redacted>)"
+}
+
+/**
+ * Everything the Media3 player needs, with media, HLS key and licence headers deliberately kept
+ * apart: a manifest/segment request never sees a key or licence credential, an HLS key request never
+ * sees the media cookie or a licence header, and a licence request never sees either media header.
+ * [toString] redacts the manifest URL and every header set for the same reason [NativeDrmRequest]
+ * does.
  */
 internal data class NativeMediaRequest(
     val manifestUrl: String,
     val mimeType: String,
     val mediaHeaders: Map<String, String>,
+    val key: NativeKeyRequest?,
     val drm: NativeDrmRequest?,
 ) {
     override fun toString(): String =
-        "NativeMediaRequest(mimeType=$mimeType, mediaHeaders=${mediaHeaders.size}, drm=$drm, " +
-            "manifestUrl=<redacted>)"
+        "NativeMediaRequest(mimeType=$mimeType, mediaHeaders=${mediaHeaders.size}, key=$key, " +
+            "drm=$drm, manifestUrl=<redacted>)"
 }
 
 /**
@@ -152,7 +189,50 @@ internal fun licenseTransport(policy: PlaybackHeaderPolicy?): OkHttpClient =
 internal fun Response.withoutRedirectLocation(): Response =
     if (code in 300..399) newBuilder().removeHeader("Location").build() else this
 
-/** Maps the provider's playback contract to the Media3 container type and a separate DRM request. */
+/**
+ * The dedicated transport for one tune's HLS AES-key requests.
+ *
+ * It is built from scratch, like [licenseTransport], so it carries no cookie jar, authenticator or
+ * app interceptor: a key request can never inherit the media session by accident. [policy] is a
+ * value bound to one tune's exact key origin/path, so a request still in flight from a previous tune
+ * keeps that tune's policy (or no key headers at all). Redirects are refused by OkHttp and their
+ * `Location` is removed before Media3 can surface it, so provider key credentials only ever reach the
+ * resolved key endpoint.
+ */
+internal fun keyTransport(
+    policy: PlaybackHeaderPolicy,
+    mediaFallback: PlaybackHeaderPolicy? = null,
+): OkHttpClient =
+    OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val scoped = policy.applyStrictlyTo(chain.request())
+            val request = if (mediaFallback != null && policy.headersFor(scoped.url).isEmpty()) {
+                mediaFallback.applyStrictlyTo(scoped)
+            } else {
+                scoped
+            }
+            chain.proceed(request).withoutRedirectLocation()
+        }
+        .build()
+
+/**
+ * Media3 1.11.1's HLS chunk source creates its manifest, media and encryption data sources with
+ * `HlsDataSourceFactory.createDataSource(C.DATA_TYPE_MANIFEST {4})`, `C.DATA_TYPE_MEDIA {1}` and
+ * `C.DATA_TYPE_DRM {3}` respectively. There is no separate `DATA_TYPE_KEY`, so the AES-128 key data
+ * source is exactly the `C.DATA_TYPE_DRM` one; this factory is the only place that choice is made.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class NativeHlsDataSourceFactory(
+    private val media: DataSource.Factory,
+    private val key: DataSource.Factory,
+) : HlsDataSourceFactory {
+    override fun createDataSource(dataType: Int): DataSource =
+        if (dataType == C.DATA_TYPE_DRM) key.createDataSource() else media.createDataSource()
+}
+
+/** Maps the provider's playback contract to the Media3 container type and separate key/DRM requests. */
 internal fun nativeMediaRequest(playback: NativePlayback): NativeMediaRequest {
     val mimeType = when (playback.protocol) {
         PlaybackProtocol.HLS -> MimeTypes.APPLICATION_M3U8
@@ -162,6 +242,9 @@ internal fun nativeMediaRequest(playback: NativePlayback): NativeMediaRequest {
         manifestUrl = playback.manifestUrl.toString(),
         mimeType = mimeType,
         mediaHeaders = playback.headers,
+        key = playback.key?.let { key ->
+            NativeKeyRequest(keyUrl = key.keyUrl, headers = key.headers)
+        },
         drm = playback.drm?.let { drm ->
             NativeDrmRequest(
                 scheme = drm.scheme,

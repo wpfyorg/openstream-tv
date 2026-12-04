@@ -102,6 +102,14 @@ internal class NativeLivePlayerController(
     private var channels: List<NativeLiveChannel> = emptyList()
     private var index: Int = 0
     private var tuneJob: Job? = null
+    /**
+     * The job that actually started the most recent resolver call, which may be older than
+     * [tuneJob] when intermediate tunes were cancelled while still waiting to start. A new tune
+     * waits for this operation, not for its immediate (possibly cancelled) predecessor, because a
+     * cancelled waiter never ran provider work but an in-flight resolver call can still commit its
+     * one permitted refresh.
+     */
+    private var resolveJob: Job? = null
     private var observerJob: Job? = null
     private var tuneId: Long = 0L
     private var tuning: Boolean = false
@@ -131,6 +139,7 @@ internal class NativeLivePlayerController(
         observerJob?.cancel()
         tuneJob?.cancel()
         tuneId++
+        resolveJob = null
         tuning = false
         prepared = false
         appliedRevision = null
@@ -358,6 +367,11 @@ internal class NativeLivePlayerController(
         // even though it may happen before the coroutine gets to read the live session.
         val pinnedRevision = expectedRevision
         val outgoing = tuneJob
+        // Wait for the actual in-flight resolver call, not just the previous tune's waiting job. A
+        // tune cancelled while it waited never reached the provider, but the operation it was
+        // waiting on may still commit its one refresh; skipping it would let this tune resolve
+        // against a session that is about to rotate.
+        val predecessorOperation = resolveJob
         val id = ++tuneId
         outgoing?.cancel()
         tuning = true
@@ -375,10 +389,12 @@ internal class NativeLivePlayerController(
         )
 
         tuneJob = scope.launch {
-            // Serialize the transition: let the outgoing tune finish its provider call and any
-            // committed refresh before this tune snapshots the session. Cancellation is still
-            // preserved because every suspending provider call is cancellable.
-            outgoing?.join()
+            // Serialize the transition: let the operation that actually reached the provider finish
+            // its call and any committed refresh before this tune snapshots the session. Joining the
+            // operation job (not the cancelled waiter) means a burst of D-pad steps can cancel
+            // intermediate requests without any later tune resolving on the pre-rotation session.
+            // Cancellation is still preserved because every suspending provider call is cancellable.
+            predecessorOperation?.join()
             if (id != tuneId) return@launch
 
             val snapshot = try {
@@ -411,6 +427,11 @@ internal class NativeLivePlayerController(
             }
             screenRevision = tuneRevision
 
+            // From here this tune owns the exact generation it is resolving. Record the job so a
+            // later tune waits for this provider call (and its possible refresh commit) even if
+            // this tune is cancelled meanwhile.
+            val resolvedFromRevision = tuneRevision
+            resolveJob = coroutineContext[Job]
             val resolution = try {
                 tunes.resolve(
                     provider = openProvider,
@@ -428,6 +449,13 @@ internal class NativeLivePlayerController(
                 return@launch
             }
             if (id != tuneId) return@launch
+
+            // A resolver that advanced the generation past the one this tune asked for spent this
+            // tune's one permitted credential refresh. Consume the media 401/403 recovery budget
+            // before the stream is prepared, so a denial from the freshly rotated session lands on
+            // the panel instead of triggering a second refresh. A resolution that stayed on the
+            // requested generation leaves the one recovery available.
+            if (resolution.revision != resolvedFromRevision) recoveryUsed = true
 
             // Apply only while the exact generation that produced this stream is still live. A
             // switch, logout or external reauthentication between resolution and apply closes the

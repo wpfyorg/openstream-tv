@@ -76,8 +76,14 @@ internal object NativePlaybackLog {
  * Reduces a Media3 failure to its sanitized reason. [httpStatus] comes from the exception's
  * `InvalidResponseCodeException` cause when there is one, so the player can react to a media
  * 401/403 without ever reading (or logging) the request that produced it.
+ *
+ * DRM is classified before the media 401/403 rule. Media3 keeps the licence POST's HTTP status
+ * exception inside the DRM failure, so a licence 403 also reports status 403. It must stay a
+ * [NativePlaybackErrorReason.DRM] failure rather than enter the provider credential recovery that
+ * a denied manifest is eligible for.
  */
 internal fun playbackErrorReason(errorCode: Int, httpStatus: Int?): NativePlaybackErrorReason {
+    if (errorCode in DRM_ERROR_CODES) return NativePlaybackErrorReason.DRM
     if (httpStatus == 401 || httpStatus == 403) return NativePlaybackErrorReason.AUTH
     return when (errorCode) {
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
@@ -90,17 +96,6 @@ internal fun playbackErrorReason(errorCode: Int, httpStatus: Int?): NativePlayba
         PlaybackException.ERROR_CODE_DISCONNECTED,
         -> NativePlaybackErrorReason.NETWORK
 
-        PlaybackException.ERROR_CODE_DRM_UNSPECIFIED,
-        PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
-        PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR,
-        PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
-        PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
-        PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
-        PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED,
-        PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED,
-        -> NativePlaybackErrorReason.DRM
-
         PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
@@ -110,3 +105,15 @@ internal fun playbackErrorReason(errorCode: Int, httpStatus: Int?): NativePlayba
         else -> NativePlaybackErrorReason.UNKNOWN
     }
 }
+
+private val DRM_ERROR_CODES = setOf(
+    PlaybackException.ERROR_CODE_DRM_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+    PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR,
+    PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
+    PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
+    PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
+    PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED,
+    PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED,
+)

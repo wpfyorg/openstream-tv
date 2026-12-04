@@ -17,6 +17,7 @@ import tv.own.owntv.providers.playback.NativePlayback
 import tv.own.owntv.providers.playback.PlaybackDrm
 import tv.own.owntv.providers.playback.PlaybackDrmScheme
 import tv.own.owntv.providers.playback.PlaybackFailure
+import tv.own.owntv.providers.playback.PlaybackKeyRequest
 import tv.own.owntv.providers.playback.PlaybackProtocol
 import tv.own.owntv.providers.playback.PlaybackResolutionException
 import tv.own.owntv.providers.playback.ProviderPlaybackSource
@@ -31,7 +32,8 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * separate license header set, and a response with no license is not given one.
  *
  * Only the JioTV+ player user-agent and the media session cookie are sent to the CDN; account
- * headers go only to the provider API and the license endpoint. A catalogue-only session that has
+ * headers go only to the provider API, the AES-128 key request bound to the provider's key
+ * origin/path, and the license endpoint. A catalogue-only session that has
  * no device identity does not get one invented: it cannot authorize playback or a refresh and is
  * reported as unauthorized. Nothing here logs, and [NativePlayback] never renders its URL or
  * headers.
@@ -80,6 +82,10 @@ internal class JioTvPlusPlaybackSource(
                 manifestUrl = manifest,
                 protocol = PlaybackProtocol.HLS,
                 headers = mediaHeaders(manifest),
+                // AES-128 key requests need the extras key header profile, but those credentials
+                // must stay off the manifest and segment requests. The key request is bound to the
+                // provider's fixed key origin and path.
+                key = keyRequest(credentials, contentId, hdneaToken(manifest)),
             )
         }
 
@@ -196,7 +202,10 @@ internal class JioTvPlusPlaybackSource(
             .build()
     }
 
-    /** Manifest, segment and key requests carry only the player agent and media session cookie. */
+    /**
+     * Manifest and segment requests carry only the player agent and media session cookie; the
+     * AES-key request has its own policy in [keyRequest].
+     */
     private fun mediaHeaders(manifest: HttpUrl): Map<String, String> = buildMap {
         put(HEADER_USER_AGENT, PLAYER_USER_AGENT)
         hdneaToken(manifest)?.let { token ->
@@ -204,6 +213,45 @@ internal class JioTvPlusPlaybackSource(
                 put(HEADER_COOKIE, "__hdnea__=$token")
             }
         }
+    }
+
+    /**
+     * The HLS AES-128 key request, ported from `Client::key_headers` in `src/extras.rs`: the extras
+     * key endpoint requires the account's `ssotoken`, `accesstoken`, `subscriberid`, `crmid`,
+     * `uniqueId`, `deviceId`, `appkey`, `usergroup`, `os`, `devicetype` and `versionCode` alongside
+     * `srno` and `channelId`. These headers are scoped to the exact key origin and path in
+     * [PlaybackKeyRequest] and never reach a manifest, segment or licence request.
+     */
+    private fun keyRequest(
+        credentials: ProviderCredentials,
+        contentId: String,
+        hdneaToken: String?,
+    ): PlaybackKeyRequest {
+        val subscriberId = credentials.value(CRED_SUBSCRIBER_ID).orEmpty()
+        return PlaybackKeyRequest(
+            keyUrl = KEY_ENDPOINT,
+            headers = buildMap {
+                put(HEADER_USER_AGENT, PLAYER_USER_AGENT)
+                hdneaToken?.let { token ->
+                    if (token.isNotEmpty() && isSafeHeaderValue(token)) {
+                        put(HEADER_COOKIE, "__hdnea__=$token")
+                    }
+                }
+                put(KEY_HEADER_SSO_TOKEN, credentials.value(CRED_SSO_TOKEN).orEmpty())
+                put(KEY_HEADER_ACCESS_TOKEN, credentials.value(CRED_AUTH_TOKEN).orEmpty())
+                put(KEY_HEADER_SRNO, KEY_SRNO)
+                put(KEY_HEADER_CHANNEL_ID, contentId)
+                put(KEY_HEADER_SUBSCRIBER_ID, subscriberId)
+                put(KEY_HEADER_CRM_ID, subscriberId)
+                put(KEY_HEADER_UNIQUE_ID, credentials.value(CRED_UNIQUE).orEmpty())
+                put(KEY_HEADER_DEVICE_ID, credentials.value(CRED_DEVICE_ANDROID_ID).orEmpty())
+                put(KEY_HEADER_APP_KEY, KEY_APP_KEY)
+                put(KEY_HEADER_USER_GROUP, KEY_USER_GROUP)
+                put(KEY_HEADER_OS, OS_ANDROID)
+                put(KEY_HEADER_DEVICE_TYPE, DEVICE_TYPE_PHONE)
+                put(KEY_HEADER_VERSION_CODE, KEY_VERSION_CODE)
+            },
+        )
     }
 
     /** License headers, ported from the extras branch of `src/dash.rs`. */
@@ -292,6 +340,29 @@ internal class JioTvPlusPlaybackSource(
         const val HEADER_USER_AGENT = "User-Agent"
         const val HEADER_COOKIE = "Cookie"
 
+        /** `Client::key_headers` in `src/extras.rs`. */
+        const val KEY_HEADER_SSO_TOKEN = "ssotoken"
+        const val KEY_HEADER_ACCESS_TOKEN = "accesstoken"
+        const val KEY_HEADER_SRNO = "srno"
+        const val KEY_HEADER_CHANNEL_ID = "channelId"
+        const val KEY_HEADER_SUBSCRIBER_ID = "subscriberid"
+        const val KEY_HEADER_CRM_ID = "crmid"
+        const val KEY_HEADER_UNIQUE_ID = "uniqueId"
+        const val KEY_HEADER_DEVICE_ID = "deviceId"
+        const val KEY_HEADER_APP_KEY = "appkey"
+        const val KEY_HEADER_USER_GROUP = "usergroup"
+        const val KEY_HEADER_OS = "os"
+        const val KEY_HEADER_DEVICE_TYPE = "devicetype"
+        const val KEY_HEADER_VERSION_CODE = "versionCode"
+        const val KEY_SRNO = "230203144000"
+        const val KEY_APP_KEY = "NzNiMDhlYzQyNjJm"
+        const val KEY_USER_GROUP = "tvYR7NSNn7rymo3F"
+        const val KEY_VERSION_CODE = "422"
+        const val DEVICE_TYPE_PHONE = "phone"
+
+        /** The Jio key server origin and path; see `TVMediaDomain` in the Go tree. */
+        val KEY_ENDPOINT: HttpUrl = "https://tv.media.jio.com/key.pkey".toHttpUrl()
+
         const val KEY_CODE = "code"
         const val KEY_DATA = "data"
         const val KEY_M3U8 = "m3u8"
@@ -318,6 +389,7 @@ internal class JioTvPlusPlaybackSource(
         const val CRED_NUMBER = "number"
         const val CRED_SSO_TOKEN = "ssoToken"
         const val CRED_SUBSCRIBER_ID = "subscriberId"
+        const val CRED_UNIQUE = "unique"
         const val CRED_USER_ID = "userId"
         const val CRED_AUTH_TOKEN = "authToken"
         const val CRED_REFRESH_TOKEN = "refreshToken"

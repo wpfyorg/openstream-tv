@@ -91,6 +91,7 @@ class FastwayPlaybackSourceTest {
                     """{"id":7,"stream_url":"$manifest","channel_mode":"live"}""",
                 )
                 "/apiv2/channels/sublist" -> envelope("""{"id":7}""")
+                "/apiv2/channels/genre" -> envelope()
                 else -> response("{}", 404)
             }
         }
@@ -105,12 +106,14 @@ class FastwayPlaybackSourceTest {
         )
         assertNull(playback.drm)
 
-        assertEquals(2, http.requests.size)
+        assertEquals(3, http.requests.size)
         assertEquals("POST", http.requests[0].method)
         assertEquals("/apiv2/channels/list", http.requests[0].url.encodedPath)
         assertEquals("GET", http.requests[1].method)
         assertEquals("/apiv2/channels/sublist", http.requests[1].url.encodedPath)
         assertEquals("platform=2", http.requests[1].url.query)
+        assertEquals("GET", http.requests[2].method)
+        assertEquals("/apiv2/channels/genre", http.requests[2].url.encodedPath)
         assertTrue(http.requests.all { it.header("auth") == "auth=fixture-token" })
 
         // The contract redacts the manifest and headers from the rendered object.
@@ -127,6 +130,7 @@ class FastwayPlaybackSourceTest {
                         "channel_mode":"live","encryption_url":"CID 7+1"}""",
                 )
                 request.url.encodedPath == "/apiv2/channels/sublist" -> envelope("""{"id":7}""")
+                request.url.encodedPath == "/apiv2/channels/genre" -> envelope()
                 request.url.encodedPath == "/apiv2/pallycon/TokenIssueV3" ->
                     response("""{"error_code":1,"response_object":[{"base64Token":"license-token"}]}""")
                 else -> response("{}", 404)
@@ -213,6 +217,7 @@ class FastwayPlaybackSourceTest {
                     """{"id":42,"stream_url":"$manifest","channel_mode":"live"}""",
                 )
                 "/apiv2/channels/sublist" -> envelope("""{"id":"42"}""")
+                "/apiv2/channels/genre" -> envelope()
                 else -> response("{}", 404)
             }
         }
@@ -221,6 +226,168 @@ class FastwayPlaybackSourceTest {
 
         assertEquals(PlaybackProtocol.DASH, playback.protocol)
         assertEquals(manifest, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `resolves the live duplicate the catalogue exposes instead of the first matching row`() =
+        runBlocking {
+            val liveManifest = "http://cdn.example/live/index.mpd"
+            val http = ScriptedHttp { request ->
+                when (request.url.encodedPath) {
+                    "/apiv2/channels/list" -> envelope(
+                        """{"id":42,"stream_url":"http://cdn.example/ondemand/index.mpd",
+                            "channel_mode":"vod"}""",
+                        """{"id":42,"stream_url":"$liveManifest","channel_mode":"live"}""",
+                    )
+                    "/apiv2/channels/sublist" -> envelope("""{"id":42}""")
+                    "/apiv2/channels/genre" -> envelope()
+                    else -> response("{}", 404)
+                }
+            }
+
+            val playback = source(http).resolve(session(), "fw_42")
+
+            assertEquals(liveManifest, playback.manifestUrl.toString())
+        }
+
+    @Test
+    fun `uses the last eligible duplicate in feed order like the catalogue`() = runBlocking {
+        val first = "http://cdn.example/first/index.mpd"
+        val second = "http://cdn.example/second/index.mpd"
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":42,"stream_url":"$first","channel_mode":"live"}""",
+                    """{"id":42,"stream_url":"$second","channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" -> envelope("""{"id":42}""")
+                "/apiv2/channels/genre" -> envelope()
+                else -> response("{}", 404)
+            }
+        }
+
+        val playback = source(http).resolve(session(), "fw_42")
+
+        assertEquals(second, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `skips a later whitespace-only stream duplicate the catalogue hides`() = runBlocking {
+        val playable = "http://cdn.example/tv/index.mpd"
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":42,"stream_url":"$playable","channel_mode":"live"}""",
+                    """{"id":42,"stream_url":"   ","channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" -> envelope("""{"id":42}""")
+                "/apiv2/channels/genre" -> envelope()
+                else -> response("{}", 404)
+            }
+        }
+
+        val playback = source(http).resolve(session(), "fw_42")
+
+        assertEquals(playable, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `skips a later radio duplicate the catalogue hides`() = runBlocking {
+        val playable = "http://cdn.example/tv/index.mpd"
+        val radio = "http://cdn.example/radio/index.mpd"
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":42,"genre_id":5,"stream_url":"$playable","channel_mode":"live"}""",
+                    """{"id":42,"genre_id":9,"stream_url":"$radio","channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" -> envelope("""{"id":42}""")
+                "/apiv2/channels/genre" -> envelope("""{"id":9,"name":"Radio"}""")
+                else -> response("{}", 404)
+            }
+        }
+
+        val playback = source(http).resolve(session(), "fw_42")
+
+        assertEquals(playable, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `skips a later Favorites-id duplicate the catalogue hides`() = runBlocking {
+        val playable = "http://cdn.example/tv/index.mpd"
+        val favorites = "http://cdn.example/favorites/index.mpd"
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":42,"genre_id":5,"stream_url":"$playable","channel_mode":"live"}""",
+                    """{"id":42,"genre_id":666,"stream_url":"$favorites","channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" -> envelope("""{"id":42}""")
+                "/apiv2/channels/genre" -> envelope()
+                else -> response("{}", 404)
+            }
+        }
+
+        val playback = source(http).resolve(session(), "fw_42")
+
+        assertEquals(playable, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `reports a malformed subscription list as unavailable rather than unauthorized`() {
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":7,"stream_url":"http://cdn.example/live/index.mpd",
+                        "channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" ->
+                    response("""{"status_code":0,"response_object":{}}""")
+                else -> response("{}", 404)
+            }
+        }
+
+        val failure = failureFor { source(http).resolve(session(), "fw_7") }
+
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
+        assertFalse(http.requests.any { it.url.encodedPath.contains("pallycon") })
+    }
+
+    @Test
+    fun `reports a subscription envelope without a list as unavailable`() {
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":7,"stream_url":"http://cdn.example/live/index.mpd",
+                        "channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" -> response("""{"status_code":0}""")
+                else -> response("{}", 404)
+            }
+        }
+
+        val failure = failureFor { source(http).resolve(session(), "fw_7") }
+
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
+    }
+
+    @Test
+    fun `reports non-object subscription rows as an unreadable list`() {
+        val http = ScriptedHttp { request ->
+            when (request.url.encodedPath) {
+                "/apiv2/channels/list" -> envelope(
+                    """{"id":7,"stream_url":"http://cdn.example/live/index.mpd",
+                        "channel_mode":"live"}""",
+                )
+                "/apiv2/channels/sublist" ->
+                    response("""{"status_code":0,"response_object":[42]}""")
+                else -> response("{}", 404)
+            }
+        }
+
+        val failure = failureFor { source(http).resolve(session(), "fw_7") }
+
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
     }
 
     @Test
@@ -262,6 +429,7 @@ class FastwayPlaybackSourceTest {
                     """{"id":7,"stream_url":"","channel_mode":"live"}""",
                 )
                 "/apiv2/channels/sublist" -> envelope("""{"id":7}""")
+                "/apiv2/channels/genre" -> envelope()
                 else -> response("{}", 404)
             }
         }
@@ -305,6 +473,7 @@ class FastwayPlaybackSourceTest {
                         "channel_mode":"live","encryption_url":"CID_7"}""",
                 )
                 request.url.encodedPath == "/apiv2/channels/sublist" -> envelope("""{"id":7}""")
+                request.url.encodedPath == "/apiv2/channels/genre" -> envelope()
                 request.url.encodedPath == "/apiv2/pallycon/TokenIssueV3" ->
                     response("""{"status_code":888,"error_description":"BAD_TOKEN"}""")
                 else -> response("{}", 404)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,6 +75,54 @@ private val pageFill: Color
     @Composable
     get() = LocalStagePalette.current.page
 
+/**
+ * The ratio the picture should be fitted to inside its bounded rectangle, or null to fill it.
+ *
+ * Media3 reports the decoded display ratio (after pixel-aspect-ratio correction) once it knows the
+ * video size, and null again on a retune. The value can be zero, negative, NaN or infinite while a
+ * tune is settling; [androidx.compose.foundation.layout.aspectRatio] rejects those, so they fall
+ * back to the existing bounds instead of collapsing or crashing the picture.
+ */
+internal fun safeVideoAspectRatio(ratio: Float?): Float? =
+    ratio?.takeIf { it.isFinite() && it > 0f }
+
+/** The Pen's phone transport row: Previous 102dp, Play/Pause 104dp, Next 104dp, two 16dp gaps. */
+private const val PHONE_TRANSPORT_GAP_DP = 16f
+private const val PHONE_TRANSPORT_MIN_TARGET_DP = 48f
+private const val PHONE_TRANSPORT_BUTTON_HEIGHT_DP = 52f
+private const val PHONE_TRANSPORT_FIXED_WIDTH_DP =
+    102f + 104f + 104f + PHONE_TRANSPORT_GAP_DP * 2f
+
+/** How the phone's Previous / Play-Pause / Next row fits the width available to it. */
+internal enum class PhoneTransportLayout {
+    /** The Pen's fixed widths fit exactly as drawn. */
+    FIXED,
+
+    /** Equal flexible widths fit and every touch target stays at least 48dp wide. */
+    FLEXIBLE,
+
+    /** Too narrow for three 48dp targets in a row: stack the controls instead of compressing them. */
+    STACKED,
+}
+
+/**
+ * Picks the transport-row layout for [availableWidthDp].
+ *
+ * At 320dp the column padding leaves 272dp for the Pen's 342dp row, which compressed the trailing
+ * Next button to roughly 34dp. Equal weights share that 272dp as three 80dp targets; when even a
+ * 48dp share no longer fits, the controls stack so no target or enlarged-text label is crushed.
+ * A negative or NaN width falls through to [PhoneTransportLayout.STACKED].
+ */
+internal fun phoneTransportLayout(availableWidthDp: Float): PhoneTransportLayout {
+    if (availableWidthDp >= PHONE_TRANSPORT_FIXED_WIDTH_DP) return PhoneTransportLayout.FIXED
+    val flexibleWidth = (availableWidthDp - PHONE_TRANSPORT_GAP_DP * 2f) / 3f
+    return if (flexibleWidth >= PHONE_TRANSPORT_MIN_TARGET_DP) {
+        PhoneTransportLayout.FLEXIBLE
+    } else {
+        PhoneTransportLayout.STACKED
+    }
+}
+
 /** Phone text: real sp, so the user's font-size setting scales it. */
 @Composable
 private fun phoneText(size: Number, weight: Int): TextStyle = TextStyle(
@@ -111,6 +160,8 @@ internal fun NativeLivePlayerScreen(
     }
     val state by controller.state.collectAsStateWithLifecycle()
     val closed by controller.closed.collectAsStateWithLifecycle()
+    // Null until the tune's first decoded video size, cleared by the engine on every retune.
+    val videoAspectRatio by engine.videoAspectRatio.collectAsStateWithLifecycle()
     val isTelevision = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
@@ -155,6 +206,7 @@ internal fun NativeLivePlayerScreen(
                 state = current,
                 controller = controller,
                 sink = engine,
+                videoAspectRatio = videoAspectRatio,
                 onClose = onClose,
             )
         } else {
@@ -162,6 +214,7 @@ internal fun NativeLivePlayerScreen(
                 state = current,
                 controller = controller,
                 sink = engine,
+                videoAspectRatio = videoAspectRatio,
                 onClose = onClose,
             )
         }
@@ -172,27 +225,41 @@ internal fun NativeLivePlayerScreen(
 private fun NativeVideoSurface(
     sink: NativeVideoSink,
     keepAwake: Boolean,
+    videoAspectRatio: Float?,
     modifier: Modifier = Modifier,
 ) {
-    AndroidView(
-        // The picture is a passive surface: D-pad focus belongs to the controls drawn over it.
-        modifier = modifier.background(Color.Black).focusProperties { canFocus = false },
-        factory = { context ->
-            SurfaceView(context).apply {
-                isFocusable = false
-                isFocusableInTouchMode = false
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) = sink.setSurface(holder.surface)
+    // The caller's bounds stay exactly as designed (full screen on television, the phone's 16:9
+    // frame). The picture is contained inside them, centred, so a 4:3 or anamorphic channel keeps
+    // its decoded shape and the leftover bounds read as black bars.
+    val fittedRatio = safeVideoAspectRatio(videoAspectRatio)
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        val surfaceModifier = if (fittedRatio != null) {
+            Modifier.aspectRatio(fittedRatio)
+        } else {
+            Modifier.fillMaxSize()
+        }
+        AndroidView(
+            // The picture is a passive surface: D-pad focus belongs to the controls drawn over it.
+            modifier = surfaceModifier
+                .background(Color.Black)
+                .focusProperties { canFocus = false },
+            factory = { context ->
+                SurfaceView(context).apply {
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) = sink.setSurface(holder.surface)
 
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
-                    override fun surfaceDestroyed(holder: SurfaceHolder) = sink.clearSurface()
-                })
-            }
-        },
-        update = { view -> view.keepScreenOn = keepAwake },
-        onRelease = { sink.clearSurface() },
-    )
+                        override fun surfaceDestroyed(holder: SurfaceHolder) = sink.clearSurface()
+                    })
+                }
+            },
+            update = { view -> view.keepScreenOn = keepAwake },
+            onRelease = { sink.clearSurface() },
+        )
+    }
 }
 
 @Composable
@@ -200,6 +267,7 @@ private fun NativeLiveTv(
     state: NativeLivePlayerState,
     controller: NativeLivePlayerController,
     sink: NativeVideoSink,
+    videoAspectRatio: Float?,
     onClose: () -> Unit,
 ) {
     val accent = stageAccent
@@ -270,6 +338,7 @@ private fun NativeLiveTv(
             sink = sink,
             keepAwake = state.phase == NativeLivePhase.PLAYING ||
                 state.phase == NativeLivePhase.CONNECTING,
+            videoAspectRatio = videoAspectRatio,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -445,6 +514,7 @@ private fun NativeLivePhone(
     state: NativeLivePlayerState,
     controller: NativeLivePlayerController,
     sink: NativeVideoSink,
+    videoAspectRatio: Float?,
     onClose: () -> Unit,
 ) {
     val accent = stageAccent
@@ -488,6 +558,7 @@ private fun NativeLivePhone(
             sink = sink,
             keepAwake = state.phase == NativeLivePhase.PLAYING ||
                 state.phase == NativeLivePhase.CONNECTING,
+            videoAspectRatio = videoAspectRatio,
             modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
         )
 
@@ -530,42 +601,105 @@ private fun NativeLivePhone(
                         )
                     }
                 }
-                Row(
-                    Modifier.padding(top = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PhonePlayerButton(
-                        text = stringResource(R.string.native_playback_previous),
-                        onClick = controller::previous,
-                        modifier = Modifier.width(102.dp).height(52.dp),
-                        enabled = state.count > 1,
-                    )
-                    PhonePlayerButton(
-                        text = stringResource(
-                            if (state.phase == NativeLivePhase.PAUSED) {
-                                R.string.native_playback_play
-                            } else {
-                                R.string.native_playback_pause
-                            },
-                        ),
-                        onClick = controller::togglePlayPause,
-                        modifier = Modifier.width(104.dp).height(52.dp),
-                        primary = true,
-                        // Nothing can pause until the tune is playing; a press during CONNECTING
-                        // would otherwise let the stream start.
-                        enabled = state.phase != NativeLivePhase.CONNECTING,
-                    )
-                    PhonePlayerButton(
-                        text = stringResource(R.string.native_playback_next),
-                        onClick = controller::next,
-                        modifier = Modifier.width(104.dp).height(52.dp),
-                        enabled = state.count > 1,
-                    )
+                PhoneTransportControls(
+                    state = state,
+                    controller = controller,
+                    modifier = Modifier.padding(top = 32.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneTransportControls(
+    state: NativeLivePlayerState,
+    controller: NativeLivePlayerController,
+    modifier: Modifier = Modifier,
+) {
+    val actions = listOf(
+        PhoneTransportAction(
+            labelRes = R.string.native_playback_previous,
+            onClick = controller::previous,
+            enabled = state.count > 1,
+            primary = false,
+            fixedWidthDp = 102f,
+        ),
+        PhoneTransportAction(
+            labelRes = if (state.phase == NativeLivePhase.PAUSED) {
+                R.string.native_playback_play
+            } else {
+                R.string.native_playback_pause
+            },
+            onClick = controller::togglePlayPause,
+            // Nothing can pause until the tune is playing; a press during CONNECTING would
+            // otherwise let the stream start.
+            enabled = state.phase != NativeLivePhase.CONNECTING,
+            primary = true,
+            fixedWidthDp = 104f,
+        ),
+        PhoneTransportAction(
+            labelRes = R.string.native_playback_next,
+            onClick = controller::next,
+            enabled = state.count > 1,
+            primary = false,
+            fixedWidthDp = 104f,
+        ),
+    )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        when (phoneTransportLayout(maxWidth.value)) {
+            PhoneTransportLayout.FIXED -> Row(
+                horizontalArrangement = Arrangement.spacedBy(PHONE_TRANSPORT_GAP_DP.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (action in actions) {
+                    PhoneTransportButton(action, Modifier.width(action.fixedWidthDp.dp))
+                }
+            }
+
+            PhoneTransportLayout.FLEXIBLE -> Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PHONE_TRANSPORT_GAP_DP.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (action in actions) {
+                    PhoneTransportButton(action, Modifier.weight(1f))
+                }
+            }
+
+            PhoneTransportLayout.STACKED -> Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(PHONE_TRANSPORT_GAP_DP.dp),
+            ) {
+                for (action in actions) {
+                    PhoneTransportButton(action, Modifier.fillMaxWidth())
                 }
             }
         }
     }
+}
+
+/** One transport action, so the row, flexible row and stacked fallback share the same controls. */
+private data class PhoneTransportAction(
+    val labelRes: Int,
+    val onClick: () -> Unit,
+    val enabled: Boolean,
+    val primary: Boolean,
+    val fixedWidthDp: Float,
+)
+
+@Composable
+private fun PhoneTransportButton(
+    action: PhoneTransportAction,
+    modifier: Modifier = Modifier,
+) {
+    PhonePlayerButton(
+        text = stringResource(action.labelRes),
+        onClick = action.onClick,
+        modifier = modifier.height(PHONE_TRANSPORT_BUTTON_HEIGHT_DP.dp),
+        primary = action.primary,
+        enabled = action.enabled,
+    )
 }
 
 @Composable

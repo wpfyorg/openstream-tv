@@ -115,6 +115,12 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         // every update check pointed at nothing while the scaffold has no release channel and the
         // shell's updater is unreachable.
         tv.own.owntv.core.CoreBuildInfo.releaseRepo = ""
+        // Media3's own logging is raw: pinned 1.11.1 defaults to LOG_LEVEL_ALL with stack traces on,
+        // and even stack-trace-free output still appends Throwable.getMessage(), so a malformed
+        // playlist/parser error can expose the signed stream URL. Release switches Media3 library
+        // logging off entirely; the app's diagnostics use android.util.Log separately, so the
+        // allowlisted OSTNativePlayback markers are unaffected. Debug keeps Media3 logging on.
+        if (!BuildConfig.DEBUG) configureReleaseMedia3Logging()
         // Fixed for this process before any player exists: the setting applies only after a restart.
         tv.own.owntv.core.player.FfmpegAudioSetting.load(this)
         // First thing after the context exists: a crash from here on leaves a trace on disk that the
@@ -258,6 +264,20 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         // The engines judge the level themselves: UI_HIDDEN (every Home press) is not pressure for them,
         // and used to leave mpv on a trimmed cache for the rest of the session.
         runCatching { GlobalContext.getOrNull()?.getOrNull<tv.own.owntv.player.PlaybackEngines>()?.onTrimMemory(level) }
+    }
+
+    /**
+     * Release-only Media3 logging. The pinned `androidx.media3.common.util.Log` (1.11.1) defaults to
+     * `LOG_LEVEL_ALL` with `logStackTraces` enabled and appends the full throwable chain; even with
+     * stack traces disabled it falls back to `Throwable.getMessage()`. `ExoPlayerImplInternal`
+     * reports uncaught media/parser failures as `Log.e("Playback error", ExoPlaybackException)`,
+     * whose cause chain can include a malformed playlist line carrying the signed stream URL.
+     * Release therefore turns Media3 library logging off entirely; app-owned diagnostics use
+     * android.util.Log separately.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun configureReleaseMedia3Logging() {
+        androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
     }
 }
 

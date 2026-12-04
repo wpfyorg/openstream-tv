@@ -485,6 +485,105 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `repeated steps wait for the resolver operation instead of the cancelled waiter`() = runBlocking {
+        val source = FakeTuneSource(initialRevision = 1)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        val refreshCommit = CompletableDeferred<Unit>()
+        source.resolveHook = { channel ->
+            if (channel == "ch-1") {
+                // Model the resolver's non-cancellable refresh commit: the cancellation from a
+                // later D-pad press cannot stop the rotation already requested from the provider.
+                withContext(NonCancellable) {
+                    refreshCommit.await()
+                    source.commitOwnRefresh(from = 1, to = 2)
+                }
+            }
+        }
+
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        assertEquals(NativeLivePhase.CONNECTING, controller.state.value?.phase)
+
+        // The first step cancels ch-1 and parks ch-2 waiting for its resolver call. The second
+        // cancels that still-waiting ch-2; ch-3 must depend on ch-1's operation, not on the
+        // cancelled waiter it replaced.
+        controller.next()
+        assertEquals("ch-2", controller.state.value?.channel?.id)
+        controller.next()
+        assertEquals("ch-3", controller.state.value?.channel?.id)
+        assertEquals(listOf("ch-1"), source.calls.map { it.channelId })
+        assertEquals(0, engine.prepareCount)
+
+        refreshCommit.complete(Unit)
+        yield()
+
+        assertFalse(controller.closed.value)
+        assertEquals("ch-3", controller.state.value?.channel?.id)
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        // ch-3 resolved only after the ch-1 rotation committed, so it uses the refreshed generation
+        // and no second provider refresh is started.
+        assertEquals(listOf("ch-1", "ch-3"), source.calls.map { it.channelId })
+        assertEquals(listOf(1L, 2L), source.calls.map { it.revision })
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun `repeated steps never adopt a newer foreign session after cancelling a waiter`() = runBlocking {
+        val source = FakeTuneSource(initialRevision = 1)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        val externalLogin = CompletableDeferred<Unit>()
+        source.resolveHook = { channel ->
+            if (channel == "ch-1") {
+                withContext(NonCancellable) {
+                    externalLogin.await()
+                    source.sessions.value = source.sessions.value.copy(revision = 2)
+                }
+            }
+        }
+
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        controller.next()
+        controller.next()
+        assertEquals(0, engine.prepareCount)
+
+        externalLogin.complete(Unit)
+        yield()
+
+        // Revision 2 has no resolver receipt, so it is an external login: ch-3 must close rather
+        // than resolve on a session this screen does not own.
+        assertTrue(controller.closed.value)
+        assertNull(controller.state.value)
+        assertEquals(listOf("ch-1"), source.calls.map { it.channelId })
+        assertEquals(0, engine.prepareCount)
+    }
+
+    @Test
+    fun `a resolver refresh during resolution consumes the media auth recovery`() {
+        val source = FakeTuneSource(initialRevision = 1)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        source.resolveHook = { channel ->
+            if (channel == "ch-1") source.commitOwnRefresh(from = 1, to = 2)
+        }
+
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        assertEquals(1L, source.calls.single().revision)
+        assertEquals(2L, source.sessions.value.revision)
+        assertEquals(1, engine.prepareCount)
+
+        // The stream came from the freshly rotated session. A media 403 must not spend a second
+        // provider refresh for this tune; it lands on the failure panel instead.
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+
+        assertEquals(NativeLivePhase.FAILED, controller.state.value?.phase)
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+        assertEquals(1, source.calls.size)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
     fun `an allowed refresh advances the revision and continues the same tune`() {
         val source = FakeTuneSource(initialRevision = 1).apply {
             revisionAfterResolve = 2

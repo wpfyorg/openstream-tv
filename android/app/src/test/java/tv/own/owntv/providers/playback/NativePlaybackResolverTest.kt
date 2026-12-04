@@ -738,7 +738,11 @@ class NativePlaybackResolverTest {
         repository.failWrite = SessionWriteFailure.IO_ERROR
         val failure = failureOf { resolver.resolve(ProviderId.JIOTV, committed, "channel-1") }
 
-        assertEquals(PlaybackFailure.UNAUTHORIZED, failure.reason)
+        // The provider accepted the rotation but the local compare-and-replace persisted nothing:
+        // that is a retryable availability failure, not a credential denial, and the unsaved
+        // credentials are never replayed.
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
+        assertEquals(listOf(initial, rotated, rotated), source.resolveCalls)
         assertEquals(rotated, manager.session(ProviderId.JIOTV))
         assertEquals(committed, manager.state.value.revision)
         // The refused write must not erase the earlier receipt: a tune still pinned to R1 can still
@@ -948,5 +952,142 @@ class NativePlaybackResolverTest {
         assertEquals(initial, manager.session(ProviderId.JIOTV))
         assertEquals(revision, manager.state.value.revision)
         assertEquals(initial, repository.stored?.sessions?.get(ProviderId.JIOTV))
+    }
+
+    @Test
+    fun `a local refresh write refusal is unavailable and keeps the session`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = manager(repository)
+        val initial = session()
+        manager.storeSession(initial, makeActive = true)
+        val revision = manager.state.value.revision
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+        val source = FakeSource(
+            ProviderId.JIOTV,
+            onResolve = { _, _ -> throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED) },
+            onRefresh = { session(token = "rotated", issuedAt = 2_000) },
+        )
+        val resolver = NativePlaybackResolver(manager, listOf(source))
+
+        val failure = failureOf { resolver.resolve(ProviderId.JIOTV, revision, "channel-1") }
+
+        // The provider accepted the rotation but the local compare-and-replace wrote nothing, so
+        // the denied credentials were not the problem: this is a retryable availability failure.
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
+        assertEquals(initial, manager.session(ProviderId.JIOTV))
+        assertEquals(revision, manager.state.value.revision)
+        assertEquals(1, source.resolveCount)
+        assertEquals(1, source.refreshCount)
+    }
+
+    @Test
+    fun `an unexpected refresh exception is reported as unavailable`() = runBlocking {
+        val manager = manager()
+        val initial = session()
+        manager.storeSession(initial, makeActive = true)
+        val revision = manager.state.value.revision
+        val source = FakeSource(
+            ProviderId.JIOTV,
+            onResolve = { _, _ -> throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED) },
+            onRefresh = { throw IllegalStateException("synthetic refresh transport failure") },
+        )
+        val resolver = NativePlaybackResolver(manager, listOf(source))
+
+        val failure = failureOf { resolver.resolve(ProviderId.JIOTV, revision, "channel-1") }
+
+        // A transport/parse failure is not a confirmed credential rejection.
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure.reason)
+        assertFalse(failure.message.orEmpty().contains("synthetic"))
+        assertEquals(initial, manager.session(ProviderId.JIOTV))
+        assertEquals(revision, manager.state.value.revision)
+        assertEquals(1, source.resolveCount)
+    }
+
+    @Test
+    fun `a cancelled tune still persists the refresh it already requested`() = runBlocking {
+        val manager = manager()
+        val initial = session()
+        manager.storeSession(initial, makeActive = true)
+        val revision = manager.state.value.revision
+        val refreshed = session(token = "rotated", issuedAt = 2_000)
+        val refreshEntered = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        val source = FakeSource(
+            ProviderId.JIOTV,
+            onResolve = { _, _ -> throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED) },
+            onRefresh = {
+                refreshEntered.complete(Unit)
+                releaseRefresh.await()
+                refreshed
+            },
+        )
+        val resolver = NativePlaybackResolver(manager, listOf(source))
+
+        val tune = async(Dispatchers.Default) {
+            resolver.resolve(ProviderId.JIOTV, revision, "channel-1")
+        }
+        refreshEntered.await()
+
+        // The tune is superseded while the provider is rotating its single-use refresh token. The
+        // response the provider has already issued must still be committed and recorded, or the
+        // stored session keeps a token the server retired.
+        tune.cancel()
+        releaseRefresh.complete(Unit)
+        tune.cancelAndJoin()
+
+        assertEquals(refreshed, manager.session(ProviderId.JIOTV))
+        val committed = manager.state.value.revision
+        assertTrue(committed > revision)
+        assertEquals(committed, resolver.committedRefreshRevision(ProviderId.JIOTV, revision))
+        assertEquals(1, source.resolveCount)
+        assertEquals(1, source.refreshCount)
+    }
+
+    @Test
+    fun `cancellation before a queued refresh starts leaves the provider untouched`() = runBlocking {
+        val manager = manager()
+        val initial = session()
+        manager.storeSession(initial, makeActive = true)
+        val revision = manager.state.value.revision
+        val refreshed = session(token = "rotated", issuedAt = 2_000)
+        val arrivals = AtomicInteger()
+        val secondDenied = CompletableDeferred<Unit>()
+        val firstRefreshEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val source = FakeSource(
+            ProviderId.JIOTV,
+            onResolve = { received, _ ->
+                if (received == initial) {
+                    if (arrivals.incrementAndGet() == 2) secondDenied.complete(Unit)
+                    throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+                }
+                playback("refreshed")
+            },
+            onRefresh = {
+                firstRefreshEntered.complete(Unit)
+                releaseFirst.await()
+                refreshed
+            },
+        )
+        val resolver = NativePlaybackResolver(manager, listOf(source))
+
+        val first = async(Dispatchers.Default) {
+            resolver.resolve(ProviderId.JIOTV, revision, "channel-1")
+        }
+        firstRefreshEntered.await()
+        val second = async(Dispatchers.Default) {
+            resolver.resolve(ProviderId.JIOTV, revision, "channel-2")
+        }
+        secondDenied.await()
+
+        // The second tune is cancelled while it waits for the provider's rotation gate. It must be
+        // dropped before starting a refresh of its own.
+        second.cancelAndJoin()
+
+        releaseFirst.complete(Unit)
+        first.await()
+
+        assertEquals(1, source.refreshCount)
+        assertEquals(refreshed, manager.session(ProviderId.JIOTV))
     }
 }

@@ -120,6 +120,17 @@ class JioTvPlaybackSourceTest {
             playback.headers["User-Agent"])
         assertTrue(playback.headers.keys.none { it.equals("ssotoken", ignoreCase = true) })
         assertTrue(playback.headers.keys.none { it.equals("accessToken", ignoreCase = true) })
+        val keyRequest = requireNotNull(playback.key) { "expected an HLS key request" }
+        assertEquals("https://tv.media.jio.com/key.pkey", keyRequest.keyUrl.toString())
+        assertEquals("sso-secret", keyRequest.headers["ssotoken"])
+        assertEquals("access-secret", keyRequest.headers["accessToken"])
+        assertEquals("crm-secret", keyRequest.headers["crmid"])
+        assertEquals("device-secret", keyRequest.headers["deviceId"])
+        assertEquals("154", keyRequest.headers["channelId"])
+        assertEquals("230203144000", keyRequest.headers["srno"])
+        assertEquals("application/x-www-form-urlencoded", keyRequest.headers["Content-Type"])
+        assertEquals("plaYtv/7.1.8 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7",
+            keyRequest.headers["User-Agent"])
 
         val recorded = provider.requests.single()
         assertEquals("POST", recorded.request.method)
@@ -225,6 +236,7 @@ class JioTvPlaybackSourceTest {
         assertEquals("https://cdn.invalid/auto.m3u8?hdnea=token-one",
             playback.manifestUrl.toString())
         assertEquals("__hdnea__=token-one", playback.headers["Cookie"])
+        assertEquals("__hdnea__=token-one", playback.key?.headers?.get("Cookie"))
     }
 
     @Test
@@ -378,6 +390,29 @@ class JioTvPlaybackSourceTest {
         val drm = requireNotNull(playback.drm)
         assertFalse(drm.toString().contains("license.invalid"))
         assertFalse(drm.toString().contains("sso-secret"))
+    }
+
+    @Test
+    fun `an hls key request never renders its endpoint or account headers`() = runBlocking {
+        provider.reply(
+            200,
+            """
+            {"code":200,"isDRM":false,
+             "bitrates":{"auto":"https://cdn.invalid/auto.m3u8?hdnea=stream-secret"}}
+            """.trimIndent(),
+        )
+
+        val playback = source.resolve(session(), "154")
+        val key = requireNotNull(playback.key)
+
+        listOf(playback.toString(), key.toString()).forEach { rendered ->
+            assertFalse(rendered.contains("tv.media.jio.com"))
+            assertFalse(rendered.contains("key.pkey"))
+            assertFalse(rendered.contains("sso-secret"))
+            assertFalse(rendered.contains("access-secret"))
+            assertFalse(rendered.contains("stream-secret"))
+            assertFalse(rendered.contains("ssotoken"))
+        }
     }
 
     private fun resolveFailureWith(session: ProviderSession): PlaybackFailure {

@@ -38,7 +38,7 @@ class NativePlaybackTest {
         val rendered = playback.toString()
 
         assertEquals(
-            "NativePlayback(protocol=DASH, headers=1, drm=" +
+            "NativePlayback(protocol=DASH, headers=1, key=null, drm=" +
                 "PlaybackDrm(scheme=WIDEVINE, headers=1), manifestUrl=<redacted>)",
             rendered,
         )
@@ -62,8 +62,36 @@ class NativePlaybackTest {
         )
 
         assertTrue(playback.headers.isEmpty())
+        assertNull(playback.key)
         assertNull(playback.drm)
-        assertEquals("NativePlayback(protocol=HLS, headers=0, drm=null, manifestUrl=<redacted>)", playback.toString())
+        assertEquals(
+            "NativePlayback(protocol=HLS, headers=0, key=null, drm=null, manifestUrl=<redacted>)",
+            playback.toString(),
+        )
+    }
+
+    @Test
+    fun `an HLS key request never renders its key URL or header values`() {
+        val playback = NativePlayback(
+            manifestUrl = "https://cdn.example.test/live/master.m3u8?token=secret-manifest-query".toHttpUrl(),
+            protocol = PlaybackProtocol.HLS,
+            headers = mapOf("User-Agent" to "player-agent"),
+            key = PlaybackKeyRequest(
+                keyUrl = "https://tv.media.jio.com/key.pkey?token=secret-key-query".toHttpUrl(),
+                headers = mapOf("ssotoken" to "secret-key-header"),
+            ),
+        )
+
+        val rendered = playback.toString()
+
+        listOf(
+            "tv.media.jio.com",
+            "secret-key-query",
+            "secret-key-header",
+            "ssotoken",
+        ).forEach { secret -> assertFalse("rendered playback leaked $secret", rendered.contains(secret)) }
+        assertFalse(requireNotNull(playback.key).toString().contains("secret-key-header"))
+        assertFalse(requireNotNull(playback.key).toString().contains("tv.media.jio.com"))
     }
 
     @Test

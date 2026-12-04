@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -21,6 +22,7 @@ import tv.own.owntv.providers.playback.NativePlayback
 import tv.own.owntv.providers.playback.PlaybackDrm
 import tv.own.owntv.providers.playback.PlaybackDrmScheme
 import tv.own.owntv.providers.playback.PlaybackFailure
+import tv.own.owntv.providers.playback.PlaybackKeyRequest
 import tv.own.owntv.providers.playback.PlaybackProtocol
 import tv.own.owntv.providers.playback.PlaybackResolutionException
 import tv.own.owntv.providers.playback.ProviderPlaybackSource
@@ -34,7 +36,8 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * the Rust resolver builds them: a single token common to one stream family is propagated to that
  * family's selected URL, and the media request carries the same `__hdnea__` cookie the proxy sends.
  * Only the player user-agent and that media cookie are handed to the CDN; account headers stay on
- * the provider playback call and on the Widevine license request.
+ * the provider playback call, the AES-128 key request bound to the provider's key origin/path, and
+ * the Widevine license request.
  *
  * A JioTV channel resolves HLS first, as the Rust live route does, and falls back to DASH only when
  * the response has no HLS URL. DASH is returned with a license only when the provider supplied one;
@@ -80,6 +83,10 @@ internal class JioTvPlaybackSource(
                 manifestUrl = manifest,
                 protocol = PlaybackProtocol.HLS,
                 headers = mediaHeaders(manifest),
+                // AES-128 manifests carry key URIs that reject a UA/cookie-only request, but the
+                // account profile must still stay off the manifest and segment requests. The key
+                // request is bound to the provider's fixed key origin and path.
+                key = keyRequest(session, channel, hdneaToken(manifest)),
             )
         }
 
@@ -203,8 +210,9 @@ internal class JioTvPlaybackSource(
     }
 
     /**
-     * Headers for the manifest, segment and AES-key requests. Credentials stay off the CDN; the
-     * player user-agent and the media session cookie are all the Rust proxy sends.
+     * Headers for the manifest and segment requests. Credentials stay off the CDN; the player
+     * user-agent and the media session cookie are all the Rust proxy sends. The AES-key request has
+     * its own policy in [keyRequest].
      */
     private fun mediaHeaders(manifest: HttpUrl): Map<String, String> = buildMap {
         put(HEADER_USER_AGENT, PLAYER_USER_AGENT)
@@ -214,6 +222,33 @@ internal class JioTvPlaybackSource(
             }
         }
     }
+
+    /**
+     * The HLS AES-128 key request. Jio's key endpoint validates the full playback header profile
+     * plus `ssotoken`, `srno` and `channelId` (see `build_render_key_request` in `src/stream.rs`);
+     * a UA/cookie-only request returns 403. These headers are therefore scoped to the exact key
+     * origin and path in [PlaybackKeyRequest] and never reach a manifest, segment or licence request.
+     */
+    private fun keyRequest(
+        session: ProviderSession,
+        channelId: String,
+        hdneaToken: String?,
+    ): PlaybackKeyRequest = PlaybackKeyRequest(
+        keyUrl = KEY_ENDPOINT,
+        headers = buildMap {
+            put(HEADER_USER_AGENT, PLAYER_USER_AGENT)
+            hdneaToken?.let { token ->
+                if (token.isNotEmpty() && isSafeHeaderValue(token)) {
+                    put(HEADER_COOKIE, "__hdnea__=$token")
+                }
+            }
+            playbackHeaders(session).forEach { (name, value) -> put(name, value) }
+            put(KEY_HEADER_CONTENT_TYPE, KEY_CONTENT_TYPE)
+            put(KEY_HEADER_SRNO, HLS_KEY_SRNO)
+            put(KEY_HEADER_SSO_TOKEN, session.credentials.value(CRED_SSO_TOKEN).orEmpty())
+            put(KEY_HEADER_CHANNEL_ID, channelId)
+        },
+    )
 
     /** Widevine license headers, ported from the JioTV fallback branch in `src/dash.rs`. */
     private fun licenseHeaders(session: ProviderSession, channelId: String): Map<String, String> {
@@ -303,6 +338,17 @@ internal class JioTvPlaybackSource(
         const val HEADER_USER_AGENT = "User-Agent"
         const val HEADER_COOKIE = "Cookie"
         const val HEADER_ACCESS_TOKEN = "accessToken"
+
+        /** `build_render_key_request` / `RenderKeyHandler` key headers. */
+        const val KEY_HEADER_CONTENT_TYPE = "Content-Type"
+        const val KEY_HEADER_SRNO = "srno"
+        const val KEY_HEADER_SSO_TOKEN = "ssotoken"
+        const val KEY_HEADER_CHANNEL_ID = "channelId"
+        const val KEY_CONTENT_TYPE = "application/x-www-form-urlencoded"
+        const val HLS_KEY_SRNO = "230203144000"
+
+        /** The Jio key server origin and path; see `TVMediaDomain` in the Go tree. */
+        val KEY_ENDPOINT: HttpUrl = "https://tv.media.jio.com/key.pkey".toHttpUrl()
 
         const val KEY_CODE = "code"
         const val KEY_RESULT = "result"
