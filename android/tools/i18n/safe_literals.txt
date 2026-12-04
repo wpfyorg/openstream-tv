@@ -1019,6 +1019,26 @@
 1	technical	app/src/main/java/tv/own/owntv/player/PlayerHudDialogs.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/player/RecordingBadge.kt	rec
 1	technical	app/src/main/java/tv/own/owntv/player/RecordingBadge.kt	recPulse
+1	technical	app/src/main/java/tv/own/owntv/providers/AndroidKeystoreSessionKeys.kt	AndroidKeyStore
+1	technical	app/src/main/java/tv/own/owntv/providers/AndroidKeystoreSessionKeys.kt	openstream.provider.sessions.v1
+1	technical	app/src/main/java/tv/own/owntv/providers/EncryptedProviderSessionRepository.kt	${file.name}$TEMP_SUFFIX
+1	file-path	app/src/main/java/tv/own/owntv/providers/EncryptedProviderSessionRepository.kt	.tmp
+1	technical	app/src/main/java/tv/own/owntv/providers/ProviderAdapter.kt	ProviderLoginContinuation(provider=$provider, kind=$kind, accounts=${accounts.size})
+1	technical	app/src/main/java/tv/own/owntv/providers/ProviderId.kt	ProviderAccount(redacted)
+1	technical	app/src/main/java/tv/own/owntv/providers/ProviderSession.kt	ProviderCredentials(${values.size} entries)
+1	technical	app/src/main/java/tv/own/owntv/providers/ProviderSession.kt	ProviderSession(provider=$provider, credentials=${credentials.size}, expiresAt=$expiresAtEpochMillis)
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	account
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	activeProvider
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	credentials
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	expiresAtEpochMillis
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	id
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	issuedAtEpochMillis
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	label
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	provider
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	sessions
+1	json	app/src/main/java/tv/own/owntv/providers/ProviderSessionCodec.kt	version
+1	file-path	app/src/main/java/tv/own/owntv/providers/ProviderSessionManager.kt	provider_sessions.bin
+1	technical	app/src/main/java/tv/own/owntv/providers/SessionCipher.kt	AES/GCM/NoPadding
 1	file-path	app/src/main/java/tv/own/owntv/ui/components/BackgroundImageChooserDialog.kt	background_${System.currentTimeMillis()}.$ext
 1	file-path	app/src/main/java/tv/own/owntv/ui/components/BackgroundImageChooserDialog.kt	png
 1	log	app/src/main/java/tv/own/owntv/ui/components/BackgroundPicture.kt	BgImage
