@@ -16,6 +16,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONException
 import org.json.JSONObject
 import tv.own.owntv.providers.ProviderAccount
@@ -46,7 +48,10 @@ import tv.own.owntv.providers.ProviderSession
  * is a [verifyOtp] argument that the adapter does not keep after the request.
  *
  * Network I/O is bounded by [HTTP_TIMEOUT_SECONDS] and cancellable: cancelling the calling
- * coroutine cancels the in-flight OkHttp call. The adapter derives its own client with redirects
+ * coroutine cancels the in-flight OkHttp call. Each login reply is read off the wire up to
+ * [MAX_BODY_BYTES] before it is buffered, so an oversized envelope is refused on both endpoints
+ * (including a non-2xx, which is still classified by status) instead of being loaded whole. The
+ * adapter derives its own client with redirects
  * disabled so a 3xx from the provider can never forward the bearer credentials it sends to
  * another origin.
  */
@@ -223,7 +228,7 @@ class TataPlayAdapter(
                 override fun onResponse(call: Call, response: Response) {
                     val completed = try {
                         response.use { raw ->
-                            CompletedResponse(raw.code, raw.body.string())
+                            CompletedResponse(raw.code, readBounded(raw))
                         }
                     } catch (e: IOException) {
                         continuation.resumeWithException(e)
@@ -234,6 +239,30 @@ class TataPlayAdapter(
                 }
             })
         }
+
+    /**
+     * Reads at most [MAX_BODY_BYTES] of [response] before it is buffered, so a hostile or broken
+     * provider cannot balloon memory on either login endpoint. The declared length is checked
+     * first, then the stream is drained one byte past the cap so a reply without a
+     * `Content-Length` is bounded too. Null means the reply was too large; the caller still
+     * classifies a non-2xx by its status, and a 2xx as a coarse protocol failure.
+     *
+     * The capped bytes are decoded through `ResponseBody.string()`, so a byte-order mark is
+     * stripped and the header charset is honoured exactly as the previous unbounded read did; the
+     * live source itself is never read past the cap.
+     */
+    private fun readBounded(response: Response): String? {
+        val body = response.body
+        if (body.contentLength() > MAX_BODY_BYTES) return null
+        val source = body.source()
+        val buffer = Buffer()
+        while (buffer.size <= MAX_BODY_BYTES) {
+            val read = source.read(buffer, minOf(MAX_BODY_BYTES + 1L - buffer.size, READ_CHUNK_BYTES))
+            if (read == -1L) break
+        }
+        if (buffer.size > MAX_BODY_BYTES) return null
+        return buffer.readByteString().toResponseBody(body.contentType()).string()
+    }
 
     private fun sessionFromResponse(data: JSONObject, selected: TataPlayLoginRef): ProviderSession? {
         val accessToken = data.stringOrEmpty("accessToken").trim()
@@ -372,15 +401,18 @@ class TataPlayAdapter(
     }
 
     private fun CompletedResponse.payload(): JSONObject {
+        // A reply over the body cap is never parsed: a 2xx is reported as the same coarse
+        // protocol failure an unparsable payload produces.
+        val text = body ?: throw MalformedResponse()
         val root = try {
-            JSONObject(body)
+            JSONObject(text)
         } catch (e: JSONException) {
             throw MalformedResponse()
         }
         return root.optJSONObject("data") ?: root
     }
 
-    private class CompletedResponse(val statusCode: Int, val body: String)
+    private class CompletedResponse(val statusCode: Int, val body: String?)
 
     private class MalformedResponse : Exception()
 
@@ -406,6 +438,10 @@ class TataPlayAdapter(
         const val HEADER_DEVICE_DETAILS = "device_details"
         const val DEVICE_NAME = "OpenStream TV"
         const val HTTP_TIMEOUT_SECONDS = 15L
+
+        /** Login envelopes are small; anything larger is not this endpoint's reply. */
+        const val MAX_BODY_BYTES = 256L * 1024L
+        const val READ_CHUNK_BYTES = 8L * 1024L
         val AUTHORIZED_SERVICES = listOf("LIT", "DTH")
         val JSON = "application/json; charset=utf-8".toMediaType()
 

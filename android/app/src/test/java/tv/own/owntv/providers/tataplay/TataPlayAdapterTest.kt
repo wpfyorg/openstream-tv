@@ -4,12 +4,15 @@ import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -63,6 +66,36 @@ class TataPlayAdapterTest {
             .message(if (code in 200..299) "OK" else "Error")
             .body(json.toResponseBody())
             .build()
+
+    private fun response(request: Recorded, code: Int, body: ResponseBody): Response =
+        Response.Builder()
+            .request(
+                Request.Builder().url(request.url).build(),
+            )
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code in 200..299) "OK" else "Error")
+            .body(body)
+            .build()
+
+    /**
+     * A login reply padded well past the adapter's 256 KiB cap while still being valid JSON for
+     * its status. [knownLength] false drops the `Content-Length`, the shape a chunked reply takes,
+     * so the cap must be enforced while streaming too. Uncapped, the 2xx bodies below would be
+     * accepted, so only the bound can produce the coarse failures the tests assert.
+     */
+    private fun oversizedBody(json: String, knownLength: Boolean): ResponseBody {
+        val bytes = Buffer().writeUtf8(json)
+        val size = bytes.size
+        return object : ResponseBody() {
+            override fun contentType() = "application/json; charset=utf-8".toMediaType()
+            override fun contentLength(): Long = if (knownLength) size else -1L
+            override fun source(): BufferedSource = bytes
+        }
+    }
+
+    private fun padded(json: String): String =
+        JSONObject(json).put("padding", "x".repeat(300 * 1024)).toString()
 
     private fun adapter(provider: FakeProvider, now: Long = 1_700_000_000_000L): TataPlayAdapter =
         TataPlayAdapter(
@@ -344,5 +377,124 @@ class TataPlayAdapterTest {
         val result = adapter(provider).requestOtp("9876543210")
 
         assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+    }
+
+    @Test
+    fun `an oversized OTP reply never becomes a challenge`() = runBlocking {
+        val accepted = JSONObject()
+            .put("data", JSONObject().put("jwtToken", jwtWithRefs()))
+            .toString()
+        for (knownLength in listOf(true, false)) {
+            val provider = FakeProvider { request ->
+                response(request, 200, oversizedBody(padded(accepted), knownLength))
+            }
+
+            assertEquals(
+                "oversized OTP reply (known length=$knownLength) must be a coarse failure",
+                ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED),
+                adapter(provider).requestOtp("9876543210"),
+            )
+        }
+    }
+
+    @Test
+    fun `an oversized verification reply never becomes a session`() = runBlocking {
+        val accepted = JSONObject()
+            .put("data", JSONObject().put("accessToken", "access-value"))
+            .toString()
+        for (knownLength in listOf(true, false)) {
+            val provider = FakeProvider { request ->
+                when {
+                    request.url.endsWith("/signin/generate/otp") -> response(
+                        request,
+                        200,
+                        JSONObject().put("data", JSONObject().put("jwtToken", jwtWithRefs())).toString(),
+                    )
+                    else -> response(request, 200, oversizedBody(padded(accepted), knownLength))
+                }
+            }
+            // A genuine offer first, so the continuation under test is real; only the verification
+            // reply is over the cap.
+            val continuation = selection(provider, "lit-1")
+
+            assertEquals(
+                "oversized verification reply (known length=$knownLength) must be a coarse failure",
+                ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED),
+                adapter(provider).verifyOtp(continuation, "123456"),
+            )
+        }
+    }
+
+    @Test
+    fun `a valid reply with a byte-order mark decodes like the unbounded string`() = runBlocking {
+        val json = JSONObject().put("data", JSONObject().put("jwtToken", jwtWithRefs())).toString()
+        val bytes = Buffer().apply {
+            writeByte(0xEF)
+            writeByte(0xBB)
+            writeByte(0xBF)
+            writeUtf8(json)
+        }
+        val provider = FakeProvider { request ->
+            response(
+                request,
+                200,
+                object : ResponseBody() {
+                    override fun contentType() = "application/json; charset=utf-8".toMediaType()
+                    override fun contentLength(): Long = bytes.size
+                    override fun source(): BufferedSource = bytes
+                },
+            )
+        }
+
+        // A bare JSON parse of the marked text is refused by org.json, so only the BOM-stripping
+        // decode `ResponseBody.string()` performs can offer the accounts.
+        val result = adapter(provider).requestOtp("9876543210") as ProviderLoginResult.Continue
+
+        assertEquals(listOf("lit-1", "dth-2"), result.continuation.accounts.map { it.id })
+    }
+
+    @Test
+    fun `an oversized non-2xx OTP reply is still classified by status`() = runBlocking {
+        val rejected = JSONObject().put("data", JSONObject()).toString()
+        for (knownLength in listOf(true, false)) {
+            val throttled = FakeProvider { request ->
+                response(request, 429, oversizedBody(padded(rejected), knownLength))
+            }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(throttled).requestOtp("9876543210"),
+            )
+
+            val refused = FakeProvider { request ->
+                response(request, 403, oversizedBody(padded(rejected), knownLength))
+            }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS),
+                adapter(refused).requestOtp("9876543210"),
+            )
+        }
+    }
+
+    @Test
+    fun `an oversized refused verification reply stays an OTP rejection`() = runBlocking {
+        val rejected = JSONObject().put("data", JSONObject()).toString()
+        for (knownLength in listOf(true, false)) {
+            val provider = FakeProvider { request ->
+                when {
+                    request.url.endsWith("/signin/generate/otp") -> response(
+                        request,
+                        200,
+                        JSONObject().put("data", JSONObject().put("jwtToken", jwtWithRefs())).toString(),
+                    )
+                    else -> response(request, 400, oversizedBody(padded(rejected), knownLength))
+                }
+            }
+            val continuation = selection(provider, "lit-1")
+
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED),
+                adapter(provider).verifyOtp(continuation, "000000"),
+            )
+        }
     }
 }
