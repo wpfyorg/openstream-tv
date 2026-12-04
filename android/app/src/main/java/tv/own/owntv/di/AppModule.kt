@@ -26,6 +26,7 @@ import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.profiles.ProfileGateSessionViewModel
 import tv.own.owntv.features.profiles.ProfilesViewModel
+import tv.own.owntv.features.providers.ProviderManagerViewModel
 import tv.own.owntv.features.search.SearchViewModel
 import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.features.settings.LocalAutoSyncViewModel
@@ -202,6 +203,10 @@ val appModule = module {
     viewModelOf(::CustomizeViewModel)
     viewModelOf(::SettingsPinViewModel)
     viewModelOf(::CustomizeItemsViewModel)
+    // The Provider Manager owns every provider login flow. `getAll<ProviderAdapter>()` resolves the
+    // adapters registered so far — and any registered later — so adding a provider never touches
+    // this binding, and the manager never sees a concrete adapter class.
+    viewModel { ProviderManagerViewModel(get(), getAll<tv.own.owntv.providers.ProviderAdapter>()) }
     viewModelOf(::BackupViewModel)
     viewModelOf(::EpgSourcesViewModel)
     viewModelOf(::ChannelNameCleanupViewModel)

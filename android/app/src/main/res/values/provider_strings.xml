@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Provider Manager strings (native OpenStream TV provider sign-in). English lives here; translations
+  arrive from Weblate after merge, and a missing translation never fails a build.
+-->
+<resources>
+    <string name="ost_providers_title">Providers</string>
+    <string name="ost_providers_subtitle">Sign in to a TV provider, switch the active one, or sign out.</string>
+    <string name="ost_providers_restore_failed">Saved provider sessions could not be read on this device. You can sign in again; nothing else was affected.</string>
+    <string name="ost_providers_exit">Exit</string>
+
+    <string name="ost_provider_jio_tv">JioTV</string>
+    <string name="ost_provider_jio_tv_plus">JioTV+</string>
+    <string name="ost_provider_fastway">Fastway</string>
+    <string name="ost_provider_airtel_xstream">Airtel Xstream</string>
+    <string name="ost_provider_tata_play">Tata Play</string>
+    <string name="ost_provider_playbox_tv">PlayBox TV</string>
+    <string name="ost_provider_vzy">VZY</string>
+
+    <string name="ost_providers_not_available">Not available in this build</string>
+    <string name="ost_providers_method_otp">Sign in with a one-time code</string>
+    <string name="ost_providers_method_password">Sign in with a password</string>
+    <string name="ost_providers_method_guest">Start a guest session</string>
+    <string name="ost_providers_connected">Signed in</string>
+    <string name="ost_providers_signed_in_with">Signed in · %1$s</string>
+    <string name="ost_providers_active">Active provider</string>
+    <string name="ost_providers_active_with">Active · %1$s</string>
+
+    <string name="ost_providers_sign_in">Sign in</string>
+    <string name="ost_providers_sign_out">Sign out</string>
+    <string name="ost_providers_make_active">Make active</string>
+    <string name="ost_providers_verify">Verify code</string>
+    <string name="ost_providers_resend">Resend code</string>
+
+    <string name="ost_providers_sign_in_title">Sign in to %1$s</string>
+    <string name="ost_providers_identity_label">Phone or subscriber ID</string>
+    <string name="ost_providers_password_label">Password</string>
+    <string name="ost_providers_otp_title">Enter the code</string>
+    <string name="ost_providers_otp_body">Enter the one-time code that was sent to you.</string>
+    <string name="ost_providers_otp_label">One-time code</string>
+    <string name="ost_providers_choose_account_title">Choose a subscriber</string>
+    <string name="ost_providers_choose_account_body">Choose which subscriber account to sign in as.</string>
+    <string name="ost_providers_working">Signing in…</string>
+
+    <string name="ost_providers_error_credentials">That username or password was not accepted.</string>
+    <string name="ost_providers_error_otp">That code was not accepted.</string>
+    <string name="ost_providers_error_otp_expired">That code has expired. Request a new one.</string>
+    <string name="ost_providers_error_account">No subscriber account matched that sign-in.</string>
+    <string name="ost_providers_error_session">The provider rejected the session.</string>
+    <string name="ost_providers_error_network">The provider could not be reached. Check the connection and try again.</string>
+    <string name="ost_providers_error_provider">The provider is not responding right now. Try again in a moment.</string>
+    <string name="ost_providers_error_unsupported">This build cannot sign in to this provider yet.</string>
+    <string name="ost_providers_error_persist">The provider session could not be saved on this device. Try again.</string>
+    <string name="ost_providers_error_account_mismatch">The provider returned a different account than the one selected. Choose the subscriber again.</string>
+    <string name="ost_providers_error_expired">This sign-in attempt is no longer current. Start again.</string>
+</resources>

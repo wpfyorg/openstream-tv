@@ -34,7 +34,7 @@ import org.koin.androidx.viewmodel.ext.android.viewModel
 import tv.own.owntv.core.database.DatabaseUpgrade
 import tv.own.owntv.core.util.Perf
 import tv.own.owntv.features.profiles.ProfilesViewModel
-import tv.own.owntv.features.setup.NoProviderScreen
+import tv.own.owntv.features.providers.ProviderManagerScreen
 import tv.own.owntv.features.shell.ShellViewModel
 import tv.own.owntv.ui.theme.BlurredBackdrop
 import tv.own.owntv.ui.theme.LocalBackground
@@ -382,16 +382,14 @@ open class MainActivity : ComponentActivity() {
                         val profile = activeProfileId
                         when {
                             profile == null || !profilesLoaded -> Unit // active id / Room list loading
-                            // PR 1 is a no-provider scaffold, so no profile-routing destination is
-                            // allowed: first run, an added profile, a stale active id, the "who's
-                            // watching?" gate and the shell all compose the truthful
-                            // NoProviderScreen. That keeps the upstream source-onboarding wizard
-                            // (M3U/Xtream/Stalker), remote backup, LAN companion, playlist
-                            // export/share and self-update dialog unreachable even if a profile
-                            // row ever exists in Room (restored data, a downgrade, later work).
-                            // The gate and OwnTVShell stay in the imported foundation and return
-                            // with OpenStream provider sign-in in PR 2.
-                            else -> NoProviderScreen(
+                            // PR 2's destination is the native Provider Manager: it signs in to the
+                            // providers this build binds an adapter for, switches the active one and
+                            // signs out. The upstream source-onboarding wizard (M3U/Xtream/Stalker),
+                            // remote backup, LAN companion, playlist export/share and self-update
+                            // dialog stay unreachable even if a profile row exists in Room (restored
+                            // data, a downgrade, later work): the gate and OwnTVShell return in a
+                            // later PR together with the provider-backed content.
+                            else -> ProviderManagerScreen(
                                 onExit = { finish() },
                                 modifier = Modifier.fillMaxSize(),
                             )
