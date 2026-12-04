@@ -521,6 +521,10 @@ private fun TvCredentialsPopup(state: LoginState.Credentials, vm: ProviderManage
     var identity by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val fieldFocus = remember { FocusRequester() }
+    // OTP: ending number entry (IME Done or the keyboard going away) and D-pad Down from the row
+    // both land on Send code, so the remote is never stranded on the row. The password form keeps
+    // its row-to-row flow; ending the edit never submits by itself.
+    val actionFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(60)
         runCatching { fieldFocus.requestFocus() }
@@ -551,6 +555,7 @@ private fun TvCredentialsPopup(state: LoginState.Credentials, vm: ProviderManage
                         password = ""
                     }
                 },
+                modifier = Modifier.focusRequester(actionFocus),
             )
         },
     ) {
@@ -561,6 +566,7 @@ private fun TvCredentialsPopup(state: LoginState.Credentials, vm: ProviderManage
                 value = identity,
                 onValueChange = { identity = it },
                 placeholder = stringResource(R.string.ost_providers_identity_placeholder),
+                actionFocus = if (passwordMethod) null else actionFocus,
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
             )
             if (passwordMethod) {
@@ -588,6 +594,8 @@ private fun TvOtpPopup(
     // Same transient contract as the password: the code lives in this popup only.
     var otp by remember { mutableStateOf("") }
     val fieldFocus = remember { FocusRequester() }
+    // Verifying is the only exit that submits; ending the edit just lands on it.
+    val actionFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(60)
         runCatching { fieldFocus.requestFocus() }
@@ -618,6 +626,7 @@ private fun TvOtpPopup(
                         otp = ""
                     }
                 },
+                modifier = Modifier.focusRequester(actionFocus),
             )
         },
     ) {
@@ -628,6 +637,7 @@ private fun TvOtpPopup(
             onValueChange = { otp = it },
             placeholder = stringResource(R.string.ost_providers_otp_placeholder),
             keyboardType = KeyboardType.Number,
+            actionFocus = actionFocus,
             modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
         )
     }
