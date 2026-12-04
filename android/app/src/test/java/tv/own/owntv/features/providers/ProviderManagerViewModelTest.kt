@@ -309,6 +309,31 @@ class ProviderManagerViewModelTest {
     }
 
     @Test
+    fun `an account choice whose manager flow was superseded expires and retry preserves the newer flow`() = runBlocking {
+        val account = ProviderAccount("sub-1", "Living room")
+        val adapter = FakeAdapter(ProviderId.TATA_PLAY)
+        adapter.onRequestOtp = {
+            ProviderLoginResult.Continue(
+                ProviderLoginContinuation(ProviderId.TATA_PLAY, ProviderLoginContinuation.Kind.ACCOUNT_SELECTION, listOf(account)),
+            )
+        }
+        val f = fixture(adapter)
+
+        f.vm.startLogin(ProviderId.TATA_PLAY)
+        f.vm.submitCredentials("subscriber", "")
+        assertTrue(login(f.vm) is LoginState.AccountChoice)
+        val newer = f.manager.beginLogin(ProviderId.TATA_PLAY, ProviderLoginMethod.OTP)
+
+        f.vm.chooseAccount(account)
+
+        assertEquals(LoginFailure.Expired, (login(f.vm) as LoginState.Failed).failure)
+        assertTrue(adapter.selectedAccounts.isEmpty())
+        f.vm.retry()
+        assertNull(login(f.vm))
+        assertEquals(newer, f.manager.pendingLogin(ProviderId.TATA_PLAY))
+    }
+
+    @Test
     fun `a session for an account other than the selected one is rejected and writes nothing`() = runBlocking {
         val accounts = listOf(
             ProviderAccount("sub-1", "Living room"),

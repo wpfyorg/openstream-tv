@@ -174,13 +174,15 @@ class ProviderManagerViewModel(
         cancelCurrentFlow()
         setLogin(null)
         val myAttempt = ++attempt
+        // Claim ownership before beginLogin suspends so same-provider logout/cancel invalidates it.
+        flowProvider = provider
+        flowId = null
         work.launch {
             val pending = manager.beginLogin(provider, method)
             if (myAttempt != attempt) {
                 manager.cancelPendingLogin(provider, pending.flowId)
                 return@launch
             }
-            flowProvider = provider
             flowId = pending.flowId
             flowIdentity = null
             when (method) {
@@ -265,8 +267,11 @@ class ProviderManagerViewModel(
                 manager.pendingLogin(choice.provider)
             }
             if (myAttempt != attempt) return@launch
-            // A null here means the flow was cancelled or superseded while choosing: drop quietly.
-            if (live == null) return@launch
+            // Do not keep stale choices active when the manager no longer owns this flow.
+            if (live?.flowId != id) {
+                setLogin(LoginState.Failed(choice.provider, LoginFailure.Expired))
+                return@launch
+            }
             runStep(choice.provider, myAttempt, LoginStep.SELECT_ACCOUNT) {
                 adapter.selectAccount(parked, account)
             }
