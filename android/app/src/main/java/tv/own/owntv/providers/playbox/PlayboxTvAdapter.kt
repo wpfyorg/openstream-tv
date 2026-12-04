@@ -3,9 +3,7 @@ package tv.own.owntv.providers.playbox
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.FormBody
@@ -65,7 +63,7 @@ class PlayboxTvAdapter(
 
     /** One completed HTTP exchange: either a received reply or a transport-level failure. */
     private sealed interface Reply {
-        data class Received(val code: Int, val body: String) : Reply
+        data class Received(val code: Int, val body: String?) : Reply
         data object Transport : Reply
     }
 
@@ -75,7 +73,7 @@ class PlayboxTvAdapter(
         }
         val form = FormBody.Builder()
             .add(FORM_APP_CODE, APP_CODE)
-            .add(FORM_MOBILE, identity)
+            .add(FORM_MOBILE, identity.trim())
             .add(FORM_MESSAGE_ID, MESSAGE_ID)
             .add(FORM_COUNTRY, COUNTRY_CODE)
             .build()
@@ -127,7 +125,7 @@ class PlayboxTvAdapter(
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
         val envelope = try {
-            JSONObject(reply.body)
+            JSONObject(reply.body ?: return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE))
         } catch (_: JSONException) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
@@ -142,7 +140,7 @@ class PlayboxTvAdapter(
             ProviderLoginContinuation(
                 provider = ProviderId.PLAYBOX_TV,
                 kind = ProviderLoginContinuation.Kind.CHALLENGE,
-                adapterState = OtpChallenge(identity),
+                adapterState = OtpChallenge(identity.trim()),
             ),
         )
     }
@@ -154,13 +152,16 @@ class PlayboxTvAdapter(
         if (reply.code in 300..399) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
-        if (reply.code !in 200..299) {
-            return refused(reply.code, JSONObject())
-        }
         val envelope = try {
-            JSONObject(reply.body)
+            JSONObject(reply.body ?: return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE))
         } catch (_: JSONException) {
+            if (reply.code !in 200..299) {
+                return refused(reply.code, JSONObject())
+            }
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
+        }
+        if (reply.code !in 200..299) {
+            return refused(reply.code, envelope)
         }
         val statusCode = envelope.optLong(STATUS_CODE, 0L)
         if (statusCode >= 400) {
@@ -169,13 +170,19 @@ class PlayboxTvAdapter(
         val session = listOfNotNull(
             envelope.optJSONObject(DATA),
             envelope.optJSONObject(RESULT),
-        ).firstOrNull { it.optString(TOKEN).isNotEmpty() }
+        ).firstOrNull { !token(it).isNullOrBlank() }
         if (statusCode != SUCCESS_STATUS || session == null) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED)
         }
-        val token = session.optString(TOKEN)
-        val phone = session.optString(PHONE).ifEmpty { challenge.phone }
-        val customerId = session.optString(CUSTOMER_ID).ifEmpty { session.optLong(ID).toString() }
+        val token = token(session) ?: return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED)
+        val phone = (session.opt(PHONE) as? String)?.takeIf { it.isNotBlank() } ?: challenge.phone
+        val customerId = session.opt(CUSTOMER_ID).let { value ->
+            when (value) {
+                is String -> value.takeIf { it.isNotBlank() }
+                is Number -> value.toString()
+                else -> null
+            }
+        } ?: (session.opt(ID) as? Number)?.toString().orEmpty()
         // The OTP is spent: nothing below carries it, and the challenge is dropped with the flow.
         val providerSession = ProviderSession(
             provider = ProviderId.PLAYBOX_TV,
@@ -196,7 +203,7 @@ class PlayboxTvAdapter(
     }
 
     private fun refused(status: Int, envelope: JSONObject): ProviderLoginResult {
-        if (status >= 500) {
+        if (status == 408 || status == 429 || status >= 500) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
         val message = envelope.optString(MESSAGE)
@@ -207,21 +214,23 @@ class PlayboxTvAdapter(
         }
     }
 
-    private fun validMobileNumber(identity: String): Boolean =
-        identity.count { it in '0'..'9' } == 10
+    private fun token(session: JSONObject): String? =
+        (session.opt(TOKEN) as? String)?.takeIf { it.isNotBlank() }
+
+    private fun validMobileNumber(identity: String): Boolean {
+        val number = identity.trim()
+        return number.length == 10 && number.all { it in '0'..'9' }
+    }
 
     private suspend fun exchange(request: Request): Reply = try {
-        val response = http.newCall(request).awaitResponse()
-        withContext(Dispatchers.IO) {
-            response.use { Reply.Received(it.code, it.body.string()) }
-        }
+        http.newCall(request).awaitReply()
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (_: IOException) {
         Reply.Transport
     }
 
-    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+    private suspend fun Call.awaitReply(): Reply = suspendCancellableCoroutine { continuation ->
         enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -230,11 +239,22 @@ class PlayboxTvAdapter(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (continuation.isCancelled) {
-                        response.close()
-                        return
+                    val reply = try {
+                        response.use { open ->
+                            val text = open.body.source().let { source ->
+                                val buffer = okio.Buffer()
+                                while (buffer.size <= MAX_BODY_BYTES) {
+                                    val count = source.read(buffer, minOf(MAX_BODY_BYTES + 1L - buffer.size, READ_CHUNK_BYTES))
+                                    if (count == -1L) break
+                                }
+                                if (buffer.size > MAX_BODY_BYTES) null else buffer.readUtf8()
+                            }
+                            Reply.Received(open.code, text)
+                        }
+                    } catch (_: IOException) {
+                        Reply.Transport
                     }
-                    continuation.resumeWith(Result.success(response))
+                    if (continuation.isActive) continuation.resumeWith(Result.success(reply))
                 }
             },
         )
@@ -244,6 +264,8 @@ class PlayboxTvAdapter(
 
     private companion object {
         const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 20_000L
+        const val MAX_BODY_BYTES = 64L * 1024L
+        const val READ_CHUNK_BYTES = 8L * 1024L
 
         // Bases recovered from the shipped app's `LoginAPIService` (see `src/playbox.rs`).
         const val LOGIN_BASE = "https://h6el578034.execute-api.ap-south-1.amazonaws.com/prod/v2/"

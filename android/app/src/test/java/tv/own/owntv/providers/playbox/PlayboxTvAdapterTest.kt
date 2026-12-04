@@ -157,6 +157,47 @@ class PlayboxTvAdapterTest {
     }
 
     @Test
+    fun `token must be a nonblank JSON string`() = runBlocking {
+        for (token in listOf("null", "42")) {
+            val http = ScriptedHttp {
+                response(200, """{"statusCode":200,"data":{"token":$token}}""")
+            }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED),
+                adapter(http).verifyOtp(continuationFor(), "123456"),
+            )
+        }
+    }
+
+    @Test
+    fun `null phone falls back to the normalized challenged number`() = runBlocking {
+        val http = ScriptedHttp {
+            response(200, """{"statusCode":200,"data":{"token":"opaque-session","phone":null}}""")
+        }
+        val adapter = adapter(http)
+        val challenge = adapter.requestOtp(" 9876543210 ") as ProviderLoginResult.Continue
+        val result = adapter.verifyOtp(challenge.continuation, "123456")
+        assertTrue(result is ProviderLoginResult.Authenticated)
+        assertEquals("9876543210", (result as ProviderLoginResult.Authenticated).session.credentials.value("phone"))
+    }
+
+    @Test
+    fun `temporarily unavailable OTP statuses are provider unavailable`() = runBlocking {
+        for (status in listOf(408, 429)) {
+            val send = ScriptedHttp { response(status, "{}") }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(send).requestOtp("9876543210"),
+            )
+            val verify = ScriptedHttp { response(status, "{}") }
+            assertEquals(
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(verify).verifyOtp(continuationFor(), "123456"),
+            )
+        }
+    }
+
+    @Test
     fun `a result envelope and numeric id are accepted like the native client`() = runBlocking {
         val http = ScriptedHttp {
             response(200, """{"statusCode":200,"result":{"token":"opaque-session","id":4242}}""")
