@@ -1,8 +1,11 @@
 package tv.own.owntv.providers.catalog
 
+import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import androidx.room.withTransaction
+import tv.own.owntv.R
 import tv.own.owntv.features.catalog.ProviderCatalogViewModel
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.airtel.AirtelCatalogSource
@@ -15,6 +18,7 @@ import tv.own.owntv.providers.jiotvplus.JioTvPlusCatalogSource
 import tv.own.owntv.providers.playbox.PlayboxTvCatalogSource
 import tv.own.owntv.providers.tataplay.TataPlayCatalogSource
 import tv.own.owntv.providers.vzy.VzyCatalogSource
+import tv.own.owntv.providers.sync.ProviderProjection
 import tv.own.owntv.providers.sync.ProviderRoomSync
 
 internal val providerCatalogModule = module {
@@ -30,22 +34,41 @@ internal val providerCatalogModule = module {
     single<ProviderCatalogSource>(named(ProviderId.PLAYBOX_TV)) { PlayboxTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.VZY)) { VzyCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.IPTV_ORG)) { IptvOrgCatalogSource(get()) }
-    viewModel { ProviderCatalogViewModel(get(), getAll<ProviderCatalogSource>()) }
+    viewModel { ProviderCatalogViewModel(get(), getAll<ProviderCatalogSource>(), projection = get()) }
     // Projects the active provider session into the Room tables the imported OwnTV screens read.
     // Resolved lazily: constructing it touches no database; OwnTVApp starts it once, and until a
     // session is restored it does nothing but one source-list read.
     single {
+        val context = androidContext()
         ProviderRoomSync(
-            context = get(),
+            providerLabel = { provider ->
+                context.getString(
+                    when (provider) {
+                        ProviderId.JIOTV -> R.string.ost_provider_jio_tv
+                        ProviderId.JIOTV_PLUS -> R.string.ost_provider_jio_tv_plus
+                        ProviderId.FASTWAY -> R.string.ost_provider_fastway
+                        ProviderId.AIRTEL_XSTREAM -> R.string.ost_provider_airtel_xstream
+                        ProviderId.TATA_PLAY -> R.string.ost_provider_tata_play
+                        ProviderId.PLAYBOX_TV -> R.string.ost_provider_playbox_tv
+                        ProviderId.VZY -> R.string.ost_provider_vzy
+                        ProviderId.IPTV_ORG -> R.string.ost_provider_iptv_org
+                    },
+                )
+            },
             manager = get(),
             catalogSources = getAll<ProviderCatalogSource>(),
             sourceDao = get(),
             channelDao = get(),
             categoryDao = get(),
             epgDao = get(),
-            profileDao = get(),
-            settings = get(),
+            activeProfileId = get<tv.own.owntv.core.settings.SettingsRepository>().activeProfileId,
+            defaultSourceId = get<tv.own.owntv.core.settings.SettingsRepository>().defaultSourceId,
+            setDefaultSource = { get<tv.own.owntv.core.settings.SettingsRepository>().setDefaultSource(it) },
+            transaction = { block ->
+                get<tv.own.owntv.core.database.OwnTVDatabase>().withTransaction { block() }
+            },
             scope = get(),
         )
     }
+    single<ProviderProjection> { get<ProviderRoomSync>() }
 }

@@ -93,6 +93,7 @@ import tv.own.owntv.ui.theme.LocalGlass
 import tv.own.owntv.core.theme.ThemeMode
 import tv.own.owntv.core.live.LiveKey
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 
 /** Which layer currently holds focus (drives Back navigation). */
@@ -126,7 +127,6 @@ fun OwnTVShell(
     sourceSummary: String?,
     playlists: List<tv.own.owntv.core.database.entity.SourceEntity> = emptyList(),
     activePlaylistId: Long = -1L,
-    onSelectPlaylist: (Long) -> Unit = {},
     weatherInfo: tv.own.owntv.core.weather.WeatherInfo? = null,
     weatherFahrenheit: Boolean = false,
     activeProfileId: Long?,
@@ -478,13 +478,16 @@ fun OwnTVShell(
         val pid = resumeSettings.activeProfileId.first()
         when (val startupMode = resumeSettings.startupMode(pid).first()) {
             tv.own.owntv.core.settings.StartupMode.LAST_CHANNEL -> {
-                val ch = liveVm.lastWatchedLiveChannel()
+                val ch = liveVm.lastWatchedLiveChannel()?.takeIf { liveVm.isVisibleToActiveProfile(it) }
                 if (ch != null && playerMode == PlayerMode.NONE) {
                     zapSource = MainSection.LIVE_TV
                     // There is no caller-owned browse rail here. Let LiveViewModel build the channel's
                     // provider context instead of permanently arming a one-item list that disables CH+/CH-.
-                    liveVm.watchFullscreen(ch, emptyList())
-                    playerMode = PlayerMode.FULLSCREEN
+                    if (liveVm.watchFullscreen(ch, emptyList()) &&
+                        (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(ch))
+                    ) {
+                        playerMode = PlayerMode.FULLSCREEN
+                    }
                 }
             }
             // The TV Guide or Live TV on the last channel's category, the channel focused and in the preview,
@@ -553,8 +556,11 @@ fun OwnTVShell(
                 val channel = (launch as? LauncherLaunch.Live)?.channel
                 if (channel != null && liveVm.isVisibleToActiveProfile(channel) && playerMode == PlayerMode.NONE) {
                     zapSource = MainSection.LIVE_TV
-                    liveVm.watchFullscreen(channel, emptyList())
-                    playerMode = PlayerMode.FULLSCREEN
+                    if (liveVm.watchFullscreen(channel, emptyList()) &&
+                        (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel))
+                    ) {
+                        playerMode = PlayerMode.FULLSCREEN
+                    }
                 } else {
                     onSelectSection(MainSection.HOME)
                     localSubToast.show(startupChannelUnavailable)
@@ -808,15 +814,19 @@ fun OwnTVShell(
         else -> tv.own.owntv.features.shell.components.RailState.CAPSULE
     }
     // The playlist chip reflects the active filter: "All playlists" when none is chosen (id <= 0), the
-    // chosen playlist's name otherwise. With a single playlist there's nothing to switch, so just its name.
+    // chosen playlist's name otherwise. With a single visible playlist there's nothing to switch, so
+    // just its name. Provider rows are filtered by the active provider: a signed-out provider's
+    // retained row must not become the pill, the subtitle or the default filter again.
     val signedInProviders = providerManagerState.rows.filter { it.signedIn }
     val activeProviderRow = signedInProviders.firstOrNull { it.active }
+    val visiblePlaylists = playlists.filter {
+        tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProviderRow?.provider)
+    }
     val playlistLabel = when {
-        signedInProviders.isNotEmpty() -> activeProviderRow?.let { tv.own.owntv.features.providers.providerName(it.provider) }
-            ?: tv.own.owntv.features.providers.providerName(signedInProviders.first().provider)
-        playlists.size <= 1 -> sourceSummary ?: noSourceLabel
+        activeProviderRow != null -> tv.own.owntv.features.providers.providerName(activeProviderRow.provider)
+        visiblePlaylists.size <= 1 -> visiblePlaylists.firstOrNull()?.name ?: sourceSummary ?: noSourceLabel
         activePlaylistId <= 0L -> stringResource(R.string.content_all_playlists)
-        else -> playlists.firstOrNull { it.id == activePlaylistId }?.name ?: (sourceSummary ?: noSourceLabel)
+        else -> visiblePlaylists.firstOrNull { it.id == activePlaylistId }?.name ?: noSourceLabel
     }
     // OK on the rail item moves focus INTO the window (it is not a section and navigates nowhere).
     val enterNowPlaying = {
@@ -881,7 +891,7 @@ fun OwnTVShell(
             }
             RemoteShortcutAction.OPEN_PLAYLIST_SWITCHER -> {
                 if (playerMode == PlayerMode.FULLSCREEN) dockPlayer()
-                if (signedInProviders.size > 1) showPlaylistPicker = true
+                if (signedInProviders.size > 1 || visiblePlaylists.size > 1) showPlaylistPicker = true
             }
             RemoteShortcutAction.CONTINUE_LAST_WATCHED -> continueLastWatched()
             RemoteShortcutAction.FOCUS_NOW_PLAYING -> enterNowPlaying()
@@ -940,11 +950,18 @@ fun OwnTVShell(
                     onDeepLinkConsumed()
                 }
                 is LauncherLaunch.Live -> {
-                    onSelectSection(MainSection.LIVE_TV)
-                    // A launcher tile has no browse rail, so arm the channel's provider context before
-                    // opening the player. A bare ensurePlaying() leaves CH+/CH- with no list to step through.
-                    liveVm.watchFullscreen(launch.channel, emptyList())
-                    openFullscreen(MainSection.LIVE_TV)
+                    // A launcher tile can outlive the provider session that created it. Only open the
+                    // player after the final visibility check; otherwise leave the user on Live TV.
+                    if (liveVm.isVisibleToActiveProfile(launch.channel)) {
+                        onSelectSection(MainSection.LIVE_TV)
+                        // A launcher tile has no browse rail, so arm the channel's provider context before
+                        // opening the player. A bare ensurePlaying() leaves CH+/CH- with no list to step through.
+                        if (liveVm.watchFullscreen(launch.channel, emptyList()) &&
+                            (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(launch.channel))
+                        ) {
+                            openFullscreen(MainSection.LIVE_TV)
+                        }
+                    }
                     onDeepLinkConsumed()
                 }
                 is LauncherLaunch.Series -> {
@@ -1208,19 +1225,26 @@ fun OwnTVShell(
                 val liveView by liveVm.liveView.collectAsStateWithLifecycle()
                 val guidePlayChannel: (ChannelEntity, List<ChannelEntity>, tv.own.owntv.core.live.LiveKey) -> Unit = { ch, channels, key ->
                     restoreFocus = false
-                    liveVm.watchFromGuide(ch, channels, key)
-                    zapSource = MainSection.LIVE_TV
-                    homeVm.stopPreview()
-                    // Live TV set to play externally → the channel went to another app;
-                    // don't mount the fullscreen player over it.
-                    if (playerMode != PlayerMode.MINI && !liveVm.externalPlayerOn.value) playerMode = PlayerMode.FULLSCREEN
+                    if (liveVm.watchFromGuide(ch, channels, key)) {
+                        zapSource = MainSection.LIVE_TV
+                        homeVm.stopPreview()
+                        // Live TV set to play externally → the channel went to another app;
+                        // don't mount the fullscreen player over it. A provider channel always opens
+                        // on the native engine, which the external setting does not replace.
+                        if (playerMode != PlayerMode.MINI &&
+                            (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(ch))
+                        ) {
+                            playerMode = PlayerMode.FULLSCREEN
+                        }
+                    }
                 }
                 val guidePlayCatchup: (ChannelEntity, tv.own.owntv.core.database.entity.EpgProgrammeEntity) -> Unit = { ch, prog ->
                     restoreFocus = false
-                    liveVm.playCatchupProgramme(ch, prog)
-                    zapSource = MainSection.LIVE_TV
-                    homeVm.stopPreview()
-                    if (playerMode != PlayerMode.MINI) playerMode = PlayerMode.FULLSCREEN
+                    if (liveVm.playCatchupProgramme(ch, prog)) {
+                        zapSource = MainSection.LIVE_TV
+                        homeVm.stopPreview()
+                        if (playerMode != PlayerMode.MINI) playerMode = PlayerMode.FULLSCREEN
+                    }
                 }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -1509,8 +1533,8 @@ fun OwnTVShell(
                 },
                 audioBar = audioBarContent,
                 playlistLabel = playlistLabel,
-                playlistInteractive = signedInProviders.size > 1,
-                onPlaylistClick = { if (signedInProviders.size > 1) showPlaylistPicker = true },
+                playlistInteractive = signedInProviders.size > 1 || visiblePlaylists.size > 1,
+                onPlaylistClick = { if (signedInProviders.size > 1 || visiblePlaylists.size > 1) showPlaylistPicker = true },
                 // Out of reach from deep in a list: from the rail or on Home only.
                 pillsFocusable = focusedLayer == ShellLayer.SIDEBAR || clusterFocused || selectedSection == MainSection.HOME,
                 weatherInfo = weatherInfo,
@@ -1665,12 +1689,14 @@ fun OwnTVShell(
             // actually decoded on. Everything else (mpv) renders mpv's surface.
             val native = nativeTune
             when {
-                native != null -> tv.own.owntv.features.playback.NativeVideoSurface(
-                    sink = native.sink,
-                    keepAwake = true,
-                    videoAspectRatio = native.aspectRatio.collectAsStateWithLifecycle().value,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                native != null -> key(native.sink) {
+                    tv.own.owntv.features.playback.NativeVideoSurface(
+                        sink = native.sink,
+                        keepAwake = true,
+                        videoAspectRatio = native.aspectRatio.collectAsStateWithLifecycle().value,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 liveOnExo -> tv.own.owntv.player.ExoPreviewSurface(
                     engine = liveVm.previewEngine, modifier = Modifier.fillMaxSize(),
                     keepAwake = true, autoFrameRate = isFull && !inPip && autoFrameRateLive,
@@ -2117,6 +2143,7 @@ fun OwnTVShell(
                     onCycleSize = { scope.launch { settingsRepo.setMiniPlayerSizePct(tv.own.owntv.core.player.MiniPlayerSize.next(miniSizePct)) } },
                     onCyclePosition = { scope.launch { settingsRepo.setMiniPlayerPosition(miniPos.next().name) } },
                     onAudioMode = toAudioMode,
+                    showAudioMode = nativeTune == null,
                     entryFocusRequester = miniEntryFocus,
                     onBack = { runCatching { shellContentFocus.requestFocus() } },
                     modifier = Modifier.fillMaxSize().onFocusChanged { miniHasFocus = it.hasFocus },
@@ -2150,14 +2177,32 @@ fun OwnTVShell(
     }
     if (showPlaylistPicker) {
         tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showPlaylistPicker = false }, stageLayout = true) {
-            tv.own.owntv.features.shell.components.StagePlaylistMenu(
-                providers = signedInProviders,
-                activeProvider = activeProviderRow?.provider,
-                pillLabel = playlistLabel,
-                pillBounds = playlistPillBounds,
-                onSelect = providerManagerVm::setActive,
-                onDismiss = { showPlaylistPicker = false },
-            )
+            if (signedInProviders.size > 1) {
+                tv.own.owntv.features.shell.components.StagePlaylistMenu(
+                    providers = signedInProviders,
+                    activeProvider = activeProviderRow?.provider,
+                    pillLabel = playlistLabel,
+                    pillBounds = playlistPillBounds,
+                    onSelect = providerManagerVm::setActive,
+                    onDismiss = { showPlaylistPicker = false },
+                )
+            } else {
+                tv.own.owntv.features.shell.components.StageRoomPlaylistMenu(
+                    playlists = visiblePlaylists,
+                    activeId = activePlaylistId,
+                    pillLabel = playlistLabel,
+                    pillBounds = playlistPillBounds,
+                    onSelect = shellVm::setActivePlaylist,
+                    onResync = {
+                        shellVm.resync(
+                            visiblePlaylists.filter {
+                                tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
+                            },
+                        )
+                    },
+                    onDismiss = { showPlaylistPicker = false },
+                )
+            }
         }
     }
 

@@ -22,6 +22,19 @@ class IptvOrgCatalogSourceTest {
         }
     }
 
+    private class SequencedCatalog(
+        private val reads: MutableList<List<IptvOrgCatalogEntry>>,
+    ) : IptvOrgCatalog {
+        var published: List<IptvOrgCatalogEntry>? = null
+
+        override suspend fun entries(forceRefresh: Boolean): List<IptvOrgCatalogEntry> =
+            if (forceRefresh) reads.removeAt(0) else published.orEmpty()
+
+        override suspend fun publish(snapshot: List<IptvOrgCatalogEntry>) {
+            published = snapshot
+        }
+    }
+
     private fun session(provider: ProviderId = ProviderId.IPTV_ORG) = ProviderSession(
         provider = provider,
         credentials = ProviderCredentials.empty(),
@@ -48,6 +61,36 @@ class IptvOrgCatalogSourceTest {
         assertTrue(channels.single().id.startsWith("iptvorg_"))
         assertEquals("News", channels.single().name)
         assertNull(channels.single().guideId)
+    }
+
+    @Test
+    fun `commit publishes the exact snapshot that produced its channels, not the latest read`() = runBlocking {
+        val first = IptvOrgM3u.parse(
+            sequenceOf(
+                "#EXTM3U",
+                "#EXTINF:-1 tvg-id=\"News.uk\" group-title=\"News\",News",
+                "https://cdn-a.example.com/live/news.m3u8",
+            ),
+        )
+        val second = IptvOrgM3u.parse(
+            sequenceOf(
+                "#EXTM3U",
+                "#EXTINF:-1 tvg-id=\"News.uk\" group-title=\"News\",News",
+                "https://cdn-b.example.com/live/news.m3u8",
+            ),
+        )
+        val catalog = SequencedCatalog(mutableListOf(first, second))
+        val source = IptvOrgCatalogSource(catalog)
+
+        val firstChannels = source.channels(session())
+        source.channels(session())
+        source.committed(firstChannels)
+
+        assertEquals(first, catalog.published)
+        assertEquals(
+            "https://cdn-a.example.com/live/news.m3u8",
+            catalog.published?.single()?.manifestUrl?.toString(),
+        )
     }
 
     @Test

@@ -32,6 +32,13 @@ internal data class IptvOrgCatalogEntry(
  */
 internal interface IptvOrgCatalog {
     suspend fun entries(forceRefresh: Boolean = false): List<IptvOrgCatalogEntry>
+
+    /**
+     * Makes the snapshot returned by [entries] available to cached playback lookups. The catalogue
+     * sync calls this only after its Room rows committed, so a failed write cannot strand a visible
+     * retained channel without a resolvable entry.
+     */
+    suspend fun publish(snapshot: List<IptvOrgCatalogEntry>) = Unit
 }
 
 /**

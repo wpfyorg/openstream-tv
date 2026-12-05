@@ -53,6 +53,7 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
             }
             is AppUpdateManager.State.Failed -> { delay(2_500); manager.reset(); onDone() }
             is AppUpdateManager.State.Available -> runCatching { focus.requestFocus() }
+            is AppUpdateManager.State.Installing -> runCatching { focus.requestFocus() }
             AppUpdateManager.State.Idle -> onDone()
             else -> Unit
         }
@@ -106,10 +107,20 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
                 Spacer(Modifier.width(14.mpx))
                 Text(stringResource(R.string.update_downloading, s.percent), style = stageText(17, 500), color = StageColors.Muted)
             }
-            is AppUpdateManager.State.Installing -> Row(verticalAlignment = Alignment.CenterVertically) {
-                OwnTVSpinner(sizeDp = 18)
-                Spacer(Modifier.width(14.mpx))
-                Text(stringResource(R.string.ost_update_installing), style = stageText(17, 500), color = StageColors.Muted)
+            is AppUpdateManager.State.Installing -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OwnTVSpinner(sizeDp = 18)
+                    Spacer(Modifier.width(14.mpx))
+                    Text(stringResource(R.string.ost_update_installing), style = stageText(17, 500), color = StageColors.Muted)
+                }
+                Spacer(Modifier.height(12.dp))
+                tv.own.owntv.ui.stage.StageButton(
+                    stringResource(R.string.ost_update_cancel_install),
+                    onClick = { manager.cancelInstall() },
+                    height = 52.mpx,
+                    textSize = 18,
+                    modifier = Modifier.focusRequester(focus),
+                )
             }
         }
     }

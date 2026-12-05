@@ -220,16 +220,31 @@ jobs:
       - name: Verify Python for the i18n build gate
         run: python3 --version
       - uses: gradle/actions/setup-gradle@v4
+      - name: Validate every Android signing secret is present
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # All four are required together. Checking them before any Gradle work prevents a release
+          # job from spending its build time only to publish an unsigned (or unverifiable) APK.
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not configured; the signed native update needs all four Android signing secrets."
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Decode the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 is not configured; a native update APK must be signed with the release key."
-            exit 1
-          fi
           umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/openstream-release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/openstream-release.jks" >> "$GITHUB_ENV"

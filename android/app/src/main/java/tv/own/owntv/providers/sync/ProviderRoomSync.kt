@@ -1,23 +1,28 @@
 package tv.own.owntv.providers.sync
 
-import android.content.Context
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tv.own.owntv.R
 import tv.own.owntv.core.database.dao.CategoryDao
 import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.EpgDao
-import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.entity.CategoryEntity
 import tv.own.owntv.core.database.entity.ChannelEntity
@@ -27,7 +32,6 @@ import tv.own.owntv.core.database.entity.ProfileSourceCrossRef
 import tv.own.owntv.core.database.entity.SourceEntity
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.model.SourceType
-import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.catalog.ProviderCatalogSource
@@ -53,6 +57,31 @@ internal fun isProviderSourceVisible(url: String?, activeProvider: ProviderId?):
     return provider == null || provider == activeProvider
 }
 
+/**
+ * The provider a channel's placeholder stream belongs to, or null for an ordinary playlist channel.
+ * Reads the marker even when the source row is no longer in the live projection map.
+ */
+internal fun providerOfChannelStream(streamUrl: String?): ProviderId? =
+    streamUrl
+        ?.takeIf { it.startsWith(PROVIDER_SOURCE_URL_PREFIX) }
+        ?.removePrefix(PROVIDER_SOURCE_URL_PREFIX)
+        ?.substringBefore('/')
+        ?.let(ProviderId::fromWireId)
+
+/** A channel is visible when its source row is ordinary, or its provider is the active one. */
+internal fun isProviderChannelVisible(
+    streamUrl: String?,
+    sourceUrl: String?,
+    activeProvider: ProviderId?,
+): Boolean {
+    val provider = providerOfSourceUrl(sourceUrl) ?: providerOfChannelStream(streamUrl)
+    return isProviderPlaybackAllowed(provider, activeProvider)
+}
+
+/** Ordinary channels always play; a provider channel only while its session is the active one. */
+internal fun isProviderPlaybackAllowed(provider: ProviderId?, activeProvider: ProviderId?): Boolean =
+    provider == null || provider == activeProvider
+
 /** The placeholder stream a provider channel row carries: playback resolves the real URL per tune. */
 internal fun providerChannelStream(provider: ProviderId, channelId: String): String =
     "${providerSourceUrl(provider)}/$channelId"
@@ -63,6 +92,26 @@ private fun categoryRemoteId(name: String): String =
 
 private fun nameKeyOf(value: String): String =
     value.lowercase().filter { it.isLetterOrDigit() }
+
+/** The identity of one projection pass: only a real active-session/profile change restarts it. */
+private data class ProjectionKey(
+    val provider: ProviderId?,
+    val revision: Long,
+    val profileId: Long,
+)
+
+private const val NO_SOURCE_ID = -1L
+private const val PROJECTION_ATTEMPTS = 3
+private const val PROJECTION_RETRY_MS = 2_000L
+
+/** What consumers need from the provider projection without depending on its internal class. */
+interface ProviderProjection {
+    /** Advances whenever the projected catalogue or guide changed, or a provider signed out. */
+    val publication: StateFlow<Long>
+
+    /** Requests a fresh projection for the current provider/session/profile, outside the key flow. */
+    fun retry()
+}
 
 /**
  * Projects the active native provider session into the Room tables the imported OwnTV screens read.
@@ -80,21 +129,26 @@ private fun nameKeyOf(value: String): String =
  * re-activated.
  */
 internal class ProviderRoomSync(
-    private val context: Context,
+    private val providerLabel: (ProviderId) -> String,
     private val manager: ProviderSessionManager,
     catalogSources: List<ProviderCatalogSource>,
     private val sourceDao: SourceDao,
     private val channelDao: ChannelDao,
     private val categoryDao: CategoryDao,
     private val epgDao: EpgDao,
-    private val profileDao: ProfileDao,
-    private val settings: SettingsRepository,
+    private val activeProfileId: Flow<Long>,
+    private val defaultSourceId: Flow<Long>,
+    private val setDefaultSource: suspend (Long) -> Unit,
+    /** Runs one catalogue write atomically; production uses Room's transaction. */
+    private val transaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val today: () -> LocalDate = { LocalDate.now() },
-) {
+) : ProviderProjection {
     private val _publication = MutableStateFlow(0L)
-    val publication: StateFlow<Long> = _publication
+    override val publication: StateFlow<Long> = _publication
+    private val retries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var latestKey: ProjectionKey? = null
     private val catalogByProvider: Map<ProviderId, ProviderCatalogSource> =
         catalogSources.associateBy { it.provider }
 
@@ -110,17 +164,54 @@ internal class ProviderRoomSync(
             // lets the initial null state race restore and delete the provider projection on boot.
             val restored = runCatching { manager.restore() }.isSuccess
             if (!restored) return@launch
-            kotlinx.coroutines.flow.combine(manager.state, settings.activeProfileId) { state, profileId ->
-                state to profileId
-            }.collectLatest { (state, profileId) ->
+            // Only a real active-session or profile change restarts channel/guide work. Pending-login
+            // edits publish new states but never a new projection key, so cancelling a sign-in flow
+            // for another provider can no longer abort the active provider's catalogue download.
+            val projections = combine(
+                manager.state
+                    .map { it.activeProvider to it.revision }
+                    .distinctUntilChanged(),
+                activeProfileId,
+            ) { (provider, revision), profileId -> ProjectionKey(provider, revision, profileId) }
+                .distinctUntilChanged()
+            merge(
+                projections,
+                // A failed first read must be recoverable without waiting for a session change or a
+                // relaunch: the catalogue screen's Retry asks for the same key again.
+                retries.mapNotNull { latestKey },
+            ).collectLatest { key ->
+                latestKey = key
                 try {
-                    reconcile(state.activeProvider, state.revision, profileId)
+                    reconcileWithRetry(key)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     // A failed provider read keeps the last projected catalogue on screen; the
-                    // manager's next revision (or the next launch) retries.
+                    // manager's next revision, a Retry, or the next launch retries.
                 }
+            }
+        }
+    }
+
+    override fun retry() {
+        retries.tryEmit(Unit)
+    }
+
+    /** Three bounded attempts absorb a transient provider read; a real switch still cancels them. */
+    private suspend fun reconcileWithRetry(key: ProjectionKey) {
+        var attempt = 0
+        while (true) {
+            try {
+                reconcile(key.provider, key.revision, key.profileId)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (failure: Exception) {
+                attempt++
+                if (attempt >= PROJECTION_ATTEMPTS || !current(key.provider, key.revision, key.profileId)) {
+                    throw failure
+                }
+                delay(PROJECTION_RETRY_MS * attempt)
             }
         }
     }
@@ -129,17 +220,21 @@ internal class ProviderRoomSync(
         if (!current(provider, revision, profileId)) return
         val known = withContext(io) { sourceDao.getAllOnce() }
         val providerSources = known.filter { providerOfSourceUrl(it.url) != null }
-        val activeRow = provider?.let { p -> providerSources.firstOrNull { providerOfSourceUrl(it.url) == p } }
 
         if (provider == null) {
+            // The session owner is gone, but its rows stay for a re-login, favourites and history.
+            // Consumers filter every provider:// row by the active provider; clearing the default
+            // also stops the top-bar pill/subtitle and the playlist filter pointing at that source.
+            clearStaleProviderDefault(providerSources)
             return
         }
         val catalog = catalogByProvider[provider] ?: return
 
+        val activeRow = providerSources.firstOrNull { providerOfSourceUrl(it.url) == provider }
         val sourceId = ensureSourceRow(provider, activeRow)
         if (!current(provider, revision, profileId)) return
         linkProfile(sourceId, profileId)
-        settings.setDefaultSource(sourceId)
+        setDefaultSource(sourceId)
 
         val snapshot = manager.activeProviderSession() ?: return
         if (snapshot.provider != provider || snapshot.revision != revision || !current(provider, revision, profileId)) return
@@ -147,11 +242,26 @@ internal class ProviderRoomSync(
         val channels = withContext(io) { catalog.channels(snapshot.session) }
         // A switch or logout while the catalogue read was in flight owns the tables now.
         if (!current(provider, revision, profileId)) return
-        writeChannels(sourceId, provider, channels)
+        // Once the local write starts it must finish together with its commit notification: a
+        // cancellation that lands after Room committed must not leave the playback cache unpublished.
+        withContext(NonCancellable) {
+            writeChannels(sourceId, provider, channels)
+            // The Room rows are committed: a source whose playback cache is separate may now publish
+            // the same snapshot. A failed or cancelled write never reaches this call.
+            catalog.committed(channels)
+        }
         if (current(provider, revision, profileId)) _publication.value++
 
         fillGuide(catalog, provider, revision, profileId, sourceId, channels)
         if (current(provider, revision, profileId)) _publication.value++
+    }
+
+    private suspend fun clearStaleProviderDefault(providerSources: List<SourceEntity>) {
+        val default = defaultSourceId.first()
+        if (providerSources.any { it.id == default }) setDefaultSource(NO_SOURCE_ID)
+        // Consumers refresh even when the default was already clear: a sign-out still changes which
+        // rows are visible, and a publication is cheaper than each screen guessing at logout.
+        _publication.value++
     }
 
     private suspend fun ensureSourceRow(provider: ProviderId, existing: SourceEntity?): Long {
@@ -184,29 +294,31 @@ internal class ProviderRoomSync(
 
     private suspend fun current(provider: ProviderId?, revision: Long, profileId: Long): Boolean =
         manager.state.value.let { it.activeProvider == provider && it.revision == revision } &&
-            settings.activeProfileId.first() == profileId
+            activeProfileId.first() == profileId
 
     private suspend fun writeChannels(sourceId: Long, provider: ProviderId, channels: List<ProviderChannel>) {
         withContext(io) {
-            val categories = providerCategories(sourceId, channels)
-            val existingCategories = categoryDao.remoteIdsForSource(sourceId, MediaType.LIVE).toSet()
-            categoryDao.upsertAll(categories)
-            val folderIds = categoryDao.findByRemoteIds(
-                sourceId,
-                MediaType.LIVE,
-                categories.map { it.remoteId.orEmpty() },
-            ).associate { it.remoteId.orEmpty() to it.id }
-            val staleCategories = existingCategories - categories.mapNotNull { it.remoteId }.toSet()
-            if (staleCategories.isNotEmpty()) {
-                categoryDao.deleteByRemoteIds(sourceId, MediaType.LIVE, staleCategories.toList())
-            }
+            transaction {
+                val categories = providerCategories(sourceId, channels)
+                val existingCategories = categoryDao.remoteIdsForSource(sourceId, MediaType.LIVE).toSet()
+                categoryDao.upsertAll(categories)
+                val folderIds = categoryDao.findByRemoteIds(
+                    sourceId,
+                    MediaType.LIVE,
+                    categories.map { it.remoteId.orEmpty() },
+                ).associate { it.remoteId.orEmpty() to it.id }
+                val staleCategories = existingCategories - categories.mapNotNull { it.remoteId }.toSet()
+                if (staleCategories.isNotEmpty()) {
+                    categoryDao.deleteByRemoteIds(sourceId, MediaType.LIVE, staleCategories.toList())
+                }
 
-            val rows = providerChannels(sourceId, provider, channels, folderIds)
-            channelDao.upsertAll(rows)
-            val current = channelDao.snapshotAll(listOf(sourceId), Int.MAX_VALUE)
-            val keep = rows.mapNotNull { it.remoteId }.toSet()
-            val stale = current.mapNotNull { it.remoteId }.filter { it !in keep }
-            if (stale.isNotEmpty()) channelDao.deleteByRemoteIds(sourceId, stale)
+                val rows = providerChannels(sourceId, provider, channels, folderIds)
+                channelDao.upsertAll(rows)
+                val current = channelDao.snapshotAll(listOf(sourceId), Int.MAX_VALUE)
+                val keep = rows.mapNotNull { it.remoteId }.toSet()
+                val stale = current.mapNotNull { it.remoteId }.filter { it !in keep }
+                if (stale.isNotEmpty()) channelDao.deleteByRemoteIds(sourceId, stale)
+            }
         }
     }
 
@@ -253,19 +365,6 @@ internal class ProviderRoomSync(
             ?.takeIf { it.provider == provider && it.revision == revision }
             ?.session
             ?: throw CancellationException("provider session changed")
-
-    private fun providerLabel(provider: ProviderId): String = context.getString(
-        when (provider) {
-            ProviderId.JIOTV -> R.string.ost_provider_jio_tv
-            ProviderId.JIOTV_PLUS -> R.string.ost_provider_jio_tv_plus
-            ProviderId.FASTWAY -> R.string.ost_provider_fastway
-            ProviderId.AIRTEL_XSTREAM -> R.string.ost_provider_airtel_xstream
-            ProviderId.TATA_PLAY -> R.string.ost_provider_tata_play
-            ProviderId.PLAYBOX_TV -> R.string.ost_provider_playbox_tv
-            ProviderId.VZY -> R.string.ost_provider_vzy
-            ProviderId.IPTV_ORG -> R.string.ost_provider_iptv_org
-        },
-    )
 }
 
 /** The provider folders of [channels], keyed by their stable remote id. */

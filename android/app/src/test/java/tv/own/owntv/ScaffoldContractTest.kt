@@ -85,6 +85,15 @@ class ScaffoldContractTest {
         assertTrue(manager.contains("setRequireUserAction"))
         assertTrue(manager.contains("EXTRA_SESSION_ID"))
         assertTrue(manager.contains("abandonSession"))
+        // The confirmation is launched by the foreground Activity, never by the Application context
+        // a receiver runs in (Android 14+ silently blocks that BAL), and Installing has a real escape.
+        assertTrue(manager.contains("val confirmation: StateFlow<Intent?>"))
+        assertTrue(manager.contains("fun onConfirmationLaunched("))
+        assertTrue(manager.contains("fun cancelInstall("))
+        assertFalse(manager.contains("context.startActivity("))
+        val activity = read("src/main/java/tv/own/owntv/MainActivity.kt")
+        assertTrue(activity.contains("updates.confirmation.collect"))
+        assertTrue(activity.contains("updates.onConfirmationLaunched("))
     }
 
     @Test
@@ -149,6 +158,50 @@ class ScaffoldContractTest {
     }
 
     @Test
+    fun `provider projection refresh reaches Search and keeps the room switcher interactive`() {
+        val search = read("src/main/java/tv/own/owntv/features/search/SearchViewModel.kt")
+        // A re-login keeps the same source row, so only publication invalidates stale search results.
+        assertTrue(search.contains("providerProjection.publication"))
+        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
+        assertTrue(
+            shell.contains(
+                "playlistInteractive = signedInProviders.size > 1 || visiblePlaylists.size > 1",
+            ),
+        )
+    }
+
+    @Test
+    fun `compact touch onboarding scrolls and keeps the next action reachable`() {
+        val frame = read("src/main/java/tv/own/owntv/features/setup/WizardFrame.kt")
+        assertTrue(frame.contains("val compact = maxWidth < 720.dp || maxHeight < 560.dp"))
+        assertTrue(frame.contains("WizardPanel("))
+        // The compact page owns one vertical scroll; the panel itself must not create a second,
+        // clipped scroll area that hides Get Started on a portrait phone.
+        assertTrue(frame.contains(".verticalScroll(rememberScrollState())"))
+        assertTrue(frame.contains(".safeDrawingPadding()"))
+        assertTrue(frame.contains("StepDots(step, Modifier.padding(start = 10.dp), compact = true)"))
+        val strings = read("src/main/res/values/strings.xml")
+        assertTrue(strings.contains("""<string name="setup_welcome_title">Welcome to OpenStream TV</string>"""))
+        // The upstream attribution stays where it was: this only changes the first-run title.
+        assertTrue(strings.contains("App layer based on OwnTV (GPLv3)"))
+    }
+
+    @Test
+    fun `LAN playlist sharing stays unreachable from More and Settings`() {
+        val more = read("src/main/java/tv/own/owntv/features/more/MoreScreen.kt")
+        // The page branches survive for upstream compatibility, but no sheet item offers them.
+        assertFalse(more.contains("item(MoreItem.LOCAL_SYNC"))
+        assertFalse(more.contains("item(MoreItem.BACKUP"))
+        val settings = read("src/main/java/tv/own/owntv/features/shell/components/SettingsScreen.kt")
+        assertFalse(settings.contains("open(SettingsTab.LOCAL_SYNC)"))
+        assertFalse(settings.contains("open(SettingsTab.BACKUP)"))
+        // The onboarding choice offers only a new profile; the LAN device-sync step has no card.
+        val wizard = read("src/main/java/tv/own/owntv/features/setup/SetupWizard.kt")
+        val setupChoice = wizard.substringAfter("Step.SETUP_CHOICE ->").substringBefore("Step.SYNC_DEVICE")
+        assertFalse(setupChoice.contains("step = Step.SYNC_DEVICE"))
+    }
+
+    @Test
     fun `the imported OwnTV shell and its source flows are the destinations`() {
         val activity = read("src/main/java/tv/own/owntv/MainActivity.kt")
         // The real imported UI is the destination: its own shell, profile gate and onboarding.
@@ -158,8 +211,15 @@ class ScaffoldContractTest {
         // The custom OpenStream catalogue host (its own Channels/Guide and player chrome) is not the
         // shipped destination any more.
         assertFalse(activity.contains("ProviderCatalogHost("))
-        // The shell's playlist picker is the provider switcher.
-        assertTrue(activity.contains("onSelectPlaylist = selectPlaylist"))
+        // The shell's playlist picker is the provider switcher, owned by the shell itself. The old
+        // Activity-level selectPlaylist wiring was unreachable and has been removed.
+        assertFalse(activity.contains("onSelectPlaylist"))
+        assertFalse(activity.contains("selectPlaylist"))
+        // Generic Room playlist switching is still present in the shell (the parity route the local
+        // combined playlist will extend), alongside the provider picker.
+        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
+        assertTrue(shell.contains("StageRoomPlaylistMenu"))
+        assertTrue(shell.contains("shellVm::setActivePlaylist"))
         // Provider sign-in is reached through OwnTV's own source chooser, not a parallel browse UI.
         val chooser = read("src/main/java/tv/own/owntv/features/setup/AddSourceChooserScreen.kt")
         assertTrue(chooser.contains("onProviders"))

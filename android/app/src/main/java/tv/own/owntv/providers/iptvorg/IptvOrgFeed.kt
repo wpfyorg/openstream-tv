@@ -62,27 +62,38 @@ internal class IptvOrgFeed(
 
     private val gate = Mutex()
 
+    /** The last snapshot whose Room rows committed; the only source for cached playback lookups. */
     @Volatile
     private var cache: List<IptvOrgCatalogEntry>? = null
+
+    /** The latest successfully fetched snapshot, waiting for its catalogue write to commit. */
+    private var pending: List<IptvOrgCatalogEntry>? = null
 
     private var lastSuccessAtMillis: Long? = null
     private var lastFailureAtMillis: Long? = null
     private var lastFailure: IOException? = null
 
     override suspend fun entries(forceRefresh: Boolean): List<IptvOrgCatalogEntry> {
-        val snapshot = cache
-        if (!forceRefresh) return snapshot ?: emptyList()
+        if (!forceRefresh) return cache ?: emptyList()
         return gate.withLock {
             val now = clock()
-            val current = cache
-            if (current != null && isWithin(now, lastSuccessAtMillis, freshForMillis)) {
-                return@withLock current
+            // Read the committed snapshot under the same lock as publish(); a pre-lock read could
+            // miss a just-published snapshot and refetch or return the stale one.
+            val published = cache
+            val awaitingPublish = pending
+            // A fetched snapshot remains the catalogue's answer while it is fresh: a retry after a
+            // failed Room write must write that same snapshot, not download a different one.
+            if (awaitingPublish != null && isWithin(now, lastSuccessAtMillis, freshForMillis)) {
+                return@withLock awaitingPublish
+            }
+            if (awaitingPublish == null && published != null && isWithin(now, lastSuccessAtMillis, freshForMillis)) {
+                return@withLock published
             }
             if (isWithin(now, lastFailureAtMillis, retryAfterMillis)) {
                 // Reuse the last good snapshot during the backoff window instead of hammering the
                 // feed for every missing id or repeated sync. With no snapshot, re-surface a read
                 // failure or the empty result that caused the backoff.
-                val fallback = current
+                val fallback = awaitingPublish ?: published
                 if (fallback != null) return@withLock fallback
                 lastFailure?.let { throw it }
                 return@withLock emptyList()
@@ -103,11 +114,18 @@ internal class IptvOrgFeed(
                 lastFailure = null
                 return@withLock fetched
             }
-            cache = fetched
+            pending = fetched
             lastSuccessAtMillis = clock()
             lastFailureAtMillis = null
             lastFailure = null
             fetched
+        }
+    }
+
+    override suspend fun publish(snapshot: List<IptvOrgCatalogEntry>) {
+        gate.withLock {
+            cache = snapshot
+            if (pending === snapshot) pending = null
         }
     }
 

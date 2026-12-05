@@ -32,7 +32,14 @@ internal class IptvOrgCatalogSource(
         }
         val entries = catalog.entries(forceRefresh = true)
         if (entries.isEmpty()) throw IOException("iptv-org: catalogue is empty")
-        return entries.map { it.channel }
+        // Carry the exact fetched snapshot with the list that will be written, so a concurrent
+        // catalogue read with the same IDs but different URLs cannot publish the wrong snapshot.
+        return IptvOrgChannelList(entries.map { it.channel }, entries)
+    }
+
+    override suspend fun committed(channels: List<ProviderChannel>) {
+        val snapshot = (channels as? IptvOrgChannelList)?.entries ?: return
+        catalog.publish(snapshot)
     }
 
     override suspend fun guide(
@@ -41,3 +48,9 @@ internal class IptvOrgCatalogSource(
         day: LocalDate,
     ): List<ProviderProgramme>? = null
 }
+
+/** The channels plus the exact feed snapshot they came from, carried through to the commit hook. */
+private class IptvOrgChannelList(
+    private val channels: List<ProviderChannel>,
+    val entries: List<IptvOrgCatalogEntry>,
+) : List<ProviderChannel> by channels

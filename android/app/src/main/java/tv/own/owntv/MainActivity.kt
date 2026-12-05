@@ -27,8 +27,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
@@ -96,8 +98,7 @@ open class MainActivity : ComponentActivity() {
     private val engines: tv.own.owntv.player.PlaybackEngines by inject()
     private val visibility: tv.own.owntv.core.player.PlaybackVisibilityWatch by inject()
     private val handOff: tv.own.owntv.features.pip.AppHandOff by inject()
-    // The native provider session boundary: the playlist picker activates the picked provider.
-    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager by inject()
+    private val updates: tv.own.owntv.features.update.AppUpdateManager by inject()
     // Activity-scoped: the same instance Compose retrieves via koinViewModel() inside setContent.
     private val shellViewModel: ShellViewModel by viewModel()
     // The sole locale authority (SharedPreferences-backed; see docs/internationalization.md 0b).
@@ -192,6 +193,20 @@ open class MainActivity : ComponentActivity() {
         // postSplashScreenTheme (Theme.OwnTV), so the activity ends up in the same theme as before.
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // The system installer's confirmation may arrive after we handled the broadcast while the app
+        // was in the background. Launch it from this resumed Activity, never from the Application
+        // context a receiver wakes in: Android 14+ blocks that background activity launch silently,
+        // which used to leave the updater stuck in Installing for the life of the process.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                updates.confirmation.collect { confirmation ->
+                    if (confirmation != null) {
+                        val launched = runCatching { startActivity(confirmation) }.isSuccess
+                        updates.onConfirmationLaunched(launched)
+                    }
+                }
+            }
+        }
         tv.own.owntv.features.pip.PictureInPictureWindow.attach(this, get())
         // The window only pauses the activity, so onStop's relock never runs while it is open: going into
         // it is leaving the app, and a channel from a category the PIN opened stops there too.
@@ -334,27 +349,6 @@ open class MainActivity : ComponentActivity() {
             // The playlist picker's selection. A provider playlist activates its native session so
             // the provider boundary (catalogue, guide, playback) follows the visible playlist; an
             // ordinary playlist would just be a filter, but only provider playlists can exist here.
-            val selectPlaylist: (Long) -> Unit = { id ->
-                val picked = playlists.firstOrNull { it.id == id }
-                val provider = tv.own.owntv.providers.sync.providerOfSourceUrl(picked?.url)
-                if (provider != null) {
-                    lifecycleScope.launch {
-                        try {
-                            when (providerSessions.switchActive(provider)) {
-                                is tv.own.owntv.providers.ProviderSessionMutation.Applied ->
-                                    viewModel.setActivePlaylist(id)
-                                is tv.own.owntv.providers.ProviderSessionMutation.Rejected -> Unit
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            android.util.Log.w("OwnTV", "Could not activate provider playlist", e)
-                        }
-                    }
-                } else {
-                    viewModel.setActivePlaylist(id)
-                }
-            }
             // Leaving the shell for the "Who's watching?" chooser must stop what is playing first:
             // the engines outlive the shell, and the gate frees nothing on its own.
             val switchProfile: () -> Unit = {
@@ -485,7 +479,6 @@ open class MainActivity : ComponentActivity() {
                                 sourceSummary = sourceSummary,
                                 playlists = playlists,
                                 activePlaylistId = activePlaylistId,
-                                onSelectPlaylist = selectPlaylist,
                                 weatherInfo = weather,
                                 weatherFahrenheit = weatherFahrenheit,
                                 activeProfileId = profile,

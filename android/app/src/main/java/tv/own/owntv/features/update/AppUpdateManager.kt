@@ -20,7 +20,9 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +89,18 @@ internal class AppUpdateManager(
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /**
+     * The system installer's confirmation intent, waiting for a foreground Activity to launch it.
+     * The receiver that gets STATUS_PENDING_USER_ACTION may run while the app is backgrounded; an
+     * Application.startActivity there is silently suppressed on Android 14+, so the Activity owns
+     * the launch and acknowledges it through [onConfirmationLaunched].
+     */
+    private val _confirmation = MutableStateFlow<Intent?>(null)
+    val confirmation: StateFlow<Intent?> = _confirmation.asStateFlow()
+
+    /** Bounds how long a confirmation can wait for the app to come back before it is abandoned. */
+    private var confirmationTimeout: Job? = null
+
     /** What the About/Settings screens display; the build's own versionName. */
     val currentVersion: String = BuildConfig.VERSION_NAME
 
@@ -107,6 +121,12 @@ internal class AppUpdateManager(
 
     /** One check/download/install at a time; the state CAS also rejects a rapid second tap. */
     private val actionLock = Mutex()
+
+    /** Serializes the Installing transition and cancellation against the in-flight install write. */
+    private val installLock = Any()
+
+    /** Invalidated by [cancelInstall]; an install that observes a newer value abandons its session. */
+    private var installGeneration = 0L
 
     @Volatile
     private var pendingSessionId: Int? = null
@@ -156,10 +176,11 @@ internal class AppUpdateManager(
         val current = _state.value as? State.Available ?: return
         if (!_state.compareAndSet(current, State.Downloading(0))) return
         val info = current.info
-        scope.launch { actionLock.withLock { performInstall(info) } }
+        val generation = synchronized(installLock) { ++installGeneration }
+        scope.launch { actionLock.withLock { performInstall(info, generation) } }
     }
 
-    private fun performInstall(info: NativeRelease) {
+    private fun performInstall(info: NativeRelease, generation: Long) {
         var downloaded: File? = null
         try {
             val installed = installedBuild()
@@ -182,16 +203,23 @@ internal class AppUpdateManager(
                 throw UnsafeInstallException(decision.reason)
             }
             // From here on the system installer owns the session; keep the state explicit so a
-            // second tap cannot start another download or overtake the install callback.
-            _state.value = State.Installing(info)
-            install(file, info)
-        } catch (error: Exception) {
-            if (error is UnsafeInstallException) {
-                Log.w(TAG, "install blocked: ${error.reason.name}")
-            } else {
-                Log.w(TAG, "update download failed: ${error.javaClass.simpleName}")
+            // second tap cannot start another download or overtake the install callback. The same
+            // lock makes a cancel either win before this point or see the release it restores.
+            synchronized(installLock) {
+                if (installGeneration != generation) throw InstallCancelledException()
+                pendingRelease = info
+                _state.value = State.Installing(info)
             }
-            _state.value = State.Failed(failureFor(error, checking = false), info)
+            install(file, info, generation)
+        } catch (error: Exception) {
+            if (error !is InstallCancelledException) {
+                if (error is UnsafeInstallException) {
+                    Log.w(TAG, "install blocked: ${error.reason.name}")
+                } else {
+                    Log.w(TAG, "update download failed: ${error.javaClass.simpleName}")
+                }
+                _state.value = State.Failed(failureFor(error, checking = false), info)
+            }
         } finally {
             downloaded?.delete()
         }
@@ -216,6 +244,41 @@ internal class AppUpdateManager(
     }
 
     /**
+     * Abandons an install that is waiting for the system confirmation. This is the explicit escape
+     * from [State.Installing]: a suppressed or forgotten confirmation must never lock the updater
+     * for the rest of the process. The already-downloaded release becomes available to retry.
+     */
+    fun cancelInstall() {
+        synchronized(installLock) {
+            if (_state.value !is State.Installing) return
+            val info = pendingRelease
+            installGeneration++
+            pendingSessionId?.let(::abandonSession)
+            clearPending()
+            Log.i(TAG, "install cancelled before confirmation")
+            _state.value = info?.let { State.Available(it) } ?: State.Idle
+        }
+    }
+
+    /**
+     * Called by the foreground Activity after it launched [confirmation] (or failed to). A successful
+     * launch stops the pre-launch timer; the system installer now owns the session.
+     */
+    fun onConfirmationLaunched(launched: Boolean) {
+        synchronized(installLock) {
+            val pending = _confirmation.value ?: return
+            if (!launched) {
+                if (_confirmation.compareAndSet(pending, null)) failInstall(null)
+                return
+            }
+            if (_confirmation.compareAndSet(pending, null)) {
+                confirmationTimeout?.cancel()
+                confirmationTimeout = null
+            }
+        }
+    }
+
+    /**
      * Result of the app-private [UpdateInstallReceiver]. Only a callback for the exact session this
      * process committed is accepted; a stale or spoofed broadcast is ignored without changing state.
      */
@@ -229,12 +292,14 @@ internal class AppUpdateManager(
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> showInstallConfirmation(intent, message)
-            PackageInstaller.STATUS_SUCCESS -> {
+            PackageInstaller.STATUS_SUCCESS -> synchronized(installLock) {
+                if (pendingSessionId != callbackSession) return
                 clearPending()
                 Log.i(TAG, "update installed")
                 _state.value = State.UpToDate
             }
-            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+            PackageInstaller.STATUS_FAILURE_ABORTED -> synchronized(installLock) {
+                if (pendingSessionId != callbackSession) return
                 val info = pendingRelease
                 clearPending()
                 Log.i(TAG, "update cancelled by user")
@@ -263,21 +328,53 @@ internal class AppUpdateManager(
             return
         }
         confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (!runCatching { context.startActivity(confirmation) }.isSuccess) {
-            // Android 14+ can block a background activity launch if the user changed focus.
-            // Fail closed rather than leaving an install that cannot be confirmed.
-            failInstall(message)
+        synchronized(installLock) {
+            // A cancel or a newer session may have won while the broadcast was being parsed. Only
+            // publish a confirmation for the session that is still Installing right now.
+            if (_state.value !is State.Installing) return
+            val sessionId = pendingSessionId ?: run {
+                failInstall(message)
+                return
+            }
+            _confirmation.value = confirmation
+            confirmationTimeout?.cancel()
+            confirmationTimeout = scope.launch {
+                delay(CONFIRMATION_WINDOW_MS)
+                val pending = _confirmation.value
+                if (pending != null && pendingSessionId == sessionId && _confirmation.compareAndSet(pending, null)) {
+                    Log.w(TAG, "install confirmation was not opened before the foreground window expired")
+                    expireConfirmation(sessionId)
+                }
+            }
         }
     }
 
+    /** Ends a confirmation that never reached the foreground, but only if it is still the live session. */
+    private fun expireConfirmation(sessionId: Int) {
+        synchronized(installLock) {
+            if (_state.value !is State.Installing || pendingSessionId != sessionId) return
+            pendingSessionId?.let(::abandonSession)
+            val info = pendingRelease
+            clearPending()
+            _state.value = State.Failed(Failure.InstallRejected(null), info)
+        }
+    }
+
+    private fun requireActiveInstall(generation: Long) {
+        val cancelled = synchronized(installLock) { installGeneration != generation }
+        if (cancelled) throw InstallCancelledException()
+    }
+
     private fun failInstall(message: String?) {
-        pendingSessionId?.let(::abandonSession)
-        val info = pendingRelease
-        clearPending()
-        _state.value = State.Failed(
-            Failure.InstallRejected(message?.takeIf { it.isNotBlank() }),
-            info,
-        )
+        synchronized(installLock) {
+            pendingSessionId?.let(::abandonSession)
+            val info = pendingRelease
+            clearPending()
+            _state.value = State.Failed(
+                Failure.InstallRejected(message?.takeIf { it.isNotBlank() }),
+                info,
+            )
+        }
     }
 
     private fun readReleaseJson(): String {
@@ -426,7 +523,7 @@ internal class AppUpdateManager(
     @Suppress("DEPRECATION")
     private fun legacySignatures(info: PackageInfo): Array<Signature> = info.signatures ?: emptyArray<Signature>()
 
-    private fun install(apk: File, info: NativeRelease) {
+    private fun install(apk: File, info: NativeRelease, generation: Long) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(apk.length())
@@ -436,8 +533,17 @@ internal class AppUpdateManager(
         }
 
         val sessionId = installer.createSession(params)
-        pendingSessionId = sessionId
-        pendingRelease = info
+        // A cancel that landed while the session was being created owns the outcome: abandon this
+        // session before it can be written or committed, then let performInstall keep the restored
+        // Available state instead of overwriting it with a failure.
+        synchronized(installLock) {
+            if (installGeneration != generation) {
+                abandonSession(sessionId)
+                throw InstallCancelledException()
+            }
+            pendingSessionId = sessionId
+            pendingRelease = info
+        }
         var committed = false
         try {
             installer.openSession(sessionId).use { session ->
@@ -445,6 +551,7 @@ internal class AppUpdateManager(
                     apk.inputStream().use { input -> input.copyTo(output) }
                     session.fsync(output)
                 }
+                requireActiveInstall(generation)
                 // targetSdk >= 35 requires a mutable PendingIntent; an implicit intent is rejected
                 // too, so the callback names our app-private receiver explicitly. The system fills
                 // in EXTRA_STATUS and EXTRA_SESSION_ID, which the receiver checks before acting.
@@ -461,15 +568,24 @@ internal class AppUpdateManager(
                     callback,
                     PendingIntent.FLAG_UPDATE_CURRENT or mutability,
                 )
-                session.commit(pendingIntent.intentSender)
-                committed = true
+                synchronized(installLock) {
+                    if (installGeneration != generation) throw InstallCancelledException()
+                    session.commit(pendingIntent.intentSender)
+                    committed = true
+                }
             }
         } catch (error: Exception) {
             if (!committed) {
-                // Every path that does not hand the session to the system abandons it.
-                abandonSession(sessionId)
-                clearPending()
-                throw InstallException()
+                // Every path that does not hand the session to the system abandons it. Cancellation
+                // may have abandoned the open session already, so re-read the generation under the
+                // same lock: a stale attempt must not overwrite the Available state cancel restored.
+                val cancelled = synchronized(installLock) {
+                    val stale = installGeneration != generation
+                    abandonSession(sessionId)
+                    if (!stale) clearPending()
+                    stale || error is InstallCancelledException
+                }
+                throw if (cancelled) InstallCancelledException() else InstallException()
             }
             // The commit succeeded; the receiver owns the outcome even if close() reported an error.
             Log.w(TAG, "install committed; waiting for callback: ${error.javaClass.simpleName}")
@@ -483,6 +599,9 @@ internal class AppUpdateManager(
     private fun clearPending() {
         pendingSessionId = null
         pendingRelease = null
+        confirmationTimeout?.cancel()
+        confirmationTimeout = null
+        _confirmation.value = null
     }
 
     private fun cleanupStaleUpdateFiles() {
@@ -517,6 +636,7 @@ internal class AppUpdateManager(
     private class DownloadTooLargeException : IOException()
     private class NotEnoughSpaceException(val requiredBytes: Long) : IOException()
     private class InstallException : IOException()
+    private class InstallCancelledException : IOException()
     private class UnsafeInstallException(val reason: UnsafeInstallReason) : IOException()
 
     private fun Failure.requiresFreshCheck(): Boolean = when (this) {
@@ -556,6 +676,7 @@ internal class AppUpdateManager(
         const val CONNECT_TIMEOUT_SECONDS = 20L
         const val READ_TIMEOUT_SECONDS = 60L
         const val DOWNLOAD_TIMEOUT_SECONDS = 300L
+        const val CONFIRMATION_WINDOW_MS = 120_000L
         val REDIRECT_CODES = 300..399
     }
 }

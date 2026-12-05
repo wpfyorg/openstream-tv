@@ -82,6 +82,9 @@ internal object IptvOrgM3u {
         }
 
         if (!headerSeen) throw IllegalArgumentException("iptv-org: feed is empty")
+        // A truncated feed that stops after an #EXTINF block must not be published as a complete
+        // snapshot: Room would delete the channels whose URL never arrived.
+        if (pending != null) throw IllegalArgumentException("iptv-org: feed ends before a channel URL")
         return byKey.values.toList()
     }
 

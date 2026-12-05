@@ -64,13 +64,14 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
     }
     LaunchedEffect(state) {
         if (state is AppUpdateManager.State.Available || state is AppUpdateManager.State.UpToDate ||
-            state is AppUpdateManager.State.NoNativeRelease || state is AppUpdateManager.State.Failed
+            state is AppUpdateManager.State.NoNativeRelease || state is AppUpdateManager.State.Failed ||
+            state is AppUpdateManager.State.Installing
         ) {
             runCatching { focus.requestFocus() }
         }
     }
     val busy = state is AppUpdateManager.State.Idle || state is AppUpdateManager.State.Checking ||
-        state is AppUpdateManager.State.Downloading || state is AppUpdateManager.State.Installing
+        state is AppUpdateManager.State.Downloading
     tv.own.owntv.ui.stage.StagePopup(
         onDismiss = onDismiss,
         title = stringResource(R.string.update_title),
@@ -101,6 +102,8 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
                     StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19)
                     StageButton(stringResource(R.string.update_try_again), onClick = { manager.retry() }, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 }
+                is AppUpdateManager.State.Installing ->
+                    StageButton(stringResource(R.string.ost_update_cancel_install), onClick = { manager.cancelInstall() }, height = 56.mpx, textSize = 19, modifier = Modifier.focusRequester(focus))
                 else -> Unit
             }
         }),

@@ -628,6 +628,11 @@ class EpgViewModel internal constructor(
         viewModelScope.launch {
             val profileId = settings.activeProfileId.first()
             if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(profileId, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(profileId, channel.categoryId)) return@launch
+            if (!tv.own.owntv.providers.sync.isProviderPlaybackAllowed(
+                    tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl),
+                    providerSessions.state.value.activeProvider,
+                )
+            ) return@launch
             val url = withContext(kotlinx.coroutines.Dispatchers.IO) { catchupUrlFor(channel, programme) }
             if (url == null) {
                 _matchSummary.value = EpgMatchSummary.CatchupUnavailable

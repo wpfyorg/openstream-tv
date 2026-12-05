@@ -9,6 +9,8 @@
 <resources>
     <string name="ost_accent_openstream_red">OpenStream red</string>
     <string name="ost_app_name">OpenStream TV</string>
+    <!-- The first-run welcome is a brand surface too; keep the native Name, not upstream's. -->
+    <string name="setup_welcome_title">Welcome to OpenStream TV</string>
     <string name="ost_no_provider_title">No provider configured</string>
     <string name="ost_no_provider_body">This is the native OpenStream TV app. It is up and running, but no TV provider is set up in this build yet — provider sign-in, channels and playback arrive in an upcoming release.</string>
     <string name="ost_no_provider_exit">Exit</string>
@@ -29,6 +31,7 @@
     <string name="ost_update_download_too_large">This release is larger than the supported update download limit.</string>
     <string name="ost_update_no_native_release">No signed native Android release is published yet. You are running the newest available build.</string>
     <string name="ost_update_installing">Waiting for Android to confirm the install…</string>
+    <string name="ost_update_cancel_install">Cancel install</string>
     <string name="ost_update_install_debug_build">This is a test build, so it will not install a signed release over itself. Install the signed release from GitHub once, then updates can be offered.</string>
     <string name="ost_update_install_debuggable">This installed build is debuggable, so Android will not replace it with a signed release.</string>
     <string name="ost_update_install_incompatible_sdk">This release needs a newer version of Android than this device runs.</string>

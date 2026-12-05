@@ -3,6 +3,7 @@ package tv.own.owntv.providers.iptvorg
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.providers.playback.PlaybackProtocol
@@ -25,6 +26,18 @@ class IptvOrgM3uTest {
         "#EXTINF:-1 $attributes,$name",
         url,
     )
+
+    @Test
+    fun `a feed ending inside a channel block is rejected instead of deleting its URL-less channel`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parse(
+                "#EXTM3U",
+                "#EXTINF:-1 tvg-id=\"One.uk\",One",
+                "https://cdn.example.com/one.m3u8",
+                "#EXTINF:-1 tvg-id=\"Two.uk\",Two",
+            )
+        }
+    }
 
     @Test
     fun `parses HLS and DASH entries with categories and public logos`() {
