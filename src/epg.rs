@@ -47,30 +47,26 @@ pub fn enabled_with_override(
 
 #[derive(Default)]
 pub struct EpgState {
-    current_context: RwLock<Option<Arc<ContextSnapshot>>>,
+    current_fingerprint: RwLock<Option<String>>,
     context_lock: Mutex<()>,
     generation_lock: tokio::sync::Mutex<()>,
 }
 
 impl EpgState {
     pub fn invalidate(&self) {
-        *self.current_context.write().unwrap() = None;
+        *self.current_fingerprint.write().unwrap() = None;
     }
 
-    fn current_context(&self) -> Option<Arc<ContextSnapshot>> {
-        self.current_context.read().unwrap().clone()
+    fn current_fingerprint(&self) -> Option<String> {
+        self.current_fingerprint.read().unwrap().clone()
     }
 
     fn matches_context(&self, fingerprint: &str) -> bool {
-        self.current_context
-            .read()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.fingerprint == fingerprint)
+        self.current_fingerprint.read().unwrap().as_deref() == Some(fingerprint)
     }
 
-    fn set_current_context(&self, snapshot: &Arc<ContextSnapshot>) {
-        *self.current_context.write().unwrap() = Some(Arc::clone(snapshot));
+    fn set_current_fingerprint(&self, fingerprint: String) {
+        *self.current_fingerprint.write().unwrap() = Some(fingerprint);
     }
 
     pub(crate) fn context_guard(&self) -> MutexGuard<'_, ()> {
@@ -162,15 +158,15 @@ fn snapshot_fingerprint(
     hex::encode(hasher.finalize())
 }
 
-async fn context_snapshot(state: &AppState) -> anyhow::Result<Arc<ContextSnapshot>> {
+async fn context_snapshot(state: &AppState) -> anyhow::Result<ContextSnapshot> {
     let product = state.active_product();
     let channels = state.effective_upstream_channels().await?;
     let fingerprint = snapshot_fingerprint(state, product, &channels);
-    Ok(Arc::new(ContextSnapshot {
+    Ok(ContextSnapshot {
         fingerprint,
         product,
         channels,
-    }))
+    })
 }
 
 fn read_cache_metadata(path: &str) -> Option<CacheMetadata> {
@@ -228,7 +224,9 @@ pub async fn prepare_cache_for_state(state: &Arc<AppState>) -> anyhow::Result<bo
     if state.context_epoch() != epoch {
         anyhow::bail!("account context changed while validating EPG cache");
     }
-    state.epg_state.set_current_context(&snapshot);
+    state
+        .epg_state
+        .set_current_fingerprint(snapshot.fingerprint.clone());
     let path = cache_path(state);
     let matches = cache_matches(&path, &snapshot.fingerprint);
     if !matches {
@@ -510,7 +508,9 @@ pub async fn regenerate_for_state(state: &Arc<AppState>) -> anyhow::Result<()> {
         if state.context_epoch() != epoch {
             anyhow::bail!("account context changed before EPG generation started");
         }
-        state.epg_state.set_current_context(&snapshot);
+        state
+            .epg_state
+            .set_current_fingerprint(snapshot.fingerprint.clone());
         let path = cache_path(state);
         if !cache_matches(&path, &snapshot.fingerprint) {
             invalidate_cache_files(&path);
@@ -719,9 +719,9 @@ pub async fn epg_handler(
         )
     };
 
-    let (mut file, snapshot, epoch) = {
+    let (mut file, fingerprint, epoch) = {
         let _guard = state.epg_state.context_guard();
-        let Some(snapshot) = state.epg_state.current_context() else {
+        let Some(fingerprint) = state.epg_state.current_fingerprint() else {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "EPG is being prepared for the active account",
@@ -729,20 +729,29 @@ pub async fn epg_handler(
                 .into_response();
         };
         let path = cache_path(&state);
-        if !cache_matches(&path, &snapshot.fingerprint) {
+        if !cache_matches(&path, &fingerprint) {
             return epg_not_ready();
         }
         let Ok(file) = File::open(path) else {
             return epg_not_ready();
         };
-        (file, snapshot, state.context_epoch())
+        (file, fingerprint, state.context_epoch())
     };
 
     let bytes = if let Some(permit) = permit {
-        let snapshot = Arc::clone(&snapshot);
+        // The playlist reads this catalogue too. Language changes can take
+        // effect while the cached schedule still covers the same channels.
+        let Ok(Ok(channels)) = tokio::time::timeout(
+            crate::http_client::METADATA_TIMEOUT,
+            state.effective_upstream_channels(),
+        )
+        .await
+        else {
+            return epg_not_ready();
+        };
         match tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            filter_xmltv_gzip(file, &snapshot.channels, &query.l)
+            filter_xmltv_gzip(file, &channels, &query.l)
         })
         .await
         {
@@ -765,7 +774,7 @@ pub async fn epg_handler(
     };
 
     let _guard = state.epg_state.context_guard();
-    if state.context_epoch() != epoch || !state.epg_state.matches_context(&snapshot.fingerprint) {
+    if state.context_epoch() != epoch || !state.epg_state.matches_context(&fingerprint) {
         return epg_not_ready();
     }
     Response::builder()
@@ -1360,7 +1369,9 @@ mod tests {
         let snapshot = context_snapshot(state).await.unwrap();
         {
             let _guard = state.epg_state.context_guard();
-            state.epg_state.set_current_context(&snapshot);
+            state
+                .epg_state
+                .set_current_fingerprint(snapshot.fingerprint.clone());
         }
         let xml = format!(
             "<tv><channel id=\"{marker}\"><display-name>{marker}</display-name></channel></tv>"
@@ -1544,7 +1555,7 @@ mod tests {
         use tower::ServiceExt;
 
         let dir = tempfile::tempdir().unwrap();
-        let catalogue = vec![
+        let mut catalogue = vec![
             Channel {
                 language: 1,
                 ..tv_channel("hd&1", "Hindi")
@@ -1563,7 +1574,7 @@ mod tests {
                 ..tv_channel("5", "Missing from XMLTV")
             },
         ];
-        let state = test_state(&dir, "tv-a", catalogue, None);
+        let state = test_state(&dir, "tv-a", catalogue.clone(), None);
         prepare_cache_for_state(&state).await.unwrap();
         let bytes = gzip_xml(concat!(
             r#"<tv><channel id="hd&amp;1"/><channel id="2"><display-name>Tamil</display-name></channel>"#,
@@ -1574,14 +1585,10 @@ mod tests {
             r#"<programme channel="4"><title>Unknown language programme</title></programme>"#,
             r#"<programme channel="5"><title>Orphan programme</title></programme></tv>"#,
         )).unwrap();
-        let snapshot = state.epg_state.current_context().unwrap();
-        assert!(publish_cache_if_current(
-            &state,
-            state.context_epoch(),
-            &snapshot.fingerprint,
-            &bytes
-        )
-        .unwrap());
+        let fingerprint = state.epg_state.current_fingerprint().unwrap();
+        assert!(
+            publish_cache_if_current(&state, state.context_epoch(), &fingerprint, &bytes).unwrap()
+        );
 
         let key = state.access.key().unwrap();
         let get = |path: String| {
@@ -1612,6 +1619,16 @@ mod tests {
         );
 
         let route = |query: &str| get(format!("/k/{key}/epg.xml.gz{query}"));
+        async fn guide_xml(response: Response) -> String {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+            let filtered = response_bytes(response).await;
+            let mut xml = String::new();
+            flate2::read::GzDecoder::new(filtered.as_slice())
+                .read_to_string(&mut xml)
+                .unwrap();
+            xml
+        }
         for (query, expected) in [
             (
                 "?l=hindi%2C+Tamil",
@@ -1630,16 +1647,29 @@ mod tests {
             ),
             ("?l=French", "<tv></tv>"),
         ] {
-            let response = route(query).await.unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
-            let filtered = response_bytes(response).await;
-            let mut xml = String::new();
-            flate2::read::GzDecoder::new(filtered.as_slice())
-                .read_to_string(&mut xml)
-                .unwrap();
+            let xml = guide_xml(route(query).await.unwrap()).await;
             assert_eq!(xml, format!("{XMLTV_HEADER}{expected}"));
         }
+
+        // The provider's catalogue refresh can change a language without
+        // invalidating the existing account's schedules or rewriting the cache.
+        catalogue[2].language = 16;
+        state.tv.set_channels_for_test(catalogue);
+        let playlist = get(format!("/k/{key}/channels?type=m3u&l=French"))
+            .await
+            .unwrap();
+        assert_eq!(playlist.status(), StatusCode::OK);
+        let m3u = String::from_utf8(response_bytes(playlist).await).unwrap();
+        assert!(m3u.contains(r#"tvg-id="3""#));
+        let xml = guide_xml(route("?l=French").await.unwrap()).await;
+        assert_eq!(
+            xml,
+            format!(
+                r#"{XMLTV_HEADER}<tv><channel id="3"/><programme channel="3"><title>English programme</title></programme></tv>"#
+            )
+        );
+        let previous_language = guide_xml(route("?l=English").await.unwrap()).await;
+        assert_eq!(previous_language, format!("{XMLTV_HEADER}<tv></tv>"));
 
         assert_eq!(response_bytes(route("").await.unwrap()).await, bytes);
         state.invalidate_context();
@@ -1743,7 +1773,9 @@ mod tests {
         // the new context installs its own fingerprint.
         state.invalidate_context();
         let snapshot = context_snapshot(&state).await.unwrap();
-        state.epg_state.set_current_context(&snapshot);
+        state
+            .epg_state
+            .set_current_fingerprint(snapshot.fingerprint.clone());
         invalidate_if_current(&state, started);
         assert!(
             state.epg_state.matches_context(&snapshot.fingerprint),
@@ -1752,7 +1784,7 @@ mod tests {
 
         // A validation that still owns the current context may invalidate it.
         invalidate_if_current(&state, state.context_epoch());
-        assert!(state.epg_state.current_context().is_none());
+        assert!(state.epg_state.current_fingerprint().is_none());
     }
 
     #[tokio::test]
