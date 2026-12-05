@@ -75,9 +75,10 @@ jobs:
             if grep -q 'libopenstream_exec.so' <<<"$entries"; then
               echo "::error::$apk still contains libopenstream_exec.so"; exit 1
             fi
-            # Self-update stays inaccessible, including anything :core might merge back in.
-            if grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"; then
-              echo "::error::$apk declares REQUEST_INSTALL_PACKAGES"; exit 1
+            # Self-update uses Android's user-confirmed PackageInstaller flow. The permission must
+            # be declared for the signed GitHub release updater; the app never installs quietly.
+            if ! grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"; then
+              echo "::error::$apk does not declare REQUEST_INSTALL_PACKAGES"; exit 1
             fi
             # No browsable deep link can carry an outside intent into the app. VIEW actions
             # inside <queries> are package-visibility declarations, not intent filters.

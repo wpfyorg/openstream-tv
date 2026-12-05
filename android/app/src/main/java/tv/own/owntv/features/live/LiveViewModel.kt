@@ -103,7 +103,7 @@ import tv.own.owntv.core.live.LiveEpgReader
 import tv.own.owntv.core.live.LiveArchiveUrls
 import tv.own.owntv.core.live.CatchupContinue
 
-class LiveViewModel(
+class LiveViewModel internal constructor(
     private val appContext: Context,
     private val channelDao: ChannelDao,
     private val categoryDao: CategoryDao,
@@ -132,6 +132,16 @@ class LiveViewModel(
     private val downloadWatchGuard: tv.own.owntv.core.download.DownloadWatchGuard,
     /** Home and the screensaver reach the tuner through these, in the same call that frees the engines. */
     private val engines: tv.own.owntv.player.PlaybackEngines,
+    /**
+     * Native provider playback: a channel whose Room source is a provider projection is resolved
+     * here through the provider boundary and rendered by the Media3 engine (origin-scoped
+     * media/key/licence headers and the one permitted 401/403 credential refresh) instead of the
+     * playlist engines. The host holds the per-tune engine; it never writes the session store.
+     */
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    private val nativeResolver: tv.own.owntv.providers.playback.NativePlaybackResolver,
+    /** Base client for the per-tune Media3 engine (the engine never inherits provider credentials). */
+    private val okHttpClient: okhttp3.OkHttpClient,
 ) : ViewModel() {
 
     // --- "Record what I'm watching" --------------------------------------------------------------
@@ -313,10 +323,16 @@ class LiveViewModel(
     // create_link resolution) from M3U/Xtream (final URL already stored) without a DB round-trip.
     private var sourceById: Map<Long, tv.own.owntv.core.database.entity.SourceEntity> = emptyMap()
 
-    private val ctx: StateFlow<Ctx> = activeProfileSources(settings, sourceDao)
-        .map { aps ->
+    private val ctx: StateFlow<Ctx> = combine(
+        activeProfileSources(settings, sourceDao),
+        providerSessions.state,
+    ) { aps, providerState ->
             sourceById = aps.sources.associateBy { it.id }
-            val liveIds = aps.liveSourceIds
+            val activeProviderId = providerState.activeProvider?.wireId
+            val liveIds = aps.liveSourceIds.filter { id ->
+                val source = aps.sources.firstOrNull { it.id == id }
+                tv.own.owntv.providers.sync.isProviderSourceVisible(source?.url, providerState.activeProvider)
+            }
             Ctx(
                 aps.profileId,
                 liveIds,
@@ -330,6 +346,60 @@ class LiveViewModel(
     val providerNames: StateFlow<Map<Long, String>> = ctx
         .map { c -> c.sourceNames.takeIf { it.size > 1 } ?: emptyMap() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    // --- Native provider live playback --------------------------------------------------------------
+    // A channel whose Room source is a provider projection never opens the playlist engines: its
+    // stream is resolved per tune through the provider boundary and rendered by the Media3 engine
+    // with the provider's origin-scoped media/key/licence headers. The original player chrome drives
+    // it through the [tv.own.owntv.player.PlaybackEngine] adapter in [NativeTuneUi].
+
+    private val nativeHost = tv.own.owntv.features.playback.NativeLiveTuneHost(
+        context = appContext,
+        client = okHttpClient,
+        manager = providerSessions,
+        resolver = nativeResolver,
+        scope = viewModelScope,
+    )
+
+    /** The open provider tune, or null while no provider channel is playing. */
+    val nativeTune: StateFlow<tv.own.owntv.features.playback.NativeTuneUi?> = nativeHost.tune
+    val nativeTuneDismissals = nativeHost.dismissals
+
+    /** The provider behind a channel's source row, or null for an ordinary playlist channel. */
+    private fun providerOf(channel: ChannelEntity): tv.own.owntv.providers.ProviderId? =
+        tv.own.owntv.providers.sync.providerOfSourceUrl(sourceById[channel.sourceId]?.url)
+            ?: channel.streamUrl
+                ?.takeIf { it.startsWith(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX) }
+                ?.removePrefix(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX)
+                ?.substringBefore('/')
+                ?.let(tv.own.owntv.providers.ProviderId::fromWireId)
+
+    /**
+     * Opens [channel] on the native engine. The zap list the channel came from becomes the tune's
+     * channel list, so the controller's own stepping stays in step with the Room browse lists.
+     */
+    private fun playNative(channel: ChannelEntity, provider: tv.own.owntv.providers.ProviderId) {
+        // Nothing on the playlist engines may keep a connection open against the provider session.
+        live.cancelTune()
+        live.releaseForArchive()
+        runCatching { previewEngine.stop() }
+        runCatching { player.stop() }
+        val list = zapList.channels.value.takeIf { channels -> channels.any { it.id == channel.id } } ?: listOf(channel)
+        nativeHost.open(
+            provider = provider,
+            channels = list.map { tv.own.owntv.features.playback.NativeTuneChannel(it.remoteId ?: it.id.toString(), it.name) },
+            startChannelId = channel.remoteId ?: channel.id.toString(),
+        )
+    }
+
+    /** Stops the open provider tune and releases its player. Idempotent. */
+    fun stopNativeTune() = nativeHost.stop()
+
+    /** The app became invisible: release the native tune's decoder like the other engines. */
+    fun onNativeBackground() = nativeHost.background()
+
+    /** The app is back: retune at the live edge, unless the tune was paused by the viewer. */
+    fun onNativeForeground() = nativeHost.foreground()
 
     /**
      * The Stage playlist mark per source, coloured by the playlist's position in the
@@ -1169,6 +1239,7 @@ class LiveViewModel(
 
     override fun onCleared() {
         if (engines.liveTuner === live) engines.liveTuner = null
+        stopNativeTune()
     }
 
     // True while the in-pane preview is suppressed because the provider allows one stream at a time and
@@ -1182,6 +1253,10 @@ class LiveViewModel(
         // must still open full screen.
         _paneChannel.value = channel
         if (channel.categoryId != null && channel.categoryId in hiddenCategoryIds.value) return
+        // A provider channel's preview would need the authenticated Media3 engine, and opening a
+        // second provider session just to focus a row is not worth a connection. The pane keeps the
+        // channel's info; pressing OK opens it on the native engine.
+        if (providerOf(channel) != null) return
         // Core keeps the preview off a promoted full-screen stream, re-mutes on a re-focus instead of
         // reloading, mints a Stalker link, and holds back on a one-session panel while mpv plays.
         live.preview(channel, muted = !livePreviewAudio.value)
@@ -1807,6 +1882,19 @@ class LiveViewModel(
     private suspend fun playChannel(channel: ChannelEntity) {
         val pid = currentProfileId() ?: return
         if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return
+        // A provider channel: resolve the authenticated stream through the provider boundary and
+        // render it on the Media3 engine, behind the same HUD/zap/guide chrome.
+        providerOf(channel)?.let { provider ->
+            tuned(channel)
+            clearTimeshift() // normal live = not timeshifted
+            _catchupActive.value = false // tuning live ends any archive playback the HUD was showing
+            playNative(channel, provider)
+            recordLiveHistory(channel)
+            return
+        }
+        // Never pass an internal provider marker to a playlist engine or external player.
+        if (channel.streamUrl.startsWith(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX)) return
+        stopNativeTune()
         // Live TV set to play externally: hand the channel over instead of tuning an in-app engine.
         // History is still recorded, so the channel shows up in History/Recently watched either way.
         // A protected channel stays in-app whatever this setting says: no standard intent extra
@@ -1939,6 +2027,7 @@ class LiveViewModel(
                 _catchupUnavailable.tryEmit(Unit)
                 return@launch
             }
+            stopNativeTune()
             Log.i(ENGINE_TAG, "catch-up external '${ch.name}' prog='${programme.title}'")
             // The same identity the in-app catch-up opens with: playlist User-Agent, the channel's own
             // headers and the playlist's Referer — a provider that checks them checks the archive too.
@@ -1982,6 +2071,7 @@ class LiveViewModel(
                 _catchupUnavailable.tryEmit(Unit)
                 return@launch
             }
+            stopNativeTune()
             val sourceUa = withContext(Dispatchers.IO) { sourceDao.getById(ch.sourceId)?.userAgent }
             // The archive URL shape decides whether ExoPlayer can take it at all (progressive .ts vs
             // .m3u8 vs an extension-less panel endpoint), so log it redacted — it's the first thing
@@ -2142,6 +2232,7 @@ class LiveViewModel(
         if (!ch.catchup) return
         if (ch.categoryId != null && ch.categoryId in hiddenCategoryIds.value) return
         zapList.armFor(ch)
+        stopNativeTune()
         tuned(ch)
         _catchupActive.value = false
         timeshift.beginAt(ch, offsetSec)

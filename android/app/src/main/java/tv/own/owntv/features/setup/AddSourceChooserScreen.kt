@@ -19,8 +19,7 @@ import tv.own.owntv.ui.components.OwnTVIcon
  */
 @Composable
 fun AddSourceChooserScreen(
-    onRemote: () -> Unit,
-    onManual: () -> Unit,
+    onProviders: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -40,23 +39,16 @@ fun AddSourceChooserScreen(
         rowsFocus = rowsFocus,
         settingsRoot = false,
     ) {
-        val phone = stringResource(R.string.setup_from_phone)
+        // The only source this build can add is a native provider session. The upstream M3U,
+        // Xtream and Stalker forms and the LAN "from your phone" listener stay unreachable.
+        val providers = stringResource(R.string.ost_providers_title)
         StageSettingRow(
-            icon = OwnTVIcon.PHONE,
-            title = phone,
-            desc = stringResource(R.string.settings_line_add_from_phone),
+            icon = OwnTVIcon.LIVE_TV,
+            title = providers,
+            desc = stringResource(R.string.ost_providers_subtitle),
             value = SettingValue.Opens(null),
-            onClick = onRemote,
-            help = SettingHelp(phone, stringResource(R.string.settings_help_add_from_phone), hints = hints),
-        )
-        val here = stringResource(R.string.settings_add_type_here)
-        StageSettingRow(
-            icon = OwnTVIcon.PENCIL,
-            title = here,
-            desc = stringResource(R.string.settings_line_add_type_here),
-            value = SettingValue.Opens(null),
-            onClick = onManual,
-            help = SettingHelp(here, stringResource(R.string.settings_help_add_type_here), hints = hints),
+            onClick = onProviders,
+            help = SettingHelp(providers, stringResource(R.string.ost_providers_subtitle), hints = hints),
         )
     }
 }

@@ -46,12 +46,16 @@ Packaged native code and its source:
 - Bundled fonts (JetBrains Mono, Lora, Playfair Display, Plus Jakarta Sans, Poppins,
   Dancing Script) carry their SIL OFL 1.1 notices in `extras/font-licenses/`.
 
-Branding: the launcher label is OpenStream TV, but the launcher icon, banner and the
-in-app OwnTV play-mark/wordmark artwork still come from upstream OwnTV (GPLv3). The OwnTV
-name and mark are attributed to the OwnTV project (https://github.com/ahXN00/OwnTV), and
-the wordmark art is credited upstream to its designer @m3th0d93 (OwnTV issue #227). These
-assets are replaced as part of the OpenStream TV identity pass. The OpenStream TV name and
-identity are this repository's own; no upstream trademark rights are claimed.
+Branding: the launcher label, icon, TV banner, cold-start splash and in-app logo are OpenStream
+TV's own artwork, taken from `design/logo/` in this repository. The app carries its own copies of
+those assets, which override the same-named `owntv_*` resources in `tv.own.owntv:core` (see the
+mapping in `design/logo/README.md`); only the core colour-variant launcher grounds
+(`owntv_icon_bg_*`) and the OwnTV UI code they sit behind are reused unchanged. The OwnTV name
+and its upstream code stay attributed to the OwnTV project
+(https://github.com/ahXN00/OwnTV), and the earlier OwnTV wordmark art is credited upstream to its
+designer @m3th0d93 (OwnTV issue #227); the core-derived GPLv3 app layer and its credits are
+unchanged. The OpenStream TV name and identity are this repository's own; no upstream trademark
+rights are claimed.
 
 The imported foundation still compiles upstream's optional service integrations, even though
 PR 1 reaches none of them: TMDB metadata, OpenSubtitles, and the Weblate translation
@@ -69,13 +73,14 @@ unmodified). The rest of this repository keeps its own root license.
 - Display identity is "OpenStream TV" (`ost_app_name` in the app's own
   `res/values/strings.xml`; the launcher label uses it in every locale).
 - The upstream onboarding wizard (M3U/Xtream/Stalker source forms, the LAN/QR remote
-  companion listener, remote backup import) is compiled but unreachable: every state that
-  would open it now composes `features/setup/NoProviderScreen.kt`, the truthful PR 1
-  no-provider state. With no profile creatable from the UI, the profile gate, the shell,
-  its Add-a-source/backup/share/export entry points and the self-update dialog are all
-  unreachable too. PR 2 replaces the gate with real OpenStream provider sign-in.
-- `REQUEST_INSTALL_PACKAGES` (upstream's in-app self-update install permission) is removed
-  from the manifest; the update code paths remain unreachable in the shell.
+  companion listener, remote backup import) is compiled but not offered by the native
+  add-source paths: provider sign-in and linking an existing playlist are the supported
+  routes. The self-update dialog is reachable again and now uses the app-owned signed updater
+  described below.
+- `REQUEST_INSTALL_PACKAGES` is declared for the app-owned signed updater. It downloads only this
+  repository's native release APK, verifies the package, signer and versionCode, and hands it to
+  Android's PackageInstaller, which still shows the system install confirmation. There is no quiet
+  install and no install of the retired bundled-server companion or an OpenWrt package.
 - Release-signing/edge-key lookups no longer read an upstream maintainer's private
   out-of-repo properties file; only environment variables and Gradle properties are used.
 - CI (`.github/workflows/android-app.yml`) builds debug APKs and both flavors' debug unit
@@ -101,3 +106,65 @@ and `app/src/main/generated/baselineProfiles/` (the recorded startup journey).
 Flavors: `standard` (arm64-v8a + armeabi-v7a — the 32-bit ARM STB build) and `x86_64`
 (emulator). Debug APKs land in
 `app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`.
+
+## Signed in-app updates
+
+The app checks `wpfyorg/openstream-tv` releases from **Settings › App › Check for updates** and
+from **More › About**, and the existing startup check still runs once per launch when
+**Check on startup** is enabled. The update dialog, status card, labels and changelog view are the
+imported OwnTV ones; there is no separate updater screen.
+
+The checker is app-owned (`features/update/AppUpdateManager.kt`) rather than core's generic
+`UpdateManager`, which would accept any `.apk` asset in the latest release. Core's updater stays
+disabled (`CoreBuildInfo.releaseRepo = ""`). A release is offered only when all of these hold:
+
+- it is a published, stable `vX.Y.Z` release with no leading-zero components (drafts and
+  prereleases are ignored);
+- it contains the exact APK asset for this device:
+  `openstream-tv-native-android-<version>-standard-arm.apk` for arm64-v8a/armeabi-v7a, or
+  `openstream-tv-native-android-<version>-x86_64-x86_64.apk` for x86_64 emulators;
+- the asset version matches the release tag, has a positive size, and its URL is HTTPS on
+  `github.com/wpfyorg/openstream-tv/releases/download/...`; and
+- the tag's release versionCode is higher than the installed app's versionCode.
+
+The download client follows redirects by hand and rejects any hop that is not HTTPS, has a port or
+user info, or is not one of GitHub's allowlisted download origins before the next request. The
+downloaded APK is then checked for package name, exact signer-set equality, versionName and
+versionCode, a non-debuggable build, and a minSdk the device satisfies. This app does not ship
+signing-key rotation; Android still performs its own signature/lineage validation during install.
+
+The checker reports "up to date" only when a published native APK exists and is not newer than
+the installed app; until the first native asset is published it says that no signed native release
+exists yet instead of claiming the legacy asset is current.
+
+The tag versionCode is `major*10000 + minor*100 + patch`, so `v1.8.0` is `10800`. Minor and patch
+are at most two digits and none may use a leading zero. The release workflow injects the same value
+as `VERSION_CODE` and checks the APK's canonical package/version/label plus its arm or x86_64
+native-code entries.
+
+**First signed release.** In-app updates cannot begin with a debug-signed or differently signed
+install. The first native APK published under the names above must be signed with the release key,
+and the installed app must have been signed with that same certificate, or Android refuses the
+replacement before it starts. The existing `v1.7.0` assets are the retired
+`openstream-tv-android-app-*.apk` companion and OpenWrt `.apk` packages; they are deliberately
+ignored. A user moving from that build (or from the debug/test STB build, whose `versionCode` is
+`99999`) must sideload the first signed native APK once. Debug builds may still read release
+metadata, but the manager refuses to install over a debug build or a different signer.
+
+Downloads are bounded (4 MiB release JSON, 150 MiB APK), go only through this app's own clean
+HTTP client, and never read provider sessions, OTPs or ADB state. The user must press **Update
+now** and then confirm Android's installer prompt (the first time, Android may also ask to allow
+installs from OpenStream TV); nothing installs in the background. The PackageInstaller callback is
+an explicit, non-exported app receiver created with a mutable PendingIntent (required at targetSdk
+35+), and it is accepted only for the exact session this process committed. Uncommitted sessions are
+abandoned and the staged APK is deleted on every path.
+
+The release workflow's `android-native` job in `.github/workflows/release.yml` is opt-in: set the
+repository variable `OPENSTREAM_ANDROID_RELEASES_ENABLED` to `true` to build and attach both signed
+APKs on stable `v*` tags. When the variable is unset or `false`, the job is skipped and the normal
+Rust/server release still publishes. When it is enabled, missing signing secrets or a native
+build/sign failure on a stable tag fails the release rather than publishing an incomplete native
+update. It uses the existing signing contract (`KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
+`KEY_PASSWORD`) and the repository secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; no secret is stored in
+the repository. The decoded keystore is removed in an `always()` step.

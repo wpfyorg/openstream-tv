@@ -29,7 +29,6 @@ import tv.own.owntv.ui.stage.stageGlass
 import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.stageText
 import tv.own.owntv.ui.theme.mpx
-import tv.own.owntv.core.update.UpdateManager
 import tv.own.owntv.ui.components.OwnTVSpinner
 
 /**
@@ -40,17 +39,21 @@ import tv.own.owntv.ui.components.OwnTVSpinner
  */
 @Composable
 fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier: Modifier = Modifier) {
-    val manager: UpdateManager = koinInject()
+    val manager: AppUpdateManager = koinInject()
     val state by manager.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
 
     // Transient outcomes hide themselves; an available update keeps the card up.
     LaunchedEffect(state) {
         when (state) {
-            UpdateManager.State.UpToDate -> { delay(2_000); manager.reset(); onDone() }
-            is UpdateManager.State.Failed -> { delay(2_500); manager.reset(); onDone() }
-            is UpdateManager.State.Available -> runCatching { focus.requestFocus() }
-            UpdateManager.State.Idle -> onDone()
+            AppUpdateManager.State.UpToDate, AppUpdateManager.State.NoNativeRelease -> {
+                delay(2_000)
+                manager.reset()
+                onDone()
+            }
+            is AppUpdateManager.State.Failed -> { delay(2_500); manager.reset(); onDone() }
+            is AppUpdateManager.State.Available -> runCatching { focus.requestFocus() }
+            AppUpdateManager.State.Idle -> onDone()
             else -> Unit
         }
     }
@@ -65,20 +68,24 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
             .focusGroup(),
     ) {
         when (val s = state) {
-            UpdateManager.State.Idle, UpdateManager.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+            AppUpdateManager.State.Idle, AppUpdateManager.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
                 OwnTVSpinner(sizeDp = 18)
                 Spacer(Modifier.width(14.mpx))
                 Text(stringResource(R.string.update_checking), style = stageText(17, 500), color = StageColors.Muted)
             }
-            UpdateManager.State.UpToDate -> Text(
+            AppUpdateManager.State.UpToDate -> Text(
                 stringResource(R.string.update_latest, manager.currentVersion),
                 style = stageText(17, 500), color = StageColors.Muted,
             )
-            is UpdateManager.State.Failed -> Text(
+            AppUpdateManager.State.NoNativeRelease -> Text(
+                stringResource(R.string.ost_update_no_native_release),
+                style = stageText(17, 500), color = StageColors.Muted,
+            )
+            is AppUpdateManager.State.Failed -> Text(
                 updateFailureText(s.failure),
                 style = stageText(17, 500), color = StageColors.Muted,
             )
-            is UpdateManager.State.Available -> {
+            is AppUpdateManager.State.Available -> {
                 BackHandler { onDone() } // Back = Later
                 Text(stringResource(R.string.update_available), style = stageText(21, 800), color = StageColors.Text)
                 Spacer(Modifier.height(4.dp))
@@ -94,10 +101,15 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
                     tv.own.owntv.ui.stage.StageButton(stringResource(R.string.update_later), onClick = onDone, height = 52.mpx, textSize = 18)
                 }
             }
-            is UpdateManager.State.Downloading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            is AppUpdateManager.State.Downloading -> Row(verticalAlignment = Alignment.CenterVertically) {
                 OwnTVSpinner(sizeDp = 18)
                 Spacer(Modifier.width(14.mpx))
                 Text(stringResource(R.string.update_downloading, s.percent), style = stageText(17, 500), color = StageColors.Muted)
+            }
+            is AppUpdateManager.State.Installing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                OwnTVSpinner(sizeDp = 18)
+                Spacer(Modifier.width(14.mpx))
+                Text(stringResource(R.string.ost_update_installing), style = stageText(17, 500), color = StageColors.Muted)
             }
         }
     }

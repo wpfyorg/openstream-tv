@@ -126,6 +126,8 @@ fun PlayerHud(
     onPip: (() -> Unit)? = null,
     // Switch to audio-only mode (stops video decode, surfaces the top-bar now-playing bar). Null hides it.
     onAudioMode: (() -> Unit)? = null,
+    /** Native provider Media3 tunes do not expose track selection or surface zoom. */
+    nativeControlsLimited: Boolean = false,
     // Live only, and only when Multiview is switched on in Settings: turn this channel into tile 1 of
     // the grid. Null hides the button entirely — the feature is opt-in, like the record button.
     onMultiview: (() -> Unit)? = null,
@@ -414,6 +416,9 @@ fun PlayerHud(
     // Cancellation triggers (CH+/-, D-pad, overlay open, HUD dialog open).
     LaunchedEffect(inert) { if (inert) cancelDirectTune() }
     LaunchedEffect(dialog) { if (dialog != HudDialog.NONE) cancelDirectTune() }
+    LaunchedEffect(dialog, nativeControlsLimited) {
+        if (nativeControlsLimited && dialog in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = HudDialog.NONE
+    }
     // Channel-key cleanup: narrow to pending entry state only. Do not clear timed result feedback
     // from a successful tune that changed the playing channel.
     LaunchedEffect(directTuneContextKey) {
@@ -469,9 +474,9 @@ fun PlayerHud(
     val okPress = remember { PlayerOkPressTracker() }
     val dispatchPlayerShortcut: (RemoteShortcutAction) -> Unit = { action ->
         when (action) {
-            RemoteShortcutAction.OPEN_SUBTITLE_CONTROLS -> { controlsVisible = true; dialog = HudDialog.SUBS }
-            RemoteShortcutAction.OPEN_AUDIO_CONTROLS -> { controlsVisible = true; dialog = HudDialog.AUDIO }
-            RemoteShortcutAction.OPEN_ASPECT_CONTROLS -> { controlsVisible = true; dialog = HudDialog.ZOOM }
+            RemoteShortcutAction.OPEN_SUBTITLE_CONTROLS -> if (!nativeControlsLimited) { controlsVisible = true; dialog = HudDialog.SUBS }
+            RemoteShortcutAction.OPEN_AUDIO_CONTROLS -> if (!nativeControlsLimited) { controlsVisible = true; dialog = HudDialog.AUDIO }
+            RemoteShortcutAction.OPEN_ASPECT_CONTROLS -> if (!nativeControlsLimited) { controlsVisible = true; dialog = HudDialog.ZOOM }
             RemoteShortcutAction.TOGGLE_PLAYBACK_INFO -> showInfo = !showInfo
             else -> remoteShortcuts.dispatch(action)
         }
@@ -772,7 +777,9 @@ fun PlayerHud(
                         engineFlash++
                     },
                     favorite = favorite, onToggleFavorite = onToggleFavorite,
-                    onOpenDialog = { dialog = it }, onPip = onPip, onAudioMode = onAudioMode,
+                    onOpenDialog = { requested ->
+                        if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
+                    }, onPip = onPip, onAudioMode = onAudioMode, nativeControlsLimited = nativeControlsLimited,
                     onMultiview = onMultiview, onRecordThis = onRecordThis, recordingThis = recordingThis, onBack = onBack,
                     modifier = Modifier.align(Alignment.BottomStart),
                 )

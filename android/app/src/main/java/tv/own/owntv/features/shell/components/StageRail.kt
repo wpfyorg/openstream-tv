@@ -63,9 +63,9 @@ import tv.own.owntv.R
 import tv.own.owntv.core.nav.MainSection
 import tv.own.owntv.core.settings.SettingsRepository.NavLength
 import tv.own.owntv.core.settings.SettingsRepository.NavSize
+import tv.own.owntv.ui.components.BrandLockup
 import tv.own.owntv.ui.components.BrandMark
 import tv.own.owntv.ui.components.OwnTVIcon
-import tv.own.owntv.ui.components.Wordmark
 import tv.own.owntv.ui.components.rememberAppliedIcon
 import tv.own.owntv.ui.stage.StageFocus
 import tv.own.owntv.ui.stage.StageSurface
@@ -350,7 +350,7 @@ private fun RailEdgeGlow(modifier: Modifier) {
     )
 }
 
-/** The mark (50), with the wordmark beside it when the rail is open (`.brandrow`, 0 10 18 padding). */
+/** The brand lockup (ring plus wordmark) when the rail is open, the ring alone when it is collapsed. */
 @Composable
 private fun ColumnScope.RailBrand(open: Boolean, namesAlpha: () -> Float) {
     val icon = rememberAppliedIcon()
@@ -358,14 +358,12 @@ private fun ColumnScope.RailBrand(open: Boolean, namesAlpha: () -> Float) {
         BrandMark(icon, 50.mpx, Modifier.padding(bottom = 12.mpx))
         return
     }
-    Row(
-        Modifier.padding(start = 10.mpx, end = 10.mpx, bottom = 12.mpx),
-        horizontalArrangement = Arrangement.spacedBy(14.mpx),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        Modifier
+            .padding(start = 10.mpx, end = 10.mpx, bottom = 12.mpx)
+            .graphicsLayer { alpha = namesAlpha() },
     ) {
-        BrandMark(icon, 50.mpx)
-        // The wordmark, 130 wide (`.brandrow`, `wordmarkC()`).
-        Box(Modifier.graphicsLayer { alpha = namesAlpha() }) { Wordmark(130.mpx) }
+        BrandLockup(markSize = 60)
     }
 }
 

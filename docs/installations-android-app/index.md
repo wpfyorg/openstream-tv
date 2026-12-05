@@ -13,9 +13,28 @@ The app bundles the OpenStream TV server with the web Settings UI. It provides s
 
 ## 📦 Step 1: Build and Install
 
-The Android project is in `android/`. The [Android TV and mobile app workflow](https://github.com/wpfyorg/openstream-tv/actions/workflows/android-app.yml) builds the full Rust server for ARM64, ARMv7 and x86_64, bundles it into one debug APK and uploads that APK as a workflow artifact. Each tagged release also attaches the same app as `openstream-tv-android-app-<version>.apk`; download it from the [v1.7.0 release](https://github.com/wpfyorg/openstream-tv/releases/tag/v1.7.0) and sideload it. It is for sideloading and testing, not a signed store release; `android/README.md` lists build prerequisites and local build steps.
+The Android project is in `android/`. The [Android TV and mobile app workflow](https://github.com/wpfyorg/openstream-tv/actions/workflows/android-app.yml) builds debug APKs and runs the app's offline unit tests. Stable `v*` tags also build signed native release APKs named
+`openstream-tv-native-android-<version>-standard-arm.apk` (ARM TV boxes) and
+`openstream-tv-native-android-<version>-x86_64-x86_64.apk` (emulators) in the release workflow when
+the repository variable `OPENSTREAM_ANDROID_RELEASES_ENABLED` is `true`. The older
+`openstream-tv-android-app-*.apk` asset and the OpenWrt `.apk` packages are not native app updates
+and are ignored by the in-app checker. `android/README.md` lists build prerequisites, local build
+steps and the signed-update contract.
 
-Install the APK on a phone, tablet or Android TV device that permits sideloading, then open it. Android may ask you to permit notifications when the foreground server service starts.
+Install the native APK on a phone, tablet or Android TV device that permits sideloading, then open it.
+Android may ask you to permit notifications when the foreground server service starts.
+
+### In-app updates
+
+Use **Settings › App › Check for updates** or **More › About** to check. A newer stable release is
+offered in the existing update dialog after the app verifies that the release is signed for
+`org.wpfy.openstreamtv`, is signed by the same certificate as the installed app, and has a higher
+versionCode. Press **Update now** and confirm Android's installer prompt; the app never installs
+quietly. Startup checks follow the **Check on startup** setting.
+
+The first signed native release must be sideloaded once if the installed build is debug-signed, has
+a different signing certificate, or is the retired `v1.7.0` companion. Debug/test STB builds keep
+`versionCode 99999` and are intentionally not replaceable by a published release.
 
 ---
 

@@ -93,7 +93,7 @@ data class EpgUiState(
  * rolling window from the DB — as many days forward as Settings' "Guide days to keep" stores —
  * and can re-download the bulk XMLTV guide via [EpgRepository].
  */
-class EpgViewModel(
+class EpgViewModel internal constructor(
     private val settings: SettingsRepository,
     private val channelDao: ChannelDao,
     private val epgDao: EpgDao,
@@ -120,6 +120,8 @@ class EpgViewModel(
     private val historyDao: tv.own.owntv.core.database.dao.HistoryDao,
     private val reminderManager: tv.own.owntv.core.reminder.ReminderManager,
     private val archiveGuide: tv.own.owntv.core.epg.ArchiveGuideFiller,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    private val providerRoomSync: tv.own.owntv.providers.sync.ProviderRoomSync,
 ) : ViewModel() {
 
     /** The categories' search text, held here so it survives the player (see LiveViewModel). */
@@ -468,6 +470,17 @@ class EpgViewModel(
         runCatching { epgDao.programmeById(programmeId) }.getOrNull()
 
     init {
+        providerSessions.state
+            .map { it.activeProvider }
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach { load() }
+            .launchIn(viewModelScope)
+        providerRoomSync.publication
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach { load() }
+            .launchIn(viewModelScope)
         // Re-filter the grid as the user types (DB-level, so it searches ALL guide channels, not
         // just the visible rows). drop(1): the screen triggers the initial load itself.
         _query
@@ -841,7 +854,7 @@ class EpgViewModel(
                 val pid = settings.activeProfileId.first()
                 // The playlist(s) the guide is showing (the top-right choice), not every playlist on the
                 // profile: with a 400-channel playlist picked it scored a 55k lineup too.
-                val playlistIds = if (pid < 0) emptyList() else activeSourceIds(settings, sourceDao, pid, MediaType.LIVE)
+                val playlistIds = if (pid < 0) emptyList() else visibleLiveSourceIds(pid)
                 if (playlistIds.isEmpty()) { _matchSummary.value = EpgMatchSummary.AddPlaylist; return@launch }
                 val cust = customize.observe(pid, MediaType.LIVE).first()
 
@@ -960,6 +973,18 @@ class EpgViewModel(
         }
     }
 
+    private suspend fun visibleLiveSourceIds(profileId: Long): List<Long> {
+        val ids = activeSourceIds(settings, sourceDao, profileId, MediaType.LIVE)
+        val sources = sourceDao.getAllOnce().associateBy { it.id }
+        return ids.filter { id ->
+            val url = sources[id]?.url.orEmpty()
+            tv.own.owntv.providers.sync.isProviderSourceVisible(
+                url,
+                providerSessions.state.value.activeProvider,
+            )
+        }
+    }
+
     private suspend fun runLoad() {
         val loadStartedAt = android.os.SystemClock.elapsedRealtime()
         // Show the spinner only on the FIRST load. The EpgViewModel is shared, so on re-entry the guide
@@ -975,7 +1000,7 @@ class EpgViewModel(
             )
             return
         }
-        val playlistIds = activeSourceIds(settings, sourceDao, pid, MediaType.LIVE)
+        val playlistIds = visibleLiveSourceIds(pid)
         val epgIds = epgSourceStore.getAll().map { it.id }
         // Channels come from the playlists; guide data is matched from BOTH the playlists' own EPG
         // (kept for compatibility) and the standalone EPG sources — by epgChannelId across all ids.

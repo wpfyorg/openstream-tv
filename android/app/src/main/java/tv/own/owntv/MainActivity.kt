@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.room.useWriterConnection
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.background
@@ -27,14 +28,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.koinViewModel
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import tv.own.owntv.core.database.DatabaseUpgrade
 import tv.own.owntv.core.util.Perf
-import tv.own.owntv.features.catalog.ProviderCatalogHost
 import tv.own.owntv.features.profiles.ProfilesViewModel
+import tv.own.owntv.features.shell.OwnTVShell
 import tv.own.owntv.features.shell.ShellViewModel
 import tv.own.owntv.ui.theme.BlurredBackdrop
 import tv.own.owntv.ui.theme.LocalBackground
@@ -93,6 +96,8 @@ open class MainActivity : ComponentActivity() {
     private val engines: tv.own.owntv.player.PlaybackEngines by inject()
     private val visibility: tv.own.owntv.core.player.PlaybackVisibilityWatch by inject()
     private val handOff: tv.own.owntv.features.pip.AppHandOff by inject()
+    // The native provider session boundary: the playlist picker activates the picked provider.
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager by inject()
     // Activity-scoped: the same instance Compose retrieves via koinViewModel() inside setContent.
     private val shellViewModel: ShellViewModel by viewModel()
     // The sole locale authority (SharedPreferences-backed; see docs/internationalization.md 0b).
@@ -290,8 +295,21 @@ open class MainActivity : ComponentActivity() {
             val profilesVm: ProfilesViewModel = koinViewModel()
             val profileState by profilesVm.profileState.collectAsStateWithLifecycle()
             val profilesLoaded = profileState is tv.own.owntv.features.profiles.ProfileLoadState.Loaded
-            // PR 1 has no profile gate or shell, so the gate/session ViewModel is not instantiated
-            // here; PR 2 brings it back together with the sign-in flow.
+            // The gate/session ViewModel owns launch permission for this Activity session: which
+            // profile authenticated (a PIN/chooser pass), the in-session "add profile" flow and the
+            // in-session profile switch. Configuration-only retention — see ProfileGateSessionViewModel.
+            val gateVm: tv.own.owntv.features.profiles.ProfileGateSessionViewModel = koinViewModel()
+            val profiles = (profileState as? tv.own.owntv.features.profiles.ProfileLoadState.Loaded)?.profiles.orEmpty()
+            val gateRequired = tv.own.owntv.features.profiles.profileGateRequired(profiles)
+            val authenticated = gateVm.authenticatedProfileId
+            val addingProfile = gateVm.addingProfile
+            val switchRequested = gateVm.switchProfileRequested
+            val mayComposeShell = tv.own.owntv.features.profiles.shellMayCompose(
+                profileState,
+                activeProfileId,
+                authenticated,
+                gateRequired,
+            )
             // The active id and the Room list are separate asynchronous streams; the destination is
             // only drawn once both have emitted, so the splash cannot hand off mid-load.
             val loadedProfileId = activeProfileId
@@ -302,14 +320,46 @@ open class MainActivity : ComponentActivity() {
                 if (profilesLoaded) Perf.stamp("profiles-loaded")
             }
             val destinationReady = loadedProfileId != null && profilesLoaded
-            // NoProviderScreen is the only destination in PR 1, so the profile list being known
-            // settles the splash immediately; nothing has to wait for a shell start-up choice.
+            // The shell's own start-up choice settles the splash when it composes; every other
+            // destination (gate, onboarding) is its own settled screen.
+            val shellDestination = destinationReady && mayComposeShell && !switchRequested && !addingProfile
             LaunchedEffect(destinationReady) {
-                if (destinationReady) startupSettled = true
-                if (destinationReady && !contentReady) {
+                if (destinationReady) {
                     contentReady = true
                     Perf.stamp("destination-ready") // splash hand-off — the number startup work moves
                 }
+                if (destinationReady && !shellDestination) startupSettled = true
+            }
+
+            // The playlist picker's selection. A provider playlist activates its native session so
+            // the provider boundary (catalogue, guide, playback) follows the visible playlist; an
+            // ordinary playlist would just be a filter, but only provider playlists can exist here.
+            val selectPlaylist: (Long) -> Unit = { id ->
+                val picked = playlists.firstOrNull { it.id == id }
+                val provider = tv.own.owntv.providers.sync.providerOfSourceUrl(picked?.url)
+                if (provider != null) {
+                    lifecycleScope.launch {
+                        try {
+                            when (providerSessions.switchActive(provider)) {
+                                is tv.own.owntv.providers.ProviderSessionMutation.Applied ->
+                                    viewModel.setActivePlaylist(id)
+                                is tv.own.owntv.providers.ProviderSessionMutation.Rejected -> Unit
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("OwnTV", "Could not activate provider playlist", e)
+                        }
+                    }
+                } else {
+                    viewModel.setActivePlaylist(id)
+                }
+            }
+            // Leaving the shell for the "Who's watching?" chooser must stop what is playing first:
+            // the engines outlive the shell, and the gate frees nothing on its own.
+            val switchProfile: () -> Unit = {
+                viewModel.leavePlayback?.invoke()
+                gateVm.requestSwitchProfile()
             }
 
 
@@ -382,16 +432,69 @@ open class MainActivity : ComponentActivity() {
                         val profile = activeProfileId
                         when {
                             profile == null || !profilesLoaded -> Unit // active id / Room list loading
-                            // The native destination is the active provider's catalogue. With no
-                            // active session the same host shows the real Provider Manager for
-                            // sign-in/switch/sign-out; from the catalogue that manager opens as a
-                            // chooser and Back returns here. The upstream source-onboarding wizard
-                            // (M3U/Xtream/Stalker), remote backup, LAN companion, playlist
-                            // export/share and self-update dialog stay unreachable even if a profile
-                            // row exists in Room (restored data, a downgrade, later work).
-                            else -> ProviderCatalogHost(
-                                onExit = { finish() },
+                            // First run: the imported OwnTV onboarding (language, display size,
+                            // disclaimer, profile, content). Its content step offers the native
+                            // provider sign-in; the upstream M3U/Xtream/Stalker forms, backup
+                            // restore and LAN sync cards are not offered.
+                            profile < 0L -> tv.own.owntv.features.setup.Onboarding(
+                                firstRun = true,
+                                onDone = { id -> gateVm.completeAddingProfile(id) },
+                                onCancel = { finish() },
                                 modifier = Modifier.fillMaxSize(),
+                            )
+                            // "Add a profile" from the gate: the same onboarding, ending in the shell.
+                            addingProfile -> tv.own.owntv.features.setup.Onboarding(
+                                firstRun = false,
+                                onDone = { id -> gateVm.completeAddingProfile(id) },
+                                onCancel = { gateVm.cancelAddingProfile() },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            // The "Who's watching?" chooser: more than one profile, a locked profile,
+                            // or an explicit switch. Back from an in-session switch returns to the
+                            // profile that was already authenticated.
+                            !mayComposeShell || switchRequested -> {
+                                if (switchRequested && profile >= 0L) {
+                                    BackHandler { gateVm.cancelSwitchProfileRequest(profile) }
+                                }
+                                tv.own.owntv.features.profiles.ProfileGate(
+                                    onEnter = { id -> gateVm.authenticateProfile(id) },
+                                    onAddProfile = { gateVm.startAddingProfile() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            // The imported OwnTV shell is the destination: its own Stage rail, Home,
+                            // Live/channel browsing, TV Guide, Search, Movies/Series, Settings and More,
+                            // and its own fullscreen player chrome. Provider data is projected into
+                            // the same tables those screens read, and provider playback resolves
+                            // through the native boundary.
+                            else -> OwnTVShell(
+                                selectedSection = selectedSection,
+                                visibleSections = visibleSections,
+                                onSelectSection = { viewModel.selectSection(it) },
+                                themeMode = themeMode,
+                                uiZoomPercent = uiZoomPercent,
+                                onSetZoom = { viewModel.setUiZoom(it) },
+                                fontCustomization = fontCustomization,
+                                onSetFontCustomization = { viewModel.setFontCustomization(it) },
+                                avatarId = avatarId,
+                                onSetAvatar = { viewModel.setAvatar(it) },
+                                avatarPath = avatarPath,
+                                onSetCustomAvatar = { file -> viewModel.setCustomAvatar(file) },
+                                onClearCustomAvatar = { viewModel.clearCustomAvatar() },
+                                profileName = profileName,
+                                sourceSummary = sourceSummary,
+                                playlists = playlists,
+                                activePlaylistId = activePlaylistId,
+                                onSelectPlaylist = selectPlaylist,
+                                weatherInfo = weather,
+                                weatherFahrenheit = weatherFahrenheit,
+                                activeProfileId = profile,
+                                pendingDeepLink = null,
+                                onDeepLinkConsumed = {},
+                                isOffline = !isOnline,
+                                onExitApp = { finish() },
+                                onSwitchProfile = switchProfile,
+                                onStartupSettled = { startupSettled = true },
                             )
                         }
                         } // end foreground Box (above the background layer)

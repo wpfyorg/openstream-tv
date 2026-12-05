@@ -14,6 +14,7 @@ import tv.own.owntv.providers.jiotvplus.JioTvPlusAdapter
 import tv.own.owntv.providers.tataplay.TataPlayAdapter
 import tv.own.owntv.providers.airtel.AirtelXstreamAdapter
 import tv.own.owntv.providers.fastway.FastwayAdapter
+import tv.own.owntv.providers.iptvorg.IptvOrgAdapter
 import tv.own.owntv.providers.playbox.PlayboxTvAdapter
 import tv.own.owntv.providers.vzy.VzyAdapter
 
@@ -42,12 +43,12 @@ class ProviderAdapterModuleTest {
 
         val adapters = koin.getAll<ProviderAdapter>()
 
-        assertEquals(7, adapters.size)
+        assertEquals(8, adapters.size)
         assertEquals(
             ProviderId.entries.toSet(),
             adapters.map { it.provider }.toSet(),
         )
-        assertEquals(7, adapters.map { it.provider }.distinct().size)
+        assertEquals(8, adapters.map { it.provider }.distinct().size)
         assertTrue(adapters.all { it.provider.loginCapabilities.methods.isNotEmpty() })
     }
 
@@ -71,6 +72,7 @@ class ProviderAdapterModuleTest {
         assertTrue(koin.get<ProviderAdapter>(named(ProviderId.FASTWAY)) is FastwayAdapter)
         assertTrue(koin.get<ProviderAdapter>(named(ProviderId.PLAYBOX_TV)) is PlayboxTvAdapter)
         assertTrue(koin.get<ProviderAdapter>(named(ProviderId.VZY)) is VzyAdapter)
+        assertTrue(koin.get<ProviderAdapter>(named(ProviderId.IPTV_ORG)) is IptvOrgAdapter)
         assertSame(jioTv, koin.get<ProviderAdapter>(named(ProviderId.JIOTV)))
         assertSame(jioTvPlus, koin.get<ProviderAdapter>(named(ProviderId.JIOTV_PLUS)))
         assertSame(tataPlay, koin.get<ProviderAdapter>(named(ProviderId.TATA_PLAY)))

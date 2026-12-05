@@ -4,11 +4,37 @@
   (see android/README.md for provenance); the app module carries only the identity and
   scaffold strings OpenStream adds on top of it. ost_app_name deliberately has no per-locale
   variants: the launcher label must read "OpenStream TV" in every locale, while core's
-  translated app_name continues to serve the screens that still use it.
+  translated strings continue to serve the screens they own.
 -->
 <resources>
+    <string name="ost_accent_openstream_red">OpenStream red</string>
     <string name="ost_app_name">OpenStream TV</string>
     <string name="ost_no_provider_title">No provider configured</string>
     <string name="ost_no_provider_body">This is the native OpenStream TV app. It is up and running, but no TV provider is set up in this build yet — provider sign-in, channels and playback arrive in an upcoming release.</string>
     <string name="ost_no_provider_exit">Exit</string>
+
+    <!-- Branding copy for the icon/logo settings surfaces. App-owned like ost_app_name, so it reads
+         OpenStream TV in every locale instead of the core library's translated upstream text. -->
+    <string name="ost_brand_icon_restart_title">Restart OpenStream TV?</string>
+    <string name="ost_brand_icon_restart_message">You chose a new icon and logo. They take effect after OpenStream TV restarts.</string>
+    <string name="ost_brand_icon_summary">Color of the OpenStream TV icon and logo</string>
+    <string name="ost_brand_help_app_icon">The OpenStream TV icon on your TV’s home screen. The launcher may take a moment to show the change.</string>
+
+    <!-- OwnTV is the upstream GPLv3 app layer this native app is derived from. Keep the credit
+         visible in More › About; the repository row must point at OpenStream TV, not upstream. -->
+    <string name="ost_about_own_tv_credit">App layer based on OwnTV (GPLv3) by @ahXN00 and contributors.</string>
+
+    <!-- Signed in-app update failures. The UI reuses OwnTV's existing update dialog and labels;
+         these only explain why installation was refused. -->
+    <string name="ost_update_download_too_large">This release is larger than the supported update download limit.</string>
+    <string name="ost_update_no_native_release">No signed native Android release is published yet. You are running the newest available build.</string>
+    <string name="ost_update_installing">Waiting for Android to confirm the install…</string>
+    <string name="ost_update_install_debug_build">This is a test build, so it will not install a signed release over itself. Install the signed release from GitHub once, then updates can be offered.</string>
+    <string name="ost_update_install_debuggable">This installed build is debuggable, so Android will not replace it with a signed release.</string>
+    <string name="ost_update_install_incompatible_sdk">This release needs a newer version of Android than this device runs.</string>
+    <string name="ost_update_install_wrong_package">The downloaded file is not the OpenStream TV app.</string>
+    <string name="ost_update_install_not_newer">The downloaded release is not newer than this installed build.</string>
+    <string name="ost_update_install_wrong_version">The downloaded APK does not match the release version it was published under.</string>
+    <string name="ost_update_install_signer_mismatch">The downloaded APK is signed with a different key than this installed app, so Android will not accept it as an update.</string>
+    <string name="ost_update_install_unverifiable">The downloaded APK could not be verified, so it was not installed.</string>
 </resources>
