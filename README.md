@@ -1,8 +1,12 @@
 # 🚀 OpenStream TV
 
-A single Rust binary that turns your provider subscription into live TV, catch-up, an EPG and an IPTV playlist — with a web player, a channel guide and a settings panel served from the same process. No database, no runtime to install, no second box.
+OpenStream TV is a native IPTV app for Android TV and phones, built on the GPLv3 [OwnTV](https://github.com/ahXN00/OwnTV) player and interface. Sign in to your providers, switch the active provider, and browse the channel guide and watch directly in the app.
 
-Run it on a laptop, a Raspberry Pi, a NAS or an OpenWrt router, open `http://localhost:5001`, sign in to your provider, and watch from any screen on your network or through an IPTV app you already own.
+See the [Android installation guide](docs/installations-android-app/index.md) and the [Android build and attribution notes](android/README.md).
+
+## Legacy server
+
+The Rust server, web interface and playlist export documentation below remain available for existing deployments. The Android app runs independently and replaces the bundled-server Android companion.
 
 ---
 
@@ -53,7 +57,7 @@ Run it on a laptop, a Raspberry Pi, a NAS or an OpenWrt router, open `http://loc
 | **OpenWrt** | package in `openwrt/openstream` | procd service, `/etc/openstream` data dir |
 | **Docker** | released container image (or a Compose file) | mount a data volume for credentials |
 | **Android (Termux)** | one-line installer | arm64 builds |
-| **Android TV / phone** | app in `android/` | talks to a server you host |
+| **Android TV / phone** | [native app](docs/installations-android-app/index.md) | provider sign-in and playback on-device |
 
 ---
 

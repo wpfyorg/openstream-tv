@@ -1,18 +1,21 @@
 # OpenStream TV — native Android app
 
-This directory holds OpenStream TV's native Android application: a Kotlin / Jetpack Compose
-(for TV) foundation imported from OwnTV and re-pointed at OpenStream TV's identity. It
-replaces the earlier Java "bundled Rust server" companion app; the standalone server
-distribution itself is unchanged and lives in the repository root (it is retired in PR 5).
+OpenStream TV is a standalone Kotlin and Jetpack Compose app for Android TV and phones.
+Sign in, select an active provider, browse Live and Guide, and watch inside the app.
+The earlier bundled-server Android companion is retired.
 
-## Status (PR 1)
+## Architecture
 
-The app builds, installs and launches as `org.wpfy.openstreamtv` with a real native UI and
-working D-pad focus. It is a scaffold: **no TV provider can be configured yet**, so a fresh
-install opens a truthful "No provider configured" screen instead of a fake sign-in or
-playback. Provider adapters (JioTV, JioTV+, Fastway, Airtel Xstream, Tata Play, PlayboxTV,
-VZY), the catalog/EPG connection and Media3 playback land in PRs 2–4 on top of the hooks
-kept here.
+We port provider auth, session refresh, catalogue and stream resolution to Kotlin. OwnTV's
+Compose screens and Android lifecycle use those adapters directly, keeping session storage,
+channel selection and playback in the same process. This also lets the Android build share
+one Media3 playback path without distributing a Rust executable or adding a JNI API.
+
+Provider sessions are stored on-device. The selected provider drives the channels and guide
+shown by OwnTV. Media3 handles HLS, DASH and supported Widevine or ClearKey streams, with
+provider headers scoped to their intended network requests. JioTV, JioTV+, Fastway, VZY and
+IPTV-org have native live playback adapters. Airtel Xstream, Tata Play and PlayboxTV currently
+have sign-in and catalogue support; their native stream resolution is pending.
 
 ## Provenance
 
@@ -57,10 +60,8 @@ designer @m3th0d93 (OwnTV issue #227); the core-derived GPLv3 app layer and its 
 unchanged. The OpenStream TV name and identity are this repository's own; no upstream trademark
 rights are claimed.
 
-The imported foundation still compiles upstream's optional service integrations, even though
-PR 1 reaches none of them: TMDB metadata, OpenSubtitles, and the Weblate translation
-catalogue remain the work of those projects and are credited there. OpenStream TV claims no
-ownership of them.
+The imported foundation also includes upstream's optional TMDB metadata and OpenSubtitles
+integrations and its Weblate translation catalogue. Those projects are credited upstream.
 
 Licensing: the app layer is GPLv3, like upstream (`LICENSE` here is OwnTV's GPLv3 text,
 unmodified). The rest of this repository keeps its own root license.
