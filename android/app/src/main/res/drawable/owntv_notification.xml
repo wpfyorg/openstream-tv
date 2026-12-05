@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenStream TV ring for the status bar, traced from design/logo/openstream-mark.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <group android:translateX="5" android:translateY="5" android:scaleX="0.9" android:scaleY="0.9">
+        <path
+            android:pathData="M23.781 27.678C32.324 17.496 46.324 13.745 58.813 18.291C71.303 22.837 79.616 34.709 79.616 48C79.616 61.291 71.303 73.163 58.813 77.709C46.324 82.255 32.324 78.504 23.781 68.322"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="12.768"
+            android:strokeLineCap="round" />
+        <path android:pathData="M16.384 35.232A12.768 12.768 0 1 0 16.384 60.768A12.768 12.768 0 1 0 16.384 35.232Z" android:fillColor="#FFFFFF" />
+    </group>
+</vector>

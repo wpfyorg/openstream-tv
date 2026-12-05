@@ -42,7 +42,7 @@ import java.io.File
 fun BackgroundImageChooserDialog(
     hasImage: Boolean,
     onPickLocal: () -> Unit,
-    onPickRemote: () -> Unit,
+    onPickRemote: (() -> Unit)?,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -59,7 +59,7 @@ fun BackgroundImageChooserDialog(
             title = stringResource(R.string.setup_from_device), onClick = onPickLocal, modifier = Modifier.focusRequester(first),
             leading = { tv.own.owntv.ui.stage.StagePopupIcon(OwnTVIcon.FOLDER) },
         )
-        tv.own.owntv.ui.stage.StagePopupOption(
+        if (onPickRemote != null) tv.own.owntv.ui.stage.StagePopupOption(
             title = stringResource(R.string.setup_from_phone), onClick = onPickRemote,
             leading = { tv.own.owntv.ui.stage.StagePopupIcon(OwnTVIcon.PHONE) },
         )

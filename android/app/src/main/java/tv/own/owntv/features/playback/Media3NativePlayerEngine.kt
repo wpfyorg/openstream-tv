@@ -76,6 +76,26 @@ internal class Media3NativePlayerEngine(
     private val aspectRatio = VideoAspectRatioTracker()
     val videoAspectRatio: StateFlow<Float?> = aspectRatio.ratio
 
+    private val _volume = MutableStateFlow(100)
+    val volume: StateFlow<Int> = _volume.asStateFlow()
+    private var volumeBeforeMute = 100
+
+    /** Player-local gain only; system stream volume is deliberately untouched. */
+    fun adjustVolume(delta: Int) {
+        setVolume((_volume.value + delta).coerceIn(0, 100))
+    }
+
+    fun toggleMute() {
+        setVolume(if (_volume.value > 0) 0 else volumeBeforeMute.coerceAtLeast(1))
+    }
+
+    private fun setVolume(value: Int) {
+        if (released) return
+        if (value > 0) volumeBeforeMute = value
+        _volume.value = value
+        player.volume = value / 100f
+    }
+
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
     private var released = false
     private var positionJob: Job? = null

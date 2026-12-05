@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -52,6 +53,9 @@ import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.categorylock.sealedCategoryKeys
 import tv.own.owntv.core.sync.LibraryLoading
 import tv.own.owntv.player.HeroPreviewEngine
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.sync.ProviderProjection
+import tv.own.owntv.providers.sync.isProviderChannelVisible
 
 @Immutable
 data class HomeHeroMetadata(
@@ -146,6 +150,8 @@ class HomeViewModel(
     private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
     private val customize: CustomizationStore,
     private val libraryLoading: LibraryLoading,
+    private val providerSessions: ProviderSessionManager,
+    private val providerProjection: ProviderProjection,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -192,6 +198,22 @@ class HomeViewModel(
         viewModelScope.launch {
             customize.sealedCategoryKeys(settings.activeProfileId).drop(1).collect { reloadRequests.emit(null) }
         }
+        // Provider sign-out and switches change which provider:// rows are visible, and a finished
+        // projection changes the rows themselves. Both refresh through the same conflated request so
+        // Home never keeps showing a signed-out provider's Continue/rails.
+        viewModelScope.launch {
+            providerSessions.state
+                .map { it.activeProvider }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { reloadRequests.emit(null) }
+        }
+        viewModelScope.launch {
+            providerProjection.publication
+                .drop(1)
+                .distinctUntilChanged()
+                .collect { reloadRequests.emit(null) }
+        }
     }
 
     // --- The single most-recent resumable item, for the shared top-bar Continue chip. ---
@@ -200,11 +222,17 @@ class HomeViewModel(
         .flatMapLatest { pid ->
             if (pid < 0) flowOf(null)
             // The section's customizations ride along so a rename in Customize retitles the chip at once.
-            else combine(historyDao.observeMostRecent(pid), customize.sealedCategoryKeys(flowOf(pid))) { h, _ -> h }
-                .flatMapLatest { h ->
+            else combine(
+                historyDao.observeMostRecent(pid),
+                customize.sealedCategoryKeys(flowOf(pid)),
+                providerSessions.state.map { it.activeProvider }.distinctUntilChanged(),
+            ) { h, _, activeProvider -> h to activeProvider }
+                .flatMapLatest { (h, activeProvider) ->
                     if (h == null) return@flatMapLatest flowOf(null)
                     val section = if (h.mediaType == MediaType.EPISODE) MediaType.SERIES else h.mediaType
-                    customize.observe(pid, section).map { cust -> resolveContinue(pid, h, cust) }
+                    customize.observe(pid, section).map { cust ->
+                        resolveContinue(pid, h, cust, activeProvider)
+                    }
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -213,6 +241,7 @@ class HomeViewModel(
         pid: Long,
         h: tv.own.owntv.core.database.entity.WatchHistoryEntity,
         cust: SectionCustomizations,
+        activeProvider: tv.own.owntv.providers.ProviderId?,
     ): ContinueTarget? = when (h.mediaType) {
         MediaType.MOVIE -> movieDao.getById(h.itemId)?.let { m ->
             if (!AdultCategoryClassifier.allows(pid, m.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, m.categoryId)) return@let null
@@ -228,6 +257,8 @@ class HomeViewModel(
         }
         MediaType.LIVE -> channelDao.getById(h.itemId)?.let { c ->
             if (!AdultCategoryClassifier.allows(pid, c.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, c.categoryId)) return@let null
+            val sourceUrl = sourceDao.getById(c.sourceId)?.url
+            if (!isProviderChannelVisible(c.streamUrl, sourceUrl, activeProvider)) return@let null
             ContinueTarget(ContinueKind.LIVE, cust.displayName(c), ContinueAction.LAST_CHANNEL, channelId = c.id)
         }
         else -> null
@@ -409,7 +440,21 @@ class HomeViewModel(
      */
     private suspend fun loadHomeData(profileId: Long) {
         val previous = _uiState.value
+        val activeProvider = providerSessions.state.value.activeProvider
         val data = feed.load(profileId)
+        // Core's feed reads every active source id, including a signed-out provider's retained rows.
+        // Keep the retained rows (re-login restores favourites/history) but never surface them here.
+        val sourceUrls = withContext(Dispatchers.IO) {
+            sourceDao.getAllOnce().associate { it.id to it.url }
+        }
+        fun channelVisible(channel: ChannelEntity): Boolean = isProviderChannelVisible(
+            streamUrl = channel.streamUrl,
+            sourceUrl = sourceUrls[channel.sourceId],
+            activeProvider = activeProvider,
+        )
+        val heroItems = data.heroItems.filter { hero ->
+            hero !is HeroItem.LiveHero || channelVisible(hero.channel)
+        }
         _uiState.value = HomeUiState(
             trendingItems = data.trendingItems,
             activeTrendingIndex = previous.activeTrendingIndex
@@ -417,18 +462,18 @@ class HomeViewModel(
             trendingPreferredLanguage = data.trendingPreferredLanguage,
             trendingSeasonCounts = data.trendingSeasonCounts,
             trendingExtras = previous.trendingExtras.filterKeys { key -> data.trendingItems.any { it.stableKey == key } },
-            heroItems = data.heroItems,
+            heroItems = heroItems,
             activeHeroIndex = 0,
             continueMovies = data.continueMovies,
             continueSeries = data.continueSeries,
-            heroMetadata = previous.heroMetadata.filterKeys { key -> data.heroItems.any { it.homeKey == key } },
-            recentLive = data.recentLive,
-            favoriteLive = data.favoriteLive,
+            heroMetadata = previous.heroMetadata.filterKeys { key -> heroItems.any { it.homeKey == key } },
+            recentLive = data.recentLive.filter(::channelVisible),
+            favoriteLive = data.favoriteLive.filter(::channelVisible),
             favoriteMovies = data.favoriteMovies,
             favoriteSeries = data.favoriteSeries,
             config = data.config,
-            recentGuide = data.recentGuide,
-            favoriteGuide = data.favoriteGuide,
+            recentGuide = data.recentGuide.copy(channels = data.recentGuide.channels.filter(::channelVisible)),
+            favoriteGuide = data.favoriteGuide.copy(channels = data.favoriteGuide.channels.filter(::channelVisible)),
             isLoading = false,
         )
         tv.own.owntv.core.util.Perf.stamp("home-data")

@@ -63,7 +63,7 @@ import tv.own.owntv.BuildConfig
 import tv.own.owntv.R
 import tv.own.owntv.core.i18n.SupportedLocales
 import tv.own.owntv.core.model.MediaType
-import tv.own.owntv.core.update.UpdateManager
+import tv.own.owntv.features.update.AppUpdateManager
 import tv.own.owntv.features.downloads.recordingWhen
 import tv.own.owntv.features.home.ChannelPlate
 import tv.own.owntv.features.home.OnNowCard
@@ -75,10 +75,8 @@ import tv.own.owntv.features.shell.components.playbackDisplayName
 import tv.own.owntv.features.update.UpdateDialog
 import tv.own.owntv.player.PlaybackErrorLog
 import tv.own.owntv.player.displayText
-import tv.own.owntv.ui.components.BrandMark
+import tv.own.owntv.ui.components.BrandLockup
 import tv.own.owntv.ui.components.MoveOrderOverlay
-import tv.own.owntv.ui.components.Wordmark
-import tv.own.owntv.ui.components.rememberAppliedIcon
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
 import tv.own.owntv.ui.components.displayText
@@ -210,7 +208,7 @@ private data class SettingsGroupCard(val icon: OwnTVIcon, val nameRes: Int, val 
 private val SettingsCards = listOf(
     SettingsGroupCard(OwnTVIcon.SPARKLE, R.string.settings_group_quick, R.string.settings_group_summary_quick, null),
     SettingsGroupCard(OwnTVIcon.PERSON, R.string.settings_group_profile, R.string.settings_card_profile, 3),
-    SettingsGroupCard(OwnTVIcon.LIST, R.string.settings_group_sources, R.string.settings_card_sources, 8),
+    SettingsGroupCard(OwnTVIcon.LIST, R.string.settings_group_providers, R.string.settings_group_summary_providers, 8),
     SettingsGroupCard(OwnTVIcon.PALETTE, R.string.settings_group_appearance, R.string.settings_card_appearance, 9),
     SettingsGroupCard(OwnTVIcon.GRID, R.string.settings_group_layout, R.string.settings_card_layout, 10),
     SettingsGroupCard(OwnTVIcon.MOVIES, R.string.settings_group_content_metadata, R.string.settings_card_content, 3),
@@ -629,7 +627,7 @@ internal fun ErrorLogPage(setEntry: (() -> Boolean) -> Unit, onCountChanged: () 
 @Composable
 internal fun AboutPage(vm: MoreCountsViewModel, entry: FocusRequester, onOpenLanguage: () -> Unit) {
     val context = LocalContext.current
-    val manager: UpdateManager = koinInject()
+    val manager: AppUpdateManager = koinInject()
     val updateState by manager.state.collectAsStateWithLifecycle()
     val checkedAt by vm.lastUpdateCheckAt.collectAsStateWithLifecycle()
     var showUpdate by remember { mutableStateOf(false) }
@@ -641,16 +639,15 @@ internal fun AboutPage(vm: MoreCountsViewModel, entry: FocusRequester, onOpenLan
 
     Column(Modifier.fillMaxSize().focusGroup()) {
         Row(horizontalArrangement = Arrangement.spacedBy(40.mpx), verticalAlignment = Alignment.CenterVertically) {
-            // The app's own icon (150) and the wordmark (300).
-            BrandMark(rememberAppliedIcon(), 150.mpx)
+            // The supplied horizontal lockup: the ring is the o of openstream, so mark and wordmark are one drawing.
+            BrandLockup(markSize = 140)
             Column {
-                Wordmark(300.mpx)
-                Row(Modifier.padding(top = 16.mpx), horizontalArrangement = Arrangement.spacedBy(14.mpx), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.mpx)) {
                     Text(stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME), style = stageText(22, 700), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // Only what a real check said: no tag before one has run.
                     val tag = when (updateState) {
-                        UpdateManager.State.UpToDate -> stringResource(R.string.more_about_up_to_date)
-                        is UpdateManager.State.Available -> stringResource(R.string.update_available)
+                        AppUpdateManager.State.UpToDate -> stringResource(R.string.more_about_up_to_date)
+                        is AppUpdateManager.State.Available -> stringResource(R.string.update_available)
                         else -> null
                     }
                     tag?.let {
@@ -670,8 +667,10 @@ internal fun AboutPage(vm: MoreCountsViewModel, entry: FocusRequester, onOpenLan
         }
         Text(stringResource(R.string.more_about_description), style = stageText(18, 500).copy(lineHeight = 29.mpxSp), color = stageTone(Color(0xFFD3DCD8), StageColors.Body),
             modifier = Modifier.padding(top = 26.mpx).widthIn(max = 860.mpx))
+        Text(stringResource(R.string.ost_about_own_tv_credit), style = stageText(15.5f, 500), color = StageColors.Dim,
+            modifier = Modifier.padding(top = 8.mpx).widthIn(max = 860.mpx))
         Text(stringResource(R.string.settings_contributions), style = stageText(16, 500), color = StageColors.Dim,
-            modifier = Modifier.padding(top = 10.mpx, bottom = 24.mpx).widthIn(max = 860.mpx))
+            modifier = Modifier.padding(top = 8.mpx, bottom = 24.mpx).widthIn(max = 860.mpx))
         StageTile(Modifier.width(640.mpx)) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.mpx), verticalAlignment = Alignment.CenterVertically) {
                 Image(

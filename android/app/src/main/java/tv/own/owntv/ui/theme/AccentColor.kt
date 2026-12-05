@@ -15,14 +15,23 @@ import tv.own.owntv.core.theme.roles
  */
 val AccentColor.labelRes: Int
     @StringRes get() = when (this) {
-        AccentColor.TEAL -> R.string.settings_accent_teal
+        // The pinned core enum has no red. Keep its persisted TEAL slot for compatibility,
+        // but present and resolve it as the OpenStream brand seed in this app.
+        AccentColor.TEAL -> R.string.ost_accent_openstream_red
         AccentColor.BLUE -> R.string.settings_accent_blue
         AccentColor.VIOLET -> R.string.settings_accent_violet
         AccentColor.GREEN -> R.string.settings_accent_green
         AccentColor.AMBER -> R.string.settings_accent_amber
     }
 
-fun AccentColor.primary(isDark: Boolean) = Color(roles(isDark).primary)
-fun AccentColor.onPrimary(isDark: Boolean) = Color(roles(isDark).onPrimary)
-fun AccentColor.primaryContainer(isDark: Boolean) = Color(roles(isDark).primaryContainer)
-fun AccentColor.onPrimaryContainer(isDark: Boolean) = Color(roles(isDark).onPrimaryContainer)
+private fun AccentColor.appRoles(isDark: Boolean) =
+    if (this == AccentColor.TEAL) {
+        tv.own.owntv.core.theme.accentRolesFromSeed(0xFFFF4438L, isDark)
+    } else {
+        roles(isDark)
+    }
+
+fun AccentColor.primary(isDark: Boolean) = Color(appRoles(isDark).primary)
+fun AccentColor.onPrimary(isDark: Boolean) = Color(appRoles(isDark).onPrimary)
+fun AccentColor.primaryContainer(isDark: Boolean) = Color(appRoles(isDark).primaryContainer)
+fun AccentColor.onPrimaryContainer(isDark: Boolean) = Color(appRoles(isDark).onPrimaryContainer)

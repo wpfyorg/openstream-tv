@@ -111,9 +111,9 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         tv.own.owntv.core.CoreBuildInfo.devTools = BuildConfig.DEV_TOOLS
         tv.own.owntv.core.CoreBuildInfo.debug = BuildConfig.DEBUG
         tv.own.owntv.core.CoreBuildInfo.diagnosticBuild = BuildConfig.DIAGNOSTIC_BUILD
-        // PR 1 has no self-update target. Core defaults to upstream's repository; clearing it keeps
-        // every update check pointed at nothing while the scaffold has no release channel and the
-        // shell's updater is unreachable.
+        // Keep core's generic updater disabled: it accepts any release APK (including the retired
+        // companion and OpenWrt packages). The app-owned updater reads this repository's native
+        // release assets directly, so this diagnostic value stays empty on purpose.
         tv.own.owntv.core.CoreBuildInfo.releaseRepo = ""
         // Media3's own logging is raw: pinned 1.11.1 defaults to LOG_LEVEL_ALL with stack traces on,
         // and even stack-trace-free output still appends Throwable.getMessage(), so a malformed
@@ -151,6 +151,12 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
             )
         }
         Perf.stamp("koin-started")
+        // Mirrors whichever native provider session is active into the Room catalogue/guide tables
+        // the imported OwnTV screens read. Started here, not from a screen: the shell, the guide and
+        // the player must see provider data whether or not the old catalogue host ever composes.
+        runCatching {
+            GlobalContext.get().get<tv.own.owntv.providers.sync.ProviderRoomSync>().start()
+        }
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app
         // is next in the background, never while it is on screen.
         tv.own.owntv.core.brand.AppIconSwitcher.start(this, GlobalContext.get().get())

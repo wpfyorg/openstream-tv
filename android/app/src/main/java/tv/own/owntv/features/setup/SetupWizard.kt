@@ -69,7 +69,7 @@ import tv.own.owntv.ui.theme.mpx
 import tv.own.owntv.ui.theme.stageAccent
 import tv.own.owntv.ui.theme.stageText
 
-private enum class Step { WELCOME, DISPLAY_SIZE, DISCLAIMER, SETUP_CHOICE, SYNC_DEVICE, CREATE_PROFILE, ADD_CONTENT, ADD_SOURCE_REMOTE, ADD_SOURCE, IMPORTING, EXISTING, IMPORT_BACKUP_CHOOSER, IMPORT_BACKUP_REMOTE, IMPORT_BACKUP }
+private enum class Step { WELCOME, DISPLAY_SIZE, DISCLAIMER, SETUP_CHOICE, SYNC_DEVICE, CREATE_PROFILE, ADD_CONTENT, PROVIDERS, ADD_SOURCE_REMOTE, ADD_SOURCE, IMPORTING, EXISTING, IMPORT_BACKUP_CHOOSER, IMPORT_BACKUP_REMOTE, IMPORT_BACKUP }
 
 /**
  * Onboarding for one profile. [firstRun] shows language/welcome/disclaimer; otherwise it
@@ -115,7 +115,7 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
             Step.DISCLAIMER -> WizardFrame(
                 step = WizardStep.DISPLAY,
                 title = stringResource(R.string.setup_before_you_start),
-                sub = stringResource(R.string.setup_disclaimer),
+                sub = stringResource(R.string.ost_setup_disclaimer),
                 back = WizardAction(stringResource(R.string.common_back), { step = Step.DISPLAY_SIZE }),
                 next = WizardAction(stringResource(R.string.setup_i_understand), { step = Step.SETUP_CHOICE }, rememberFirstFocus()),
             )
@@ -131,12 +131,11 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
                     next = null,
                 ) {
                     WizardCards(
+                        // Provider sign-in and the playlist/linking paths below carry this profile's
+                        // content; backup restore and LAN device sync are upstream flows this build
+                        // keeps unreachable (no export material, no LAN listener).
                         listOf(
                             WizardCard(OwnTVIcon.PERSON, stringResource(R.string.setup_new_profile), stringResource(R.string.setup_create_profile_add_sources)) { step = Step.CREATE_PROFILE },
-                            WizardCard(OwnTVIcon.DOWNLOADS, stringResource(R.string.setup_restore_a_backup), stringResource(R.string.setup_restore_card_line)) {
-                                backupOrigin = Step.SETUP_CHOICE; step = Step.IMPORT_BACKUP_CHOOSER
-                            },
-                            WizardCard(OwnTVIcon.PHONE, stringResource(R.string.setup_sync_device), stringResource(R.string.setup_sync_device_description)) { step = Step.SYNC_DEVICE },
                         ),
                         first,
                     )
@@ -155,12 +154,20 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
             )
             Step.ADD_CONTENT -> AddContentStep(
                 hasExisting = existing.isNotEmpty(),
-                onPhone = { step = Step.ADD_SOURCE_REMOTE },
-                onType = { step = Step.ADD_SOURCE },
+                onProviders = { step = Step.PROVIDERS },
                 onExisting = { step = Step.EXISTING },
-                onImport = { backupOrigin = Step.ADD_CONTENT; step = Step.IMPORT_BACKUP_CHOOSER },
                 onSkip = { vm.finish(onDone) },
             )
+            // Content for this profile is a native provider session: the same Provider Manager the
+            // in-app source flow opens, with its own controls and dialogs. As soon as one provider
+            // is active its catalogue is projected into Room for this profile, so onboarding can
+            // finish and the shell picks the channels up as they land.
+            Step.PROVIDERS -> ProviderSetupStep(
+                onBack = { step = Step.ADD_CONTENT },
+                onConnected = { vm.finish(onDone) },
+            )
+            // Upstream's manual add-source paths stay compiled but unreachable from this wizard;
+            // ADD_SOURCE/ADD_SOURCE_REMOTE/IMPORT_BACKUP* are entered from no card above.
             Step.ADD_SOURCE_REMOTE -> RemoteSetupScreen(
                 state = vm.remoteState.collectAsStateWithLifecycle().value,
                 payloads = vm.remotePayloads,
@@ -440,7 +447,7 @@ private fun AppIconSwatches(icons: List<AppIcon>, chosen: AppIcon) {
                     .size(34.mpx)
                     .then(if (icon == chosen) Modifier.border(2.mpx, a.accent, RoundedCornerShape(9.mpx)) else Modifier),
                 contentAlignment = Alignment.Center,
-            ) { BrandMark(icon, 30.mpx, followAccent = false) }
+            ) { BrandMark(icon, 30.mpx, onIconBackground = true) }
         }
         if (icons.size > shown.size) {
             Text("+" + localizedInteger(icons.size - shown.size, grouping = false), style = stageText(17, 700), color = StageColors.Muted)
@@ -535,12 +542,12 @@ private fun AvatarStrip(ids: List<Int>, chosen: Int) {
 
 /** Add a playlist: From your phone, Type it here, Import (and Existing when another profile has some). */
 @Composable
-private fun AddContentStep(hasExisting: Boolean, onPhone: () -> Unit, onType: () -> Unit, onExisting: () -> Unit, onImport: () -> Unit, onSkip: () -> Unit) {
+private fun AddContentStep(hasExisting: Boolean, onProviders: () -> Unit, onExisting: () -> Unit, onSkip: () -> Unit) {
     val first = rememberFirstFocus()
     WizardFrame(
         step = WizardStep.PLAYLIST,
-        title = stringResource(R.string.setup_add_playlist),
-        sub = stringResource(R.string.setup_add_playlist_description),
+        title = stringResource(R.string.ost_setup_add_provider_title),
+        sub = stringResource(R.string.ost_setup_add_provider_description),
         back = WizardAction(stringResource(R.string.setup_skip_for_now), onSkip),
         next = null,
         // Back on the remote does not skip: this step had no Back before, and skipping is a choice.
@@ -548,14 +555,33 @@ private fun AddContentStep(hasExisting: Boolean, onPhone: () -> Unit, onType: ()
     ) {
         WizardCards(
             listOfNotNull(
-                WizardCard(OwnTVIcon.PHONE, stringResource(R.string.setup_from_phone), stringResource(R.string.setup_phone_card_line), onPhone),
-                WizardCard(OwnTVIcon.PENCIL, stringResource(R.string.settings_add_type_here), stringResource(R.string.settings_line_add_type_here), onType),
+                // The only content this build can add: a native provider session. Its sign-in
+                // surface is the same Provider Manager the in-app playlist/source flow opens.
+                WizardCard(OwnTVIcon.LIVE_TV, stringResource(R.string.ost_providers_title), stringResource(R.string.ost_providers_subtitle), onProviders),
                 if (hasExisting) WizardCard(OwnTVIcon.PLAYLIST, stringResource(R.string.setup_existing), stringResource(R.string.setup_use_other_profile_playlists), onExisting) else null,
-                WizardCard(OwnTVIcon.DOWNLOADS, stringResource(R.string.setup_import), stringResource(R.string.setup_restore_backup_file), onImport),
             ),
             first,
         )
     }
+}
+
+/**
+ * The provider step of onboarding: the native Provider Manager, embedded with its own controls,
+ * dialogs and TV/phone presentation. A newly active provider is projected into Room by the
+ * provider catalogue sync, so the wizard can hand over to the shell as soon as one connects.
+ */
+@Composable
+private fun ProviderSetupStep(onBack: () -> Unit, onConnected: () -> Unit) {
+    val manager = org.koin.compose.koinInject<tv.own.owntv.providers.ProviderSessionManager>()
+    val state by manager.state.collectAsStateWithLifecycle()
+    val initialRevision = remember { state.revision }
+    LaunchedEffect(state.activeProvider, state.revision, initialRevision) {
+        if (state.activeProvider != null && state.revision != initialRevision) onConnected()
+    }
+    tv.own.owntv.features.providers.ProviderManagerScreen(
+        onExit = onBack,
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 /** Existing playlists: one switch row per playlist another profile has, then Add N playlists. */

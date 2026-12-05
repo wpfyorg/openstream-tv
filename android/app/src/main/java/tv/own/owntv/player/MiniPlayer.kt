@@ -63,6 +63,8 @@ fun MiniPlayer(
     onCycleSize: () -> Unit = {},
     onCyclePosition: () -> Unit = {},
     onAudioMode: () -> Unit = {},
+    /** False while a provider tune owns the session: it has no audio-only mode. */
+    showAudioMode: Boolean = true,
     /** Focus target for "enter the mini player" (the rail's Now Playing item, long-press Back). */
     entryFocusRequester: FocusRequester? = null,
     /** Back while the mini player holds focus — the shell returns focus to wherever it came from. */
@@ -158,7 +160,7 @@ fun MiniPlayer(
                 !compact -> {
                     PillSeparator()
                     volumeTile()
-                    MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
+                    if (showAudioMode) MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
                     PillSeparator()
                     MiniBtn(OwnTVIcon.ZOOM, onClick = onCycleSize)
                     MiniBtn(OwnTVIcon.PIP, onClick = onCyclePosition)
@@ -168,7 +170,7 @@ fun MiniPlayer(
                 }
                 windowCluster -> {
                     PillSeparator()
-                    MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
+                    if (showAudioMode) MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
                     MiniBtn(OwnTVIcon.ZOOM, onClick = onCycleSize)
                     MiniBtn(OwnTVIcon.PIP, onClick = onCyclePosition)
                     MiniBtn(OwnTVIcon.MORE, active = true) { windowCluster = false }

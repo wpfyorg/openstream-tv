@@ -44,6 +44,12 @@ jobs:
         # debug unit-test tasks are named explicitly: the ABI flavors differ in packaged native
         # libs, not in testable source, and a break in either must fail this job.
         run: ./gradlew --no-daemon testStandardDebugUnitTest testX86_64DebugUnitTest assembleDebug
+      - name: Build the unsigned standard release APK (R8 and resource shrinking)
+        working-directory: android
+        # Release shrinks code and resources; a rule that only breaks under R8 must fail on the PR,
+        # not first on a stable tag's signed android-native job. There are no signing secrets here,
+        # so this deliberately produces an unsigned APK.
+        run: ./gradlew --no-daemon :app:assembleStandardRelease
       - name: Check the APKs are launchable native OpenStream builds
         shell: bash
         run: |
@@ -51,6 +57,7 @@ jobs:
           aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)"
           standard="android/app/build/outputs/apk/standard/debug/app-standard-debug.apk"
           emulator="android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk"
+          release="$(ls android/app/build/outputs/apk/standard/release/app-standard-release*.apk 2>/dev/null | head -n1)"
           for apk in "$standard" "$emulator"; do
             test -s "$apk"
             # Read the archive listing once: piping a large `unzip -Z1` into `grep -q` lets grep
@@ -75,9 +82,10 @@ jobs:
             if grep -q 'libopenstream_exec.so' <<<"$entries"; then
               echo "::error::$apk still contains libopenstream_exec.so"; exit 1
             fi
-            # Self-update stays inaccessible, including anything :core might merge back in.
-            if grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"; then
-              echo "::error::$apk declares REQUEST_INSTALL_PACKAGES"; exit 1
+            # Self-update uses Android's user-confirmed PackageInstaller flow. The permission must
+            # be declared for the signed GitHub release updater; the app never installs quietly.
+            if ! grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"; then
+              echo "::error::$apk does not declare REQUEST_INSTALL_PACKAGES"; exit 1
             fi
             # No browsable deep link can carry an outside intent into the app. VIEW actions
             # inside <queries> are package-visibility declarations, not intent filters.
@@ -96,6 +104,14 @@ jobs:
           grep -Fx 'lib/arm64-v8a/libmpv.so' <<<"$(unzip -Z1 "$standard")"
           # And a native engine must actually be in the APK (it is a native app, not a web shell).
           grep -Fx 'lib/x86_64/libmpv.so' <<<"$(unzip -Z1 "$emulator")"
+          # The shrunk release APK is a real app too. It is unsigned here (no CI signing secrets),
+          # so this checks the minified output's package identity and launchability rather than
+          # signatures, which the tag-gated android-native job verifies with apksigner.
+          test -s "$release"
+          release_badging="$("$aapt2" dump badging "$release")"
+          grep -q "^package: name='org.wpfy.openstreamtv'" <<<"$release_badging"
+          grep -q "application-label:'OpenStream TV'" <<<"$release_badging"
+          grep -q "launchable-activity" <<<"$release_badging"
       - uses: actions/upload-artifact@v4
         with:
           name: openstream-tv-android-debug-apks

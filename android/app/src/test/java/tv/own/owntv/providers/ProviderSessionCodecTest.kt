@@ -3,6 +3,7 @@ package tv.own.owntv.providers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderSessionCodecTest {
@@ -58,6 +59,25 @@ class ProviderSessionCodecTest {
         val second = ProviderSessionCodec.encode(snapshot)
         assertEquals(first, second)
         assertFalse(first.indexOf("jiotv") > first.indexOf("vzy"))
+    }
+
+    @Test
+    fun `an accountless iptv-org guest session round trips`() {
+        val session = ProviderSession(
+            provider = ProviderId.IPTV_ORG,
+            credentials = ProviderCredentials.empty(),
+            issuedAtEpochMillis = 1_000,
+        )
+        val snapshot = ProviderSessionSnapshot(
+            activeProvider = ProviderId.IPTV_ORG,
+            sessions = mapOf(ProviderId.IPTV_ORG to session),
+        )
+
+        val decoded = ProviderSessionCodec.decode(ProviderSessionCodec.encode(snapshot))
+
+        assertEquals(snapshot, decoded)
+        assertTrue(decoded.sessions.getValue(ProviderId.IPTV_ORG).credentials.isEmpty)
+        assertNull(decoded.sessions.getValue(ProviderId.IPTV_ORG).expiresAtEpochMillis)
     }
 
     @Test

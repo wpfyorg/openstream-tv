@@ -10,7 +10,7 @@ import tv.own.owntv.features.settings.VideoGroup
 internal enum class SettingsGroup(val titleRes: Int, val video: VideoGroup? = null) {
     QUICK(R.string.settings_group_quick),
     PROFILE(R.string.settings_group_profile),
-    SOURCES(R.string.settings_group_sources),
+    SOURCES(R.string.settings_group_providers),
     APPEARANCE(R.string.settings_group_appearance),
     LAYOUT(R.string.settings_group_layout),
     CONTENT(R.string.settings_group_content_metadata),

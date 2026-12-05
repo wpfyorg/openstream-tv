@@ -80,8 +80,11 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val defaultPortalName = stringResource(R.string.setup_default_portal)
 
     var showAdd by remember { mutableStateOf(false) }
-    // Within "Add source": null = the Remote|Manual chooser, else the chosen path.
+    // Within "Add source": null = the provider chooser, else the chosen path.
     var addMode by remember { mutableStateOf<AddMode?>(null) }
+    // The native Provider Manager, opened from the add-source chooser: sign-in, provider switch and
+    // sign-out with its own controls and dialogs. It is the only way a playlist can be added here.
+    var showProviders by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SourceEntity?>(null) }
     // Within "Edit source": the Remote page that edits it from a browser on another device.
     var editRemote by remember { mutableStateOf(false) }
@@ -147,6 +150,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     BackHandler {
         when {
+            showProviders -> { showProviders = false }
             showAdd -> { showAdd = false; addMode = null; vm.stopRemoteListener(); vm.cancelImport() }
             editingSource != null && editRemote -> { vm.stopRemoteListener(); editRemote = false }
             editingSource != null -> { editingSource = null; vm.consumeRemotePayload() }
@@ -155,7 +159,12 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (editingSource != null && editRemote) {
+        if (showProviders) {
+            tv.own.owntv.features.providers.ProviderManagerScreen(
+                onExit = { showProviders = false },
+                modifier = Modifier,
+            )
+        } else if (editingSource != null && editRemote) {
             val src = editingSource!!
             RemoteSetupScreen(
                 state = vm.remoteState.collectAsStateWithLifecycle().value,
@@ -200,7 +209,8 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 },
                 remotePayload = vm.remotePayload,
                 onRemotePayloadConsumed = { vm.consumeRemotePayload() },
-                onEditFromPhone = { editRemote = true },
+                // LAN-assisted URL editing is unavailable in the standalone native app.
+                onEditFromPhone = null,
                 onBack = { editingSource = null; vm.consumeRemotePayload() },
                 modifier = Modifier,
             )
@@ -208,8 +218,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             when (val s = importState) {
                 SettingsViewModel.ImportState.Idle -> when (addMode) {
                     null -> AddSourceChooserScreen(
-                        onRemote = { addMode = AddMode.REMOTE },
-                        onManual = { addMode = AddMode.MANUAL },
+                        onProviders = { showProviders = true },
                         onBack = { showAdd = false },
                         modifier = Modifier,
                     )

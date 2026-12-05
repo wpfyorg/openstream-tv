@@ -5,6 +5,12 @@
 -->
 <resources>
     <string name="ost_providers_title">Providers</string>
+    <string name="settings_group_providers">Providers &amp; guide</string>
+    <string name="settings_group_summary_providers">Signed-in providers, their channels and guide data</string>
+    <string name="ost_provider_picker_subtitle">Choose an active signed-in provider.</string>
+    <string name="ost_setup_add_provider_title">Add a provider</string>
+    <string name="ost_setup_add_provider_description">Sign in to a TV provider to add its channels and programmes.</string>
+    <string name="ost_setup_disclaimer">OpenStream TV connects to providers using your account. Provider availability and channel access depend on your signed-in provider account.</string>
     <string name="ost_providers_subtitle">Sign in to a provider or switch between your signed-in accounts.</string>
     <string name="ost_providers_subtitle_phone">Sign in or switch providers.</string>
     <string name="ost_providers_restore_failed">Saved provider sessions could not be read on this device. You can sign in again; nothing else was affected.</string>
@@ -17,6 +23,7 @@
     <string name="ost_provider_tata_play">Tata Play</string>
     <string name="ost_provider_playbox_tv">PlayBox TV</string>
     <string name="ost_provider_vzy">VZY</string>
+    <string name="ost_provider_iptv_org">iptv-org</string>
 
     <string name="ost_providers_not_available">Not available in this build</string>
     <string name="ost_providers_method_otp">One-time code</string>

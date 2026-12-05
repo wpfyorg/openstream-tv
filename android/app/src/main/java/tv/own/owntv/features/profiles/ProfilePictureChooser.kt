@@ -36,7 +36,7 @@ internal fun ProfilePictureChooser(
         Source.CHOOSE -> BackgroundImageChooserDialog(
             hasImage = hasImage,
             onPickLocal = { source = Source.LOCAL },
-            onPickRemote = { source = Source.REMOTE },
+            onPickRemote = null,
             onClear = onClear,
             onDismiss = onDismiss,
         )

@@ -7,10 +7,11 @@
          host: core is what does the networking and runs the sync/download worker. They merge in
          from there — see core/src/main/AndroidManifest.xml. -->
 
-    <!-- In-app updates are not part of the OpenStream scaffold: provider setup arrives in a later
-         release and the app never hands a downloaded APK to the system installer, so the install
-         permission OwnTV declares is deliberately not carried over. The updater code stays gated
-         behind the unreachable shell until a later PR decides what replaces it. -->
+    <!-- Signed, user-confirmed in-app updates. The app downloads only its own native release APK
+         from github.com/wpfyorg/openstream-tv, verifies package/signer/versionCode itself, then
+         hands the file to Android's PackageInstaller. Android still shows its install confirmation;
+         nothing installs quietly. Removing this permission disables the updater. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- MODIFY_AUDIO_SETTINGS is declared by :player-core, which owns VolumeBoost. -->
 
@@ -77,6 +78,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- PackageInstaller result for our own update session. Not exported: the commit callback
+             names this receiver explicitly, and the system sends it as this app through the
+             PendingIntent we created. -->
+        <receiver
+            android:name=".features.update.UpdateInstallReceiver"
+            android:exported="false" />
 
         <!-- Disable WorkManager default auto-init; OwnTVApp provides Configuration. -->
         <provider

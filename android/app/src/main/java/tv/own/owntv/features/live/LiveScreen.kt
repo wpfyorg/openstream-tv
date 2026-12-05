@@ -866,8 +866,11 @@ fun LiveScreen(
                                         when (okAction(previewOnOk, effectivePreview && previewShown, paneChannel?.id, channel.id)) {
                                             OkAction.PREVIEW -> vm.playPreview(channel)
                                             OkAction.WATCH -> {
-                                                vm.watchFullscreen(channel, channels.itemSnapshotList.items.filterNotNull())
-                                                if (!externalPlayerOn) onFullscreen()
+                                                if (vm.watchFullscreen(channel, channels.itemSnapshotList.items.filterNotNull()) &&
+                                                    (!externalPlayerOn || vm.isProviderChannel(channel))
+                                                ) {
+                                                    onFullscreen()
+                                                }
                                             }
                                         }
                                     },
@@ -948,8 +951,8 @@ fun LiveScreen(
             channel = ch,
             focusStartMs = null,
             startDay = programmeDay,
-            onWatch = { vm.watchFullscreen(ch, emptyList()); if (!externalPlayerOn) onFullscreen() },
-            onPlayFromStart = { p -> vm.playCatchupProgramme(ch, p); if (!externalPlayerOn) onFullscreen() },
+            onWatch = { if (vm.watchFullscreen(ch, emptyList()) && (!externalPlayerOn || vm.isProviderChannel(ch))) onFullscreen() },
+            onPlayFromStart = { p -> if (vm.playCatchupProgramme(ch, p) && !externalPlayerOn) onFullscreen() },
             onDismiss = { programmeDetails = null; scope.launch { restoreToContextRow() } },
         )
     }
@@ -962,8 +965,7 @@ fun LiveScreen(
             jumpWindowSec = remember(ch.id) { vm.catchupWindowOf(ch) },
             onJump = { offset ->
                 catchupChannel = null
-                vm.playCatchupAt(ch, offset)
-                if (!externalPlayerOn) onFullscreen()
+                if (vm.playCatchupAt(ch, offset) && !externalPlayerOn) onFullscreen()
             },
             onDismiss = { catchupChannel = null },
         )
@@ -979,8 +981,8 @@ fun LiveScreen(
             canCatchup = true, // only reachable from the catch-up picker, which already gated on this
             isFavorite = favoriteIds.contains(ch.id),
             onToggleFavorite = { vm.toggleFavorite(ch) },
-            onWatch = { catchupDetail = null; vm.watchFullscreen(ch, emptyList()); if (!externalPlayerOn) onFullscreen() },
-            onPlayCatchup = { catchupDetail = null; vm.playCatchupProgramme(ch, prog); onFullscreen() },
+            onWatch = { catchupDetail = null; if (vm.watchFullscreen(ch, emptyList()) && (!externalPlayerOn || vm.isProviderChannel(ch))) onFullscreen() },
+            onPlayCatchup = { catchupDetail = null; if (vm.playCatchupProgramme(ch, prog)) onFullscreen() },
             // External: the archive went to another app, so don't mount the fullscreen player over it.
             onPlayCatchupExternal = { catchupDetail = null; vm.playCatchupExternal(ch, prog) },
             catchupPlayer = catchupPlayer,

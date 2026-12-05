@@ -222,7 +222,7 @@ internal fun NativeLivePlayerScreen(
 }
 
 @Composable
-private fun NativeVideoSurface(
+internal fun NativeVideoSurface(
     sink: NativeVideoSink,
     keepAwake: Boolean,
     videoAspectRatio: Float?,

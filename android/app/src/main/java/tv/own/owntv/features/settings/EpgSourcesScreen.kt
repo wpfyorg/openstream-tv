@@ -101,7 +101,7 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
     // The guides as rows; the focused one's Re-sync / Edit / Delete in the panel.
     val actionsFocus = remember { FocusRequester() }
     StageFullPage(
-        parents = listOf(stringResource(R.string.settings_group_sources)),
+        parents = listOf(stringResource(R.string.settings_group_providers)),
         title = stringResource(R.string.settings_epg_sources_title),
         count = "",
         onBack = onBack,

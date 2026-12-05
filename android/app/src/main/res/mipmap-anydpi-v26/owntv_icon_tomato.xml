@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenStream TV mark on Tomato's existing dark banner red, so the on-air dot stays visible. Do not edit by hand. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/openstream_icon_ground_tomato" />
+    <foreground android:drawable="@mipmap/owntv_icon_tomato_foreground" />
+    <monochrome android:drawable="@drawable/owntv_icon_monochrome" />
+</adaptive-icon>

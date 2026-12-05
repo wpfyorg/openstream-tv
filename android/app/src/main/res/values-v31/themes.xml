@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+: the launch screen plays the flip (core's owntv_splash_<colour>, 800 ms) and shows the
-         wordmark at the bottom (owntv_splash_name_<colour>), the pass-6 mockup's launch animation. -->
+    <!-- Android 12+: the launch screen plays the ring's scale-in (owntv_splash_<colour>, 800 ms) and
+         shows the OpenStream TV lockup at the bottom (owntv_splash_name_<colour>). -->
     <style name="Theme.OwnTV.Starting.Petrol">
         <item name="windowSplashScreenAnimatedIcon">@drawable/owntv_splash_petrol</item>
         <item name="windowSplashScreenAnimationDuration">800</item>

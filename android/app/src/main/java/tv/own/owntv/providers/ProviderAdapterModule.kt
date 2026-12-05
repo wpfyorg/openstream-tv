@@ -11,6 +11,7 @@ import tv.own.owntv.providers.airtel.AirtelDeviceIdentity
 import tv.own.owntv.providers.airtel.AirtelXstreamAdapter
 import tv.own.owntv.providers.vzy.VzyAdapter
 import tv.own.owntv.providers.fastway.FastwayAdapter
+import tv.own.owntv.providers.iptvorg.IptvOrgAdapter
 import tv.own.owntv.providers.playbox.PlayboxTvAdapter
 
 /**
@@ -21,9 +22,10 @@ import tv.own.owntv.providers.playbox.PlayboxTvAdapter
  * here — the manager and its binding never change, and no placeholder is registered for a provider
  * whose implementation has not arrived.
  *
- * Every adapter shares the app's [okhttp3.OkHttpClient]; [installationIds] supplies the separate,
- * app-owned device identities JioTV, JioTV+, Airtel and VZY need, so these adapters reuse identity
- * across launches. Tata Play and Fastway device details stay inside their adapters.
+ * Every adapter that performs provider I/O shares the app's [okhttp3.OkHttpClient];
+ * [installationIds] supplies the separate, app-owned device identities JioTV, JioTV+, Airtel and VZY
+ * need, so these adapters reuse identity across launches. Tata Play and Fastway device details stay
+ * inside their adapters. iptv-org is accountless, so its adapter performs no network call at all.
  */
 fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = module {
     single<ProviderAdapter>(named(ProviderId.JIOTV)) {
@@ -54,4 +56,6 @@ fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = mo
     single<ProviderAdapter>(named(ProviderId.VZY)) {
         VzyAdapter(client = get(), deviceId = installationIds.vzyDeviceId())
     }
+    // Built-in public catalogue: no account, profile, token or device identity is needed.
+    single<ProviderAdapter>(named(ProviderId.IPTV_ORG)) { IptvOrgAdapter() }
 }
