@@ -567,17 +567,10 @@ async fn call_router(router: &mut Router, req: Request) -> Response {
 }
 
 async fn playlist_redirect(Query(q): Query<HashMap<String, String>>) -> Redirect {
-    let qs = q
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    let target = if qs.is_empty() {
-        "channels?type=m3u".to_string()
-    } else {
-        format!("channels?type=m3u&{qs}")
-    };
-    Redirect::permanent(&target)
+    let query = url::form_urlencoded::Serializer::new("type=m3u".to_string())
+        .extend_pairs(q)
+        .finish();
+    Redirect::permanent(&format!("channels?{query}"))
 }
 
 async fn channels_or_playlist(
