@@ -5,13 +5,18 @@
 //! reproducing its exact hour arithmetic; see the README's parity notes.
 
 use crate::state::AppState;
+use crate::television::{matches_channel_language, parse_language_filter, Channel};
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, Writer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Write;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufReader, Read, Write};
 use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,6 +26,7 @@ const EPG_URL_FMT: &str =
 pub const EPG_POSTER_URL: &str = "https://jiotv.catchup.cdn.jio.com/dare_images/shows/";
 const CACHE_METADATA_VERSION: u32 = 1;
 const CACHE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+static FILTER_JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 pub const STORE_KEY_ENABLED: &str = "epg_enabled";
 pub const COMPANION_APP_ENV: &str = "OPENSTREAM_COMPANION_APP";
 
@@ -51,8 +57,12 @@ impl EpgState {
         *self.current_fingerprint.write().unwrap() = None;
     }
 
-    pub fn current_fingerprint(&self) -> Option<String> {
+    fn current_fingerprint(&self) -> Option<String> {
         self.current_fingerprint.read().unwrap().clone()
+    }
+
+    fn matches_context(&self, fingerprint: &str) -> bool {
+        self.current_fingerprint.read().unwrap().as_deref() == Some(fingerprint)
     }
 
     fn set_current_fingerprint(&self, fingerprint: String) {
@@ -73,7 +83,7 @@ struct CacheMetadata {
 struct ContextSnapshot {
     fingerprint: String,
     product: crate::state::ActiveProduct,
-    channels: Vec<crate::television::Channel>,
+    channels: Vec<Channel>,
 }
 
 fn cache_path(state: &AppState) -> String {
@@ -334,7 +344,7 @@ fn write_programme<W: Write>(out: &mut W, p: &XmlProgramme) -> std::io::Result<(
     write!(
         out,
         "<programme channel=\"{}\" start=\"{}\" stop=\"{}\"><title lang=\"en\">{}</title><desc lang=\"en\">{}</desc><category lang=\"en\">{}</category><icon src=\"{}\"></icon></programme>",
-        p.channel,
+        xml_escape(&p.channel),
         p.start,
         p.stop,
         xml_escape(&p.title),
@@ -472,9 +482,7 @@ fn publish_cache_if_current(
     bytes: &[u8],
 ) -> anyhow::Result<bool> {
     let _guard = state.epg_state.context_guard();
-    if state.context_epoch() != epoch
-        || state.epg_state.current_fingerprint().as_deref() != Some(fingerprint)
-    {
+    if state.context_epoch() != epoch || !state.epg_state.matches_context(fingerprint) {
         return Ok(false);
     }
 
@@ -605,39 +613,175 @@ pub fn trigger_regeneration(state: &Arc<AppState>) {
     });
 }
 
-/// `GET /epg.xml.gz` only serves a cache whose sidecar matches the active
-/// account/mode fingerprint. Context switches serialize with this read, so
-/// there is no window where the catalogue has switched but old XMLTV can be
-/// returned.
-pub async fn epg_handler(State(state): State<Arc<AppState>>) -> Response {
-    let _guard = state.epg_state.context_guard();
-    let Some(fingerprint) = state.epg_state.current_fingerprint() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "EPG is being prepared for the active account",
-        )
-            .into_response();
+fn keep_xmltv_entry(
+    element: &BytesStart<'_>,
+    channels: &mut HashMap<&str, bool>,
+) -> anyhow::Result<bool> {
+    let (attribute, declares_channel) = match element.name().as_ref() {
+        "channel" => ("id", true),
+        "programme" => ("channel", false),
+        _ => return Ok(true),
     };
-    let path = cache_path(&state);
-    if !cache_matches(&path, &fingerprint) {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "EPG is not ready for the active account",
-        )
-            .into_response();
+    let Some(id) = element.try_get_attribute(attribute)? else {
+        return Ok(false);
+    };
+    let id = quick_xml::escape::unescape(&id.value)?;
+    let Some(declared) = channels.get_mut(id.as_ref()) else {
+        return Ok(false);
+    };
+    // XMLTV declares channels before programmes. Drop programmes whose
+    // channel was omitted from the cached guide as well as those we filtered.
+    *declared |= declares_channel;
+    Ok(*declared)
+}
+
+fn filter_xmltv_gzip(
+    input: impl Read,
+    catalogue: &[Channel],
+    language_filter: &str,
+) -> anyhow::Result<Vec<u8>> {
+    let languages = parse_language_filter(language_filter);
+    let mut channels: HashMap<_, _> = catalogue
+        .iter()
+        .filter(|channel| matches_channel_language(channel.language, &languages))
+        .map(|channel| (channel.id.as_str(), false))
+        .collect();
+    let decoded = flate2::read::GzDecoder::new(input);
+    let mut reader = Reader::from_reader(BufReader::new(decoded));
+    let mut out = Writer::new(gzip_writer());
+    let mut event_buf = Vec::new();
+    let mut skip_buf = Vec::new();
+    let mut depth = 0;
+    let mut seen_root = false;
+    loop {
+        event_buf.clear();
+        let event = reader.read_event_into(&mut event_buf)?;
+        match &event {
+            Event::Start(element) | Event::Empty(element) if depth == 0 => {
+                anyhow::ensure!(
+                    !seen_root && element.name().as_ref() == "tv",
+                    "invalid XMLTV root"
+                );
+                seen_root = true;
+            }
+            Event::Start(element) | Event::Empty(element)
+                if depth == 1 && !keep_xmltv_entry(element, &mut channels)? =>
+            {
+                if matches!(event, Event::Start(_)) {
+                    reader.read_to_end_into(element.name(), &mut skip_buf)?;
+                }
+                continue;
+            }
+            Event::Eof => {
+                anyhow::ensure!(seen_root && depth == 0, "incomplete XMLTV guide");
+                break;
+            }
+            _ => {}
+        }
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+        out.write_event(event)?;
     }
-    match std::fs::read(&path) {
-        Ok(bytes) => Response::builder()
-            .header(header::CONTENT_TYPE, "application/gzip")
-            .header(header::CONTENT_ENCODING, "gzip")
-            .body(Body::from(bytes))
-            .unwrap(),
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "EPG is not ready for the active account",
+    finish_gzip(out.into_inner())
+}
+
+#[derive(Default, Deserialize)]
+pub struct EpgQuery {
+    #[serde(default)]
+    l: String,
+}
+
+fn epg_not_ready() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "EPG is not ready for the active account",
+    )
+        .into_response()
+}
+
+/// `GET /epg.xml.gz` serves the current account's cached XMLTV guide. An
+/// optional `l` query restricts channels and programmes by catalogue language.
+pub async fn epg_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<EpgQuery>,
+) -> Response {
+    let permit = if parse_language_filter(&query.l).is_empty() {
+        None
+    } else {
+        Some(
+            FILTER_JOBS
+                .acquire()
+                .await
+                .expect("EPG filter semaphore is never closed"),
         )
-            .into_response(),
+    };
+
+    let (mut file, fingerprint, epoch) = {
+        let _guard = state.epg_state.context_guard();
+        let Some(fingerprint) = state.epg_state.current_fingerprint() else {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "EPG is being prepared for the active account",
+            )
+                .into_response();
+        };
+        let path = cache_path(&state);
+        if !cache_matches(&path, &fingerprint) {
+            return epg_not_ready();
+        }
+        let Ok(file) = File::open(path) else {
+            return epg_not_ready();
+        };
+        (file, fingerprint, state.context_epoch())
+    };
+
+    let bytes = if let Some(permit) = permit {
+        // The playlist reads this catalogue too. Language changes can take
+        // effect while the cached schedule still covers the same channels.
+        let Ok(Ok(channels)) = tokio::time::timeout(
+            crate::http_client::METADATA_TIMEOUT,
+            state.effective_upstream_channels(),
+        )
+        .await
+        else {
+            return epg_not_ready();
+        };
+        match tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            filter_xmltv_gzip(file, &channels, &query.l)
+        })
+        .await
+        {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(error)) => {
+                tracing::warn!("cannot filter the cached EPG: {error}");
+                return epg_not_ready();
+            }
+            Err(error) => {
+                tracing::warn!("EPG filter worker failed: {error}");
+                return epg_not_ready();
+            }
+        }
+    } else {
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return epg_not_ready();
+        }
+        bytes
+    };
+
+    let _guard = state.epg_state.context_guard();
+    if state.context_epoch() != epoch || !state.epg_state.matches_context(&fingerprint) {
+        return epg_not_ready();
     }
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/gzip")
+        .header(header::CONTENT_ENCODING, "gzip")
+        .body(Body::from(bytes))
+        .unwrap()
 }
 
 /// `GET /epg/:channelID/:offset` — proxies a single channel/day's schedule,
@@ -1169,7 +1313,7 @@ mod tests {
     fn test_state(
         dir: &tempfile::TempDir,
         tv_account: &str,
-        tv_channels: Vec<crate::television::Channel>,
+        tv_channels: Vec<Channel>,
         extras: Option<(&str, Vec<crate::extras::LiveChannel>)>,
     ) -> Arc<AppState> {
         let prefix = format!("{}/", dir.path().display());
@@ -1407,6 +1551,135 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keyed_epg_filters_cached_channels_and_programmes() {
+        use tower::ServiceExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut catalogue = vec![
+            Channel {
+                language: 1,
+                ..tv_channel("hd&1", "Hindi")
+            },
+            Channel {
+                language: 8,
+                ..tv_channel("2", "Tamil")
+            },
+            Channel {
+                language: 6,
+                ..tv_channel("3", "English")
+            },
+            tv_channel("4", "Unknown language"),
+            Channel {
+                language: 1,
+                ..tv_channel("5", "Missing from XMLTV")
+            },
+        ];
+        let state = test_state(&dir, "tv-a", catalogue.clone(), None);
+        prepare_cache_for_state(&state).await.unwrap();
+        let bytes = gzip_xml(concat!(
+            r#"<tv><channel id="hd&amp;1"/><channel id="2"><display-name>Tamil</display-name></channel>"#,
+            r#"<channel id="3"/><channel id="4"/>"#,
+            r#"<programme channel="hd&amp;1"><title>News &amp; Weather</title></programme>"#,
+            r#"<programme channel="2"><title>Tamil programme</title></programme>"#,
+            r#"<programme channel="3"><title>English programme</title></programme>"#,
+            r#"<programme channel="4"><title>Unknown language programme</title></programme>"#,
+            r#"<programme channel="5"><title>Orphan programme</title></programme></tv>"#,
+        )).unwrap();
+        let fingerprint = state.epg_state.current_fingerprint().unwrap();
+        assert!(
+            publish_cache_if_current(&state, state.context_epoch(), &fingerprint, &bytes).unwrap()
+        );
+
+        let key = state.access.key().unwrap();
+        let get = |path: String| {
+            let request = axum::http::Request::builder()
+                .uri(path)
+                .header(header::HOST, "example.test")
+                .body(Body::empty())
+                .unwrap();
+            crate::server::GatedService::new(state.clone()).oneshot(request)
+        };
+
+        let redirect = get(format!("/k/{key}/playlist.m3u?l=hindi%2C+Tamil"))
+            .await
+            .unwrap();
+        assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
+        let redirect_target = redirect.headers()[header::LOCATION].to_str().unwrap();
+        let playlist = get(format!("/k/{key}/{redirect_target}")).await.unwrap();
+        assert_eq!(playlist.status(), StatusCode::OK);
+        let m3u = String::from_utf8(response_bytes(playlist).await).unwrap();
+        assert_eq!(
+            m3u.lines().next(),
+            Some(
+                format!(
+                    r#"#EXTM3U x-tvg-url="http://example.test/k/{key}/epg.xml.gz?l=hindi%2CTamil""#
+                )
+                .as_str()
+            )
+        );
+
+        let route = |query: &str| get(format!("/k/{key}/epg.xml.gz{query}"));
+        async fn guide_xml(response: Response) -> String {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+            let filtered = response_bytes(response).await;
+            let mut xml = String::new();
+            flate2::read::GzDecoder::new(filtered.as_slice())
+                .read_to_string(&mut xml)
+                .unwrap();
+            xml
+        }
+        for (query, expected) in [
+            (
+                "?l=hindi%2C+Tamil",
+                concat!(
+                    r#"<tv><channel id="hd&amp;1"/><channel id="2"><display-name>Tamil</display-name></channel>"#,
+                    r#"<programme channel="hd&amp;1"><title>News &amp; Weather</title></programme>"#,
+                    r#"<programme channel="2"><title>Tamil programme</title></programme></tv>"#,
+                ),
+            ),
+            (
+                "?l=Unspecified",
+                concat!(
+                    r#"<tv><channel id="4"/>"#,
+                    r#"<programme channel="4"><title>Unknown language programme</title></programme></tv>"#,
+                ),
+            ),
+            ("?l=French", "<tv></tv>"),
+        ] {
+            let xml = guide_xml(route(query).await.unwrap()).await;
+            assert_eq!(xml, format!("{XMLTV_HEADER}{expected}"));
+        }
+
+        // The provider's catalogue refresh can change a language without
+        // invalidating the existing account's schedules or rewriting the cache.
+        catalogue[2].language = 16;
+        state.tv.set_channels_for_test(catalogue);
+        let playlist = get(format!("/k/{key}/channels?type=m3u&l=French"))
+            .await
+            .unwrap();
+        assert_eq!(playlist.status(), StatusCode::OK);
+        let m3u = String::from_utf8(response_bytes(playlist).await).unwrap();
+        assert!(m3u.contains(r#"tvg-id="3""#));
+        let xml = guide_xml(route("?l=French").await.unwrap()).await;
+        assert_eq!(
+            xml,
+            format!(
+                r#"{XMLTV_HEADER}<tv><channel id="3"/><programme channel="3"><title>English programme</title></programme></tv>"#
+            )
+        );
+        let previous_language = guide_xml(route("?l=English").await.unwrap()).await;
+        assert_eq!(previous_language, format!("{XMLTV_HEADER}<tv></tv>"));
+
+        assert_eq!(response_bytes(route("").await.unwrap()).await, bytes);
+        state.invalidate_context();
+        assert_eq!(
+            route("?l=Hindi").await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[tokio::test]
     async fn fresh_tv_cache_is_rejected_on_restart_into_extras() {
         let dir = tempfile::tempdir().unwrap();
         let tv = test_state(&dir, "tv-a", vec![tv_channel("101", "TV A")], None);
@@ -1423,10 +1696,10 @@ mod tests {
         let ids = channel_ids(extras.clone()).await;
         assert_eq!(ids, vec!["ex_201"]);
 
-        let unavailable = epg_handler(State(extras.clone())).await;
+        let unavailable = epg_handler(State(extras.clone()), Query(EpgQuery::default())).await;
         assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
         let fresh = publish_test_guide(&extras, "extras-a-guide").await;
-        let served = epg_handler(State(extras)).await;
+        let served = epg_handler(State(extras), Query(EpgQuery::default())).await;
         assert_eq!(served.status(), StatusCode::OK);
         assert_eq!(response_bytes(served).await, fresh);
         assert_ne!(fresh, old);
@@ -1447,12 +1720,17 @@ mod tests {
         assert!(!prepare_cache_for_state(&tv).await.unwrap());
         assert_eq!(channel_ids(tv.clone()).await, vec!["101"]);
         assert_eq!(
-            epg_handler(State(tv.clone())).await.status(),
+            epg_handler(State(tv.clone()), Query(EpgQuery::default()))
+                .await
+                .status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
 
         let fresh = publish_test_guide(&tv, "tv-a-guide").await;
-        assert_eq!(response_bytes(epg_handler(State(tv)).await).await, fresh);
+        assert_eq!(
+            response_bytes(epg_handler(State(tv), Query(EpgQuery::default())).await).await,
+            fresh
+        );
         assert_ne!(fresh, old);
     }
 
@@ -1464,7 +1742,7 @@ mod tests {
 
         let restarted = test_state(&dir, "tv-a", vec![tv_channel("101", "TV A")], None);
         assert!(prepare_cache_for_state(&restarted).await.unwrap());
-        let response = epg_handler(State(restarted)).await;
+        let response = epg_handler(State(restarted), Query(EpgQuery::default())).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response_bytes(response).await, expected);
     }
@@ -1478,7 +1756,9 @@ mod tests {
         let account_b = test_state(&dir, "account-b", vec![tv_channel("101", "TV")], None);
         assert!(!prepare_cache_for_state(&account_b).await.unwrap());
         assert_eq!(
-            epg_handler(State(account_b)).await.status(),
+            epg_handler(State(account_b), Query(EpgQuery::default()))
+                .await
+                .status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
@@ -1492,11 +1772,13 @@ mod tests {
         // The context changes while the background validation is running, and
         // the new context installs its own fingerprint.
         state.invalidate_context();
-        state.epg_state.set_current_fingerprint("newer".into());
+        let snapshot = context_snapshot(&state).await.unwrap();
+        state
+            .epg_state
+            .set_current_fingerprint(snapshot.fingerprint.clone());
         invalidate_if_current(&state, started);
-        assert_eq!(
-            state.epg_state.current_fingerprint().as_deref(),
-            Some("newer"),
+        assert!(
+            state.epg_state.matches_context(&snapshot.fingerprint),
             "an obsolete validation erased the newer context's fingerprint"
         );
 
@@ -1528,7 +1810,7 @@ mod tests {
             &old_bytes
         )
         .unwrap());
-        let response = epg_handler(State(state)).await;
+        let response = epg_handler(State(state), Query(EpgQuery::default())).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response_bytes(response).await, current);
     }

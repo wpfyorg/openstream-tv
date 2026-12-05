@@ -18,6 +18,12 @@ For IPTV devices on your LAN, start the server with `ost serve --host 0.0.0.0`. 
 
 **Expected result:** the app imports the channels from the playlist and, when enabled and available, matches schedule data from the XMLTV guide. Provider availability and IPTV app support affect playback and programme matching.
 
+## Filter by channel language
+
+Append `?l=Hindi,Tamil` to the copied **EPG** URL to include only Hindi and Tamil channels and their schedules. Add `Unspecified` to include channels whose provider supplies no language. Language names are case-insensitive. Omit `l` for the full guide.
+
+The same parameter on the **Playlist** URL filters its channels and sets its embedded XMLTV URL to the same languages. The server filters the cached guide by channel language. This filter works with the language reported for the channel even when individual programmes use other languages.
+
 Treat the playlist URL as a password: its `/k/…` access key grants access to the playlist. Keep it private. If it is exposed, use **Make a new key** in Settings, then replace the playlist URL in every IPTV app. Existing playlist URLs stop working after rotation.
 
 The guide file is off unless server configuration enables EPG. See [server configuration](../configuration-reference/index.md) for the `epg` option and [Network access and HTTPS](../configuration-network-security/index.md) before making the server reachable from other devices.

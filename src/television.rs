@@ -80,6 +80,23 @@ pub fn language_name(id: i64) -> &'static str {
         .unwrap_or("")
 }
 
+pub(crate) fn parse_language_filter(value: &str) -> Vec<&str> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+pub(crate) fn matches_channel_language(id: i64, languages: &[&str]) -> bool {
+    let name = language_name(id);
+    languages.is_empty()
+        || languages.iter().any(|language| {
+            language.eq_ignore_ascii_case(name)
+                || (language.eq_ignore_ascii_case("Unspecified") && (id == 0 || name.is_empty()))
+        })
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Channel {
     #[serde(rename = "channel_id", deserialize_with = "id_from_int_or_string")]
@@ -1072,14 +1089,18 @@ pub fn generate_m3u_playlist(
     let mut out = String::new();
     out.push_str("#EXTM3U x-tvg-url=\"");
     out.push_str(opts.host_url);
-    out.push_str("/epg.xml.gz\"\n");
+    out.push_str("/epg.xml.gz");
+    let langs = parse_language_filter(opts.languages);
+    if !langs.is_empty() {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("l", &langs.join(","))
+            .finish();
+        out.push('?');
+        out.push_str(&query);
+    }
+    out.push_str("\"\n");
     let logo_url = format!("{}/jtvimage", opts.host_url);
 
-    let langs: Vec<&str> = opts
-        .languages
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .collect();
     let skip_genres: Vec<&str> = opts
         .skip_genres
         .split(',')
@@ -1090,7 +1111,7 @@ pub fn generate_m3u_playlist(
         if !is_playable(&ch.id) {
             continue;
         }
-        if !opts.languages.is_empty() && !langs.contains(&language_name(ch.language)) {
+        if !matches_channel_language(ch.language, &langs) {
             continue;
         }
         if !opts.skip_genres.is_empty() && skip_genres.contains(&category_name(ch.category)) {
@@ -1543,6 +1564,10 @@ mod tests {
             sub_filter: "",
         };
         let m3u = generate_m3u_playlist(&channels, &opts, |_| false, |_| false, |_| true);
+        assert_eq!(
+            m3u.lines().next(),
+            Some(r#"#EXTM3U x-tvg-url="http://h/epg.xml.gz?l=Hindi""#)
+        );
         assert!(m3u.contains("Hindi Ch"));
         assert!(!m3u.contains("English Ch"));
     }
