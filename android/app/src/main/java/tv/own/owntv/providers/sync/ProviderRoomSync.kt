@@ -98,11 +98,14 @@ private data class ProjectionKey(
     val provider: ProviderId?,
     val revision: Long,
     val profileId: Long,
+    val guideDay: LocalDate,
 )
 
 private const val NO_SOURCE_ID = -1L
 private const val PROJECTION_ATTEMPTS = 3
 private const val PROJECTION_RETRY_MS = 2_000L
+private const val PROJECTION_RECOVERY_MS = 45_000L
+private const val GUIDE_DAY_CHECK_MS = 60_000L
 
 /** What consumers need from the provider projection without depending on its internal class. */
 interface ProviderProjection {
@@ -149,6 +152,7 @@ internal class ProviderRoomSync(
     override val publication: StateFlow<Long> = _publication
     private val retries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var latestKey: ProjectionKey? = null
+    private var recoveryJob: kotlinx.coroutines.Job? = null
     private val catalogByProvider: Map<ProviderId, ProviderCatalogSource> =
         catalogSources.associateBy { it.provider }
 
@@ -167,12 +171,25 @@ internal class ProviderRoomSync(
             // Only a real active-session or profile change restarts channel/guide work. Pending-login
             // edits publish new states but never a new projection key, so cancelling a sign-in flow
             // for another provider can no longer abort the active provider's catalogue download.
+            val guideDays = kotlinx.coroutines.flow.flow {
+                var last = today()
+                emit(last)
+                while (true) {
+                    delay(GUIDE_DAY_CHECK_MS)
+                    val now = today()
+                    if (now != last) {
+                        last = now
+                        emit(now)
+                    }
+                }
+            }.distinctUntilChanged()
             val projections = combine(
                 manager.state
                     .map { it.activeProvider to it.revision }
                     .distinctUntilChanged(),
                 activeProfileId,
-            ) { (provider, revision), profileId -> ProjectionKey(provider, revision, profileId) }
+                guideDays,
+            ) { (provider, revision), profileId, day -> ProjectionKey(provider, revision, profileId, day) }
                 .distinctUntilChanged()
             merge(
                 projections,
@@ -183,11 +200,15 @@ internal class ProviderRoomSync(
                 latestKey = key
                 try {
                     reconcileWithRetry(key)
+                    recoveryJob?.cancel()
+                    recoveryJob = null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // A failed provider read keeps the last projected catalogue on screen; the
-                    // manager's next revision, a Retry, or the next launch retries.
+                    // A failed provider read keeps the last projected catalogue on screen. A failed
+                    // feed also has a 30 s internal backoff, so the short attempts above cannot see a
+                    // recovered network; schedule one later pass independent of session changes.
+                    scheduleRecovery()
                 }
             }
         }
@@ -195,6 +216,15 @@ internal class ProviderRoomSync(
 
     override fun retry() {
         retries.tryEmit(Unit)
+    }
+
+    /** One late pass after a failure; a provider/feed backoff longer than the short attempts recovers. */
+    private fun scheduleRecovery() {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = scope.launch {
+            delay(PROJECTION_RECOVERY_MS)
+            retries.tryEmit(Unit)
+        }
     }
 
     /** Three bounded attempts absorb a transient provider read; a real switch still cancels them. */
@@ -234,7 +264,9 @@ internal class ProviderRoomSync(
         val sourceId = ensureSourceRow(provider, activeRow)
         if (!current(provider, revision, profileId)) return
         linkProfile(sourceId, profileId)
-        setDefaultSource(sourceId)
+        // Only a provider-owned default follows a switch. "All playlists" and an ordinary/local
+        // playlist are the user's filter choice and must survive a restore, refresh or provider switch.
+        adoptProviderDefault(sourceId, providerSources)
 
         val snapshot = manager.activeProviderSession() ?: return
         if (snapshot.provider != provider || snapshot.revision != revision || !current(provider, revision, profileId)) return
@@ -254,6 +286,16 @@ internal class ProviderRoomSync(
 
         fillGuide(catalog, provider, revision, profileId, sourceId, channels)
         if (current(provider, revision, profileId)) _publication.value++
+    }
+
+    /**
+     * Moves a default that still points at another provider's projection to this provider.
+     * A `-1` (All playlists) or an ordinary playlist row is deliberately left alone.
+     */
+    private suspend fun adoptProviderDefault(sourceId: Long, providerSources: List<SourceEntity>) {
+        val default = defaultSourceId.first()
+        if (default == sourceId) return
+        if (default > 0L && providerSources.any { it.id == default }) setDefaultSource(sourceId)
     }
 
     private suspend fun clearStaleProviderDefault(providerSources: List<SourceEntity>) {
@@ -299,24 +341,44 @@ internal class ProviderRoomSync(
     private suspend fun writeChannels(sourceId: Long, provider: ProviderId, channels: List<ProviderChannel>) {
         withContext(io) {
             transaction {
-                val categories = providerCategories(sourceId, channels)
-                val existingCategories = categoryDao.remoteIdsForSource(sourceId, MediaType.LIVE).toSet()
-                categoryDao.upsertAll(categories)
+                val desiredCategories = providerCategories(sourceId, channels)
+                val remoteCategoryIds = desiredCategories.map { it.remoteId.orEmpty() }
+                // Core's upsertAll is INSERT OR REPLACE. Replacing a category row would change its
+                // autogenerated id (and the channel category links); update the existing row in place.
+                val existingCategories = categoryDao.findByRemoteIds(
+                    sourceId,
+                    MediaType.LIVE,
+                    remoteCategoryIds,
+                ).associateBy { it.remoteId.orEmpty() }
+                val categories = desiredCategories.map { row ->
+                    existingCategories[row.remoteId]?.let { row.copy(id = it.id) } ?: row
+                }
+                val newCategories = categories.filter { it.id == 0L }
+                val updatedCategories = categories.filter { it.id != 0L }
+                if (newCategories.isNotEmpty()) categoryDao.insertAll(newCategories)
+                if (updatedCategories.isNotEmpty()) categoryDao.updateAll(updatedCategories)
                 val folderIds = categoryDao.findByRemoteIds(
                     sourceId,
                     MediaType.LIVE,
-                    categories.map { it.remoteId.orEmpty() },
+                    remoteCategoryIds,
                 ).associate { it.remoteId.orEmpty() to it.id }
-                val staleCategories = existingCategories - categories.mapNotNull { it.remoteId }.toSet()
+                val existingCategoryIds = categoryDao.remoteIdsForSource(sourceId, MediaType.LIVE).toSet()
+                val staleCategories = existingCategoryIds - categories.mapNotNull { it.remoteId }.toSet()
                 if (staleCategories.isNotEmpty()) {
                     categoryDao.deleteByRemoteIds(sourceId, MediaType.LIVE, staleCategories.toList())
                 }
 
-                val rows = providerChannels(sourceId, provider, channels, folderIds)
-                channelDao.upsertAll(rows)
-                val current = channelDao.snapshotAll(listOf(sourceId), Int.MAX_VALUE)
+                val existingChannels = channelDao.snapshotAll(listOf(sourceId), Int.MAX_VALUE)
+                val byRemoteId = existingChannels.associateBy { it.remoteId }
+                val rows = providerChannels(sourceId, provider, channels, folderIds).map { row ->
+                    byRemoteId[row.remoteId]?.let { row.copy(id = it.id) } ?: row
+                }
+                val newRows = rows.filter { it.id == 0L }
+                val updatedRows = rows.filter { it.id != 0L }
+                if (newRows.isNotEmpty()) channelDao.insertAll(newRows)
+                if (updatedRows.isNotEmpty()) channelDao.updateAll(updatedRows)
                 val keep = rows.mapNotNull { it.remoteId }.toSet()
-                val stale = current.mapNotNull { it.remoteId }.filter { it !in keep }
+                val stale = existingChannels.mapNotNull { it.remoteId }.filter { it !in keep }
                 if (stale.isNotEmpty()) channelDao.deleteByRemoteIds(sourceId, stale)
             }
         }

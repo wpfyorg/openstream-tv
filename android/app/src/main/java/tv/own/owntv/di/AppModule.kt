@@ -168,6 +168,7 @@ val appModule = module {
             enginePool = get(),
             importer = get(),
             sourceEditor = get(),
+            providerSessions = get(),
         )
     }
     viewModelOf(::LocalSyncViewModel)

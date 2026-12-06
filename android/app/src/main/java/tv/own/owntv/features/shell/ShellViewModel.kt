@@ -40,6 +40,19 @@ import tv.own.owntv.core.categorylock.CategoryRelock
 import tv.own.owntv.core.categorylock.SealedPlaybackGuard
 import tv.own.owntv.providers.sync.isProviderSourceVisible
 
+/**
+ * A stale default (for example a signed-out provider row) is not a selectable playlist any more;
+ * fall back to All instead of leaving the picker and pill pointing at an invisible id.
+ */
+internal fun visibleActivePlaylistId(
+    defaultId: Long,
+    visible: List<tv.own.owntv.core.database.entity.SourceEntity>,
+): Long = when {
+    defaultId <= 0L -> -1L
+    visible.none { it.id == defaultId } -> -1L
+    else -> defaultId
+}
+
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ShellViewModel(
     private val settings: SettingsRepository,
@@ -228,9 +241,10 @@ class ShellViewModel(
     val playlists: StateFlow<List<tv.own.owntv.core.database.entity.SourceEntity>> = visibleSources
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** The chosen active-playlist filter: -1 = All playlists (merged view), else a single playlist id. */
-    val activePlaylistId: StateFlow<Long> = settings.defaultSourceId
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), -1L)
+    /** The chosen active-playlist filter: -1 = All playlists (merged view), else a visible playlist id. */
+    val activePlaylistId: StateFlow<Long> = combine(settings.defaultSourceId, visibleSources) { id, sources ->
+        visibleActivePlaylistId(id, sources)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), -1L)
 
     /** Switch the active-playlist filter from the top-bar picker. Persists (survives restart). */
     fun setActivePlaylist(id: Long) {

@@ -42,6 +42,8 @@ fun StagePlaylistMenu(
     pillLabel: String,
     pillBounds: androidx.compose.ui.geometry.Rect?,
     onSelect: (ProviderId) -> Unit,
+    /** Room playlists this build still owns; shown when the profile also has ordinary playlists. */
+    onOpenRoomPlaylists: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val selectedFocus = remember { FocusRequester() }
@@ -93,6 +95,13 @@ fun StagePlaylistMenu(
                         leading = { tv.own.owntv.features.providers.ProviderLogo(row.provider, 24.mpx) },
                     )
                 }
+            }
+            if (onOpenRoomPlaylists != null) {
+                tv.own.owntv.ui.stage.StageMenuItem(
+                    text = stringResource(R.string.content_playlist_picker_title),
+                    icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
+                    onClick = onOpenRoomPlaylists,
+                )
             }
         }
     }

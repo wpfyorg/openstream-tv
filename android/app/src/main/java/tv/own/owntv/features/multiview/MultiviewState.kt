@@ -142,6 +142,9 @@ class MultiviewState(
      */
     fun fill(tile: Int, channel: ChannelEntity) {
         if (tile !in tiles.indices) return
+        // A provider channel resolves only through the native tune path; a grid tile's playlist
+        // engine cannot carry it, so it must never be claimed here.
+        if (live.isProviderChannel(channel)) return
         releaseClaim(tile)
         val source = live.sourceOf(channel)
         when (val grant = connectionBudget(source, registry.openOn(channel.sourceId), StreamPurpose.WATCHING)) {

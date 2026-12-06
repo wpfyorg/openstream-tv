@@ -213,6 +213,7 @@ class SportsViewModel(
     private val calendar: SportsCalendar,
     private val teams: SportsTeams,
     sourceDao: SourceDao,
+    providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     private val config = settings.activeSportsConfig.distinctUntilChanged()
@@ -220,7 +221,10 @@ class SportsViewModel(
     private val board = repository.observe(Demand.Hub)
 
     /** The profile's live playlists (id → name), for the filter panel's Playlist choice. */
-    private val playlists = activeProfileSources(settings, sourceDao)
+    private val playlists = tv.own.owntv.providers.sync.providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .map { a -> a.sources.filter { it.syncLive }.map { it.id to it.name } }.distinctUntilChanged()
 
     private val hasPlaylist = playlists.map { it.isNotEmpty() }.distinctUntilChanged()

@@ -159,6 +159,7 @@ fun OwnTVShell(
     var showAvatarPicker by remember { mutableStateOf(false) }
     var showAvatarChooser by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    var showRoomPlaylistPicker by remember { mutableStateOf(false) }
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
     // does not close a film that is playing.
     val shellVm = org.koin.androidx.compose.koinViewModel<ShellViewModel>()
@@ -370,6 +371,8 @@ fun OwnTVShell(
     // what says "now": the grid opens with them already in it, and the selection is spent.
     val multiviewSelection by liveVm.multiviewSelection.collectAsStateWithLifecycle()
     val zapChannels by liveVm.zapChannels.collectAsStateWithLifecycle()
+    // Sources whose channels the grid cannot tune: the Multiview picker hides them entirely.
+    val providerSourceIds by liveVm.providerSourceIds.collectAsStateWithLifecycle()
     val zapListTitle by liveVm.zapListTitle.collectAsStateWithLifecycle()
     val zapListKey by liveVm.zapListKey.collectAsStateWithLifecycle()
     // Favorites and History have no provider name to show — their labels are UI strings, so the overlay
@@ -674,7 +677,7 @@ fun OwnTVShell(
         first?.let { state.fill(tile++, it) }
         // Channels kept with "Add to Multiview" grow the grid as they are placed, up to the ceiling —
         // the user asked for these by name, so they are the one case that sizes the grid itself.
-        extra.filter { it.id != first?.id }.forEach { channel ->
+        extra.filter { it.id != first?.id && !liveVm.isProviderChannel(it) }.forEach { channel ->
             if (tile >= state.tiles.size) state.addTile()
             if (tile < state.tiles.size) state.fill(tile++, channel)
         }
@@ -706,14 +709,16 @@ fun OwnTVShell(
     // The kept selection is spent the moment a channel actually starts playing full screen: that
     // press is the "and now open it" the plan describes, and nothing else in the app claims it.
     LaunchedEffect(playerMode, previewChannel?.id, multiviewSelection.size) {
+        val first = previewChannel
         if (multiviewEnabled &&
             multiview == null &&
             multiviewSelection.isNotEmpty() &&
             playerMode == PlayerMode.FULLSCREEN &&
             zapSource == MainSection.LIVE_TV &&
-            previewChannel != null
+            first != null &&
+            !liveVm.isProviderChannel(first)
         ) {
-            multiview = openMultiview(previewChannel, multiviewSelection)
+            multiview = openMultiview(first, multiviewSelection)
         }
     }
 
@@ -749,7 +754,13 @@ fun OwnTVShell(
     DisposableEffect(visibilityWatch) {
         val listener: (Boolean) -> Unit = { visible ->
             if (playerMode != PlayerMode.AUDIO) {
-                if (visible) liveVm.onNativeForeground() else liveVm.onNativeBackground()
+                if (visible) {
+                    // Resume a provider tune only after the sealed-category guard has inspected what
+                    // was playing; a native tune can outlive the playlist engines it clears.
+                    shellVm.afterSealCheck { liveVm.onNativeForeground() }
+                } else {
+                    liveVm.onNativeBackground()
+                }
             }
         }
         visibilityWatch.addListener(listener)
@@ -822,11 +833,20 @@ fun OwnTVShell(
     val visiblePlaylists = playlists.filter {
         tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProviderRow?.provider)
     }
+    val activeVisiblePlaylist = visiblePlaylists.firstOrNull { it.id == activePlaylistId }
+    val ordinaryVisiblePlaylists = visiblePlaylists.filter {
+        tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
+    }
+    // The label follows the actual filter. An active provider only names the pill while it is the
+    // selected source; if the user chose All or an ordinary playlist, that choice must be shown.
     val playlistLabel = when {
+        activeVisiblePlaylist != null -> activeVisiblePlaylist.name
+        activeProviderRow != null && (visiblePlaylists.size <= 1 || ordinaryVisiblePlaylists.isEmpty()) ->
+            tv.own.owntv.features.providers.providerName(activeProviderRow.provider)
+        activePlaylistId <= 0L && visiblePlaylists.size > 1 -> stringResource(R.string.content_all_playlists)
         activeProviderRow != null -> tv.own.owntv.features.providers.providerName(activeProviderRow.provider)
         visiblePlaylists.size <= 1 -> visiblePlaylists.firstOrNull()?.name ?: sourceSummary ?: noSourceLabel
-        activePlaylistId <= 0L -> stringResource(R.string.content_all_playlists)
-        else -> visiblePlaylists.firstOrNull { it.id == activePlaylistId }?.name ?: noSourceLabel
+        else -> noSourceLabel
     }
     // OK on the rail item moves focus INTO the window (it is not a section and navigates nowhere).
     val enterNowPlaying = {
@@ -1012,6 +1032,7 @@ fun OwnTVShell(
             playerMode == PlayerMode.FULLSCREEN -> exitPlayer()
             showAvatarPicker -> showAvatarPicker = false
             showPlaylistPicker -> showPlaylistPicker = false
+            showRoomPlaylistPicker -> showRoomPlaylistPicker = false
             showExit -> showExit = false
             // Settings is reached through More now, so Back out of its root goes back there — one
             // level out, not two. `SettingsScreen` passes its own `onBack` for the same purpose, but
@@ -1041,7 +1062,8 @@ fun OwnTVShell(
     var shortcutKeyCode by remember { mutableStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
     var shortcutLongFired by remember { mutableStateOf(false) }
     var shortcutHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker && !showPlaylistPicker
+    val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
+        !showPlaylistPicker && !showRoomPlaylistPicker
     // Media keys (the third way in) act on the docked window wherever focus is — but only if nothing nearer
     // claimed them first, which is why this is a bubbling handler: a focused browse list still gets its
     // CH+/CH− paging, and the full-screen HUD still owns zapping.
@@ -1307,7 +1329,6 @@ fun OwnTVShell(
                             onSetZoom = onSetZoom,
                             fontCustomization = fontCustomization,
                             onSetFontCustomization = onSetFontCustomization,
-                            onOpenPlaylist = {},
                             // Settings is reached through More now, so Back out of its root goes
                             // back there rather than to the rail — one level out, not two.
                             onBack = { restoreFocus = true; onSelectSection(MainSection.MORE) },
@@ -1632,21 +1653,29 @@ fun OwnTVShell(
           // Filling a tile reuses the very list the Live screen and the in-player overlay use, so the
           // categories, ordering and hidden channels can never disagree between them.
           multiviewPickFor?.let { tile ->
+              // The grid's playlist engines cannot carry a provider tune, so neither the provider's
+              // folders nor its channels may appear here — picking one used to fill a dead tile.
+              val pickRailItems = remember(browserRailItems, providerSourceIds) {
+                  browserRailItems.filterNot { it.sourceId != null && it.sourceId in providerSourceIds }
+              }
+              val pickChannels = remember(zapChannels, providerSourceIds) {
+                  zapChannels.filterNot(liveVm::isProviderChannel)
+              }
               if (showCategoryBrowser) {
                   // Step one, and where the picker always starts: every Live TV category across every
                   // playlist, so a tile can be filled from a playlist the user was not browsing —
                   // which is the whole point of the grid. Back here leaves the picker entirely.
                   tv.own.owntv.features.shell.components.CategoryBrowserOverlay(
-                      railItems = browserRailItems,
+                      railItems = pickRailItems,
                       railCounts = browserRailCounts,
                       currentKey = grid.tiles.getOrNull(tile)?.channel?.categoryId?.let { tv.own.owntv.core.live.LiveKey.Folder(it) },
                       onSelect = { key -> liveVm.loadChannelsForCategory(key) },
                       onDismiss = { liveVm.hideCategoryBrowser(); multiviewPickFor = null },
                       modifier = Modifier.fillMaxSize(),
                   )
-              } else if (zapChannels.isNotEmpty()) {
+              } else if (pickChannels.isNotEmpty()) {
                   tv.own.owntv.features.shell.components.ChannelListOverlay(
-                      channels = zapChannels,
+                      channels = pickChannels,
                       currentId = grid.tiles.getOrNull(tile)?.channel?.id,
                       title = zapOverlayTitle,
                       showNumbers = directTuneEnabled,
@@ -2175,6 +2204,25 @@ fun OwnTVShell(
                 onDismiss = { showAvatarChooser = false },
             )
     }
+    if (showRoomPlaylistPicker) {
+        tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showRoomPlaylistPicker = false }, stageLayout = true) {
+            tv.own.owntv.features.shell.components.StageRoomPlaylistMenu(
+                playlists = visiblePlaylists,
+                activeId = activePlaylistId,
+                pillLabel = playlistLabel,
+                pillBounds = playlistPillBounds,
+                onSelect = shellVm::setActivePlaylist,
+                onResync = {
+                    shellVm.resync(
+                        visiblePlaylists.filter {
+                            tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
+                        },
+                    )
+                },
+                onDismiss = { showRoomPlaylistPicker = false },
+            )
+        }
+    }
     if (showPlaylistPicker) {
         tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showPlaylistPicker = false }, stageLayout = true) {
             if (signedInProviders.size > 1) {
@@ -2184,6 +2232,12 @@ fun OwnTVShell(
                     pillLabel = playlistLabel,
                     pillBounds = playlistPillBounds,
                     onSelect = providerManagerVm::setActive,
+                    // Keep ordinary/library playlists reachable even with several providers signed in.
+                    onOpenRoomPlaylists = if (ordinaryVisiblePlaylists.isNotEmpty()) {
+                        { showPlaylistPicker = false; showRoomPlaylistPicker = true }
+                    } else {
+                        null
+                    },
                     onDismiss = { showPlaylistPicker = false },
                 )
             } else {

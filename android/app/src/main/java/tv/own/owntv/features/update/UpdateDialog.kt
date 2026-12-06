@@ -72,8 +72,12 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
     }
     val busy = state is AppUpdateManager.State.Idle || state is AppUpdateManager.State.Checking ||
         state is AppUpdateManager.State.Downloading
+    val installing = state is AppUpdateManager.State.Installing
     tv.own.owntv.ui.stage.StagePopup(
-        onDismiss = onDismiss,
+        // While installing, Back/outside must not hide the only Cancel escape. The button remains
+        // the explicit way out; a terminal callback closes the dialog through its state.
+        onDismiss = { if (!installing) onDismiss() },
+        dismissOnBackPress = !installing,
         title = stringResource(R.string.update_title),
         width = 900.mpx,
         scroll = false,

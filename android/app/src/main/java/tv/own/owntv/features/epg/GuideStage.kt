@@ -364,6 +364,9 @@ internal fun guideProgrammeActions(
     val canCatchup = vm.canCatchup(ch, p, now)
     val upcoming = p.stopMs > now
     val status = recording?.status
+    // Provider rows carry a provider:// placeholder that only the native tune path resolves, so the
+    // recorder would no-op. Keep existing rows cancellable but never offer a new one.
+    val recordable = tv.own.owntv.providers.sync.providerOfChannelStream(ch.streamUrl) == null
     return GuideProgrammeActions(
         reminderSet = reminderRows.any { it.channelId == ch.id && it.startMs == p.startMs },
         onReminder = if (p.startMs > now) ({ vm.toggleReminder(ch, p) }) else null,
@@ -382,11 +385,15 @@ internal fun guideProgrammeActions(
         onRecord = when (status) {
             tv.own.owntv.core.model.RecordingStatus.RECORDING -> ({ vm.stopRecording(recording) })
             tv.own.owntv.core.model.RecordingStatus.SCHEDULED -> ({ vm.cancelRecording(recording) })
-            else -> if (upcoming) ({ vm.record(ch, p) }) else null
+            else -> if (upcoming && recordable) ({ vm.record(ch, p) }) else null
         },
         seriesActive = seriesRule != null,
-        onSeries = if (upcoming) ({ seriesRule?.let { vm.stopSeries(it) } ?: vm.recordSeries(ch, p) }) else null,
-        onRecordFromCatchup = if (!upcoming && canCatchup && recording == null) ({ vm.record(ch, p) }) else null,
+        // An existing rule stays stoppable even on a provider channel (its rule predates the guard);
+        // only a new rule is refused there.
+        onSeries = if (upcoming && (recordable || seriesRule != null)) ({
+            seriesRule?.let { vm.stopSeries(it) } ?: vm.recordSeries(ch, p)
+        }) else null,
+        onRecordFromCatchup = if (!upcoming && canCatchup && recording == null && recordable) ({ vm.record(ch, p) }) else null,
         isFavorite = ch.id in favoriteIds,
         onFavorite = { vm.toggleFavoriteChannel(ch) },
         onPickEpg = onPickEpg,

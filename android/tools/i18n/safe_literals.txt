@@ -1037,6 +1037,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install committed; waiting for callback: ${error.javaClass.simpleName}
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install confirmation was not opened before the foreground window expired
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install refused status=$status
+1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install result did not arrive after the confirmation was opened
 1	technical	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	openstream-native-update
 1	file-path	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	openstream-native-update.apk
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update cancelled by user

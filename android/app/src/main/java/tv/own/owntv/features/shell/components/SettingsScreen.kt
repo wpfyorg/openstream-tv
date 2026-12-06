@@ -141,7 +141,6 @@ fun SettingsScreen(
     onSetZoom: (Int) -> Unit,
     fontCustomization: FontCustomization,
     onSetFontCustomization: (FontCustomization) -> Unit,
-    onOpenPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
     /**
      * Where Back from the **root** of this screen goes. Settings sits behind More, so leaving
@@ -405,7 +404,7 @@ fun SettingsScreen(
     CompositionLocalProvider(tv.own.owntv.features.settings.LocalSettingsSearch provides openSearch) {
     when (tab) {
         SettingsTab.LANGUAGE -> { LanguageSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
-        SettingsTab.SOURCES -> { tv.own.owntv.features.providers.ProviderManagerScreen(onExit = { tab = SettingsTab.ROOT }, modifier = modifier) }
+        SettingsTab.SOURCES -> { ManageSourcesScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
         SettingsTab.EPG -> { tv.own.owntv.features.settings.EpgSourcesScreen(onBack = { tab = SettingsTab.ROOT; consumeEpgAdd = false }, modifier = modifier, startOnAdd = consumeEpgAdd) }
         SettingsTab.BACKUP -> { BackupScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }
         SettingsTab.LOCAL_SYNC -> { LocalSyncScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }

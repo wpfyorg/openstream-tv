@@ -73,6 +73,7 @@ class CustomizeViewModel(
     private val customCategoryDao: CustomCategoryDao,
     private val contentOrderDao: ContentOrderDao,
     private val customize: CustomizationStore,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     /** Moves serialize so a fast second press snapshots the result of the first, never the stale
@@ -88,7 +89,10 @@ class CustomizeViewModel(
     // chosen "active playlist" filter also applies HERE: with playlist A selected you only see A's
     // categories, not B's. "All playlists" (default -1) still shows the merged set. Per-section Off
     // flags also hide that source's categories for the selected section.
-    private val ctx: StateFlow<Ctx> = activeProfileSources(settings, sourceDao)
+    private val ctx: StateFlow<Ctx> = tv.own.owntv.providers.sync.providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .map { aps -> Ctx(aps.profileId, aps.sources) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList()))
@@ -141,10 +145,9 @@ class CustomizeViewModel(
                 combine(
                     categoryDao.observe(sourceIds, type),
                     customize.observe(c.profileId, type),
-                    sourceDao.observeForProfile(c.profileId),
                     profileDao.observeById(c.profileId),
-                ) { cats, cust, sources, profile ->
-                    val providerNames = sources.associate { it.id to it.name }.takeIf { sourceIds.size > 1 }
+                ) { cats, cust, profile ->
+                    val providerNames = c.sources.associate { it.id to it.name }.takeIf { sourceIds.size > 1 }
                     // Provider folders + the user's custom combined categories in ONE list, so
                     // hide/rename/reorder apply uniformly (their keys share the CustomizeKeys
                     // namespace). Custom rows carry categoryId = null and no provider name.

@@ -165,6 +165,8 @@ class EpgViewModel internal constructor(
      * all; [canRecord] is what stops the button being offered for it.
      */
     fun record(channel: ChannelEntity, programme: EpgProgrammeEntity) {
+        // Provider rows carry a provider:// placeholder that only the native tune path can resolve.
+        if (tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) != null) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             val source = sourceDao.getById(channel.sourceId) ?: return@launch
@@ -207,7 +209,8 @@ class EpgViewModel internal constructor(
      * within a catch-up channel's archive.
      */
     fun canRecord(channel: ChannelEntity, programme: EpgProgrammeEntity, now: Long): Boolean =
-        programme.stopMs > now || canCatchup(channel, programme, now)
+        tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) == null &&
+            (programme.stopMs > now || canCatchup(channel, programme, now))
 
     fun stopRecording(recording: tv.own.owntv.core.database.entity.RecordingEntity) =
         recordings.stop(recording)
@@ -226,6 +229,7 @@ class EpgViewModel internal constructor(
 
     /** Record every future showing of this title on this channel. */
     fun recordSeries(channel: ChannelEntity, programme: EpgProgrammeEntity) {
+        if (tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) != null) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             recordings.addSeriesRule(pid, channel, programme.title)
@@ -628,8 +632,11 @@ class EpgViewModel internal constructor(
         viewModelScope.launch {
             val profileId = settings.activeProfileId.first()
             if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(profileId, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(profileId, channel.categoryId)) return@launch
+            val sourceUrl = withContext(kotlinx.coroutines.Dispatchers.IO) { sourceDao.getById(channel.sourceId)?.url }
+            val provider = tv.own.owntv.providers.sync.providerOfSourceUrl(sourceUrl)
+                ?: tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl)
             if (!tv.own.owntv.providers.sync.isProviderPlaybackAllowed(
-                    tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl),
+                    provider,
                     providerSessions.state.value.activeProvider,
                 )
             ) return@launch

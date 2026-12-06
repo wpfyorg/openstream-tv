@@ -43,6 +43,7 @@ class SportsPlayback(
     private val sourceDao: SourceDao,
     private val repository: SportsRepository,
     private val watchReader: WatchReader,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) {
     private val _session = MutableStateFlow<SportsSession?>(null)
     val session: StateFlow<SportsSession?> = _session.asStateFlow()
@@ -99,7 +100,10 @@ class SportsPlayback(
     suspend fun channelsFor(match: Match): List<WatchOption> {
         val config = settings.activeSportsConfig.first()
         val options = watchReader.found(match) { SportsMemory.rememberedFor(config, it) } ?: return emptyList()
-        val liveSources = activeProfileSources(settings, sourceDao).first().liveSourceIds
+        val liveSources = tv.own.owntv.providers.sync.providerVisibleSources(
+            activeProfileSources(settings, sourceDao),
+            providerSessions,
+        ).first().liveSourceIds
         return WatchList.of(options, WatchFilter.from(config, Locale.getDefault().language, liveSources)).shown
     }
 }

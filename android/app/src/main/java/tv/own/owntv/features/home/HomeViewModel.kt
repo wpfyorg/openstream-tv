@@ -56,6 +56,7 @@ import tv.own.owntv.player.HeroPreviewEngine
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.sync.ProviderProjection
 import tv.own.owntv.providers.sync.isProviderChannelVisible
+import tv.own.owntv.providers.sync.isProviderSourceVisible
 
 @Immutable
 data class HomeHeroMetadata(
@@ -364,7 +365,12 @@ class HomeViewModel(
             is TrendingHomeItem.Series -> Triple(MediaType.SERIES, item.series.titleSignature, item.series.parsedYear)
         }
         if (signature.isBlank()) return 1
+        val activeProvider = providerSessions.state.value.activeProvider
+        val sourceUrls = withContext(Dispatchers.IO) {
+            sourceDao.getAllOnce().associate { it.id to it.url }
+        }
         val sources = tv.own.owntv.core.repository.activeSourceIds(settings, sourceDao, pid, type)
+            .filter { isProviderSourceVisible(sourceUrls[it], activeProvider) }
         val rows = sources.flatMap { sid ->
             when (type) {
                 MediaType.MOVIE -> movieDao.trendingExact(sid, listOf(signature))

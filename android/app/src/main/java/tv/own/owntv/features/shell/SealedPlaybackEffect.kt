@@ -42,7 +42,9 @@ internal fun SealedPlaybackEffect(
                 val vod = movieVm.playingCategoryId() ?: seriesVm.playingCategoryId() ?: files.categoryOf(player.currentMediaUrl)
                 PlayingCategories(
                     live = liveVm.previewChannel.value?.categoryId,
-                    liveInPlayer = inPlayer() && (liveVm.liveOnExo.value || (player.isLiveContent && player.currentMediaUrl != null)),
+                    liveInPlayer = inPlayer() &&
+                        (liveVm.liveOnExo.value || liveVm.nativeTune.value != null ||
+                            (player.isLiveContent && player.currentMediaUrl != null)),
                     vod = vod,
                     liveArchive = vod == null && inPlayer() && !player.isLiveContent &&
                         (liveVm.catchupActive.value || liveVm.timeshiftOffsetSec.value != null),
@@ -54,6 +56,9 @@ internal fun SealedPlaybackEffect(
                 if (archive) player.discardBackgroundRestore()
                 liveVm.stopPreview()
                 liveVm.previewEngine.discardBackgroundRestore()
+                // The native provider tune keeps its own engine/session; stopping the playlist preview
+                // alone leaves it to resume over the relocked player.
+                liveVm.stopNativeTune()
             },
             stopVod = {
                 if (inPlayer()) exit()

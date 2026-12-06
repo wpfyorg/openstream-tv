@@ -79,6 +79,58 @@ class ProviderSourceFilterTest {
     }
 
     @Test
+    fun `independent local media and ordinary playlist rows survive provider filtering`() = runBlocking {
+        val manager = ProviderSessionManager(
+            FakeRepository(
+                ProviderSessionSnapshot(
+                    activeProvider = ProviderId.JIOTV,
+                    sessions = mapOf(ProviderId.JIOTV to session(ProviderId.JIOTV)),
+                ),
+            ),
+        )
+        manager.restore()
+
+        val localMovies = source(10, "local://movies").copy(
+            name = "Local films",
+            syncLive = false,
+            syncMovies = true,
+            syncSeries = false,
+        )
+        val localSeries = source(11, "local://series").copy(
+            name = "Local shows",
+            syncLive = false,
+            syncMovies = false,
+            syncSeries = true,
+        )
+        val playlist = source(12, "https://playlist.example/library.m3u").copy(
+            syncMovies = false,
+            syncSeries = false,
+        )
+        val jio = source(13, providerSourceUrl(ProviderId.JIOTV)).copy(
+            syncMovies = false,
+            syncSeries = false,
+        )
+        val airtel = source(14, providerSourceUrl(ProviderId.AIRTEL_XSTREAM)).copy(
+            syncMovies = false,
+            syncSeries = false,
+        )
+        val all = ActiveProfileSources(7, listOf(localMovies, localSeries, playlist, jio, airtel))
+
+        val visible = providerVisibleSources(flowOf(all), manager).first()
+        assertEquals(listOf(10L, 11L, 12L, 13L), visible.sources.map { it.id })
+        assertEquals(listOf(10L, 11L, 12L, 13L), visible.sourceIds)
+        // A signed-out provider still has no live rows, but every non-live row remains independent.
+        assertEquals(listOf(10L), visible.movieSourceIds)
+        assertEquals(listOf(11L), visible.seriesSourceIds)
+
+        manager.logout(ProviderId.JIOTV)
+        val signedOut = providerVisibleSources(flowOf(all), manager).first()
+        assertEquals(listOf(10L, 11L, 12L), signedOut.sources.map { it.id })
+        assertEquals(listOf(10L), signedOut.movieSourceIds)
+        assertEquals(listOf(11L), signedOut.seriesSourceIds)
+    }
+
+    @Test
     fun `provider channel visibility follows the active provider and keeps ordinary channels`() {
         val providerStream = providerChannelStream(ProviderId.JIOTV, "42")
         val ordinaryStream = "https://cdn.example/live.m3u8"

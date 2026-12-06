@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -67,13 +68,21 @@ class NativeLiveTuneHost internal constructor(
 
     private var open: OpenTune? = null
 
+    // A channel change builds a new engine; the viewer's player-local volume and mute must survive it.
+    private var lastVolume = 100
+    private var lastAudibleVolume = 100
+
     /** Opens [startChannelId] of [channels] on the native engine, replacing any open tune. */
     fun open(provider: ProviderId, channels: List<NativeTuneChannel>, startChannelId: String) {
         if (channels.isEmpty()) { stop(); return }
         val previous = open
         open = null
-        previous?.let(::closeHolder)
-        val engine = Media3NativePlayerEngine(context, client)
+        previous?.let {
+            lastVolume = it.engine.volume.value
+            if (lastVolume > 0) lastAudibleVolume = lastVolume
+            closeHolder(it)
+        }
+        val engine = Media3NativePlayerEngine(context, client, lastVolume, lastAudibleVolume)
         val controller = NativeLivePlayerController(tunes, engine, scope)
         val title = channels.firstOrNull { it.id == startChannelId }?.name ?: channels.first().name
         val tuneScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
@@ -81,6 +90,12 @@ class NativeLiveTuneHost internal constructor(
         val holder = OpenTune(controller, engine, adapter, tuneScope)
         open = holder
         _tune.value = NativeTuneUi(player = adapter, sink = engine, aspectRatio = engine.videoAspectRatio)
+        tuneScope.launch {
+            engine.volume.collect { volume ->
+                lastVolume = volume
+                if (volume > 0) lastAudibleVolume = volume
+            }
+        }
         holder.closedJob = tuneScope.launch {
             // A dismiss (provider switch/logout/reauthentication) releases the engine; drop the
             // holder so the shell stops rendering its surface.

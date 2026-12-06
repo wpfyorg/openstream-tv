@@ -195,6 +195,7 @@ class LiveViewModel internal constructor(
      * [RecordingSchedule.NO_GUIDE_RUNTIME_MINUTES] and is stopped from Downloads → Live TV.
      */
     fun recordNow(channel: ChannelEntity) {
+        if (isProviderChannel(channel)) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             // The programme is only known for the channel the guide pane is showing; from the list
@@ -226,6 +227,9 @@ class LiveViewModel internal constructor(
 
     /** Record [channel] between two picked times (#2); [onScheduled] gets the start once it is saved. */
     fun scheduleRecording(channel: ChannelEntity, startMs: Long, stopMs: Long, onScheduled: (Long) -> Unit) {
+        // A provider channel's streamUrl is a provider:// placeholder resolved only by the native
+        // tune path; the recorder cannot open it, so it must not be scheduled.
+        if (isProviderChannel(channel)) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             recordings.scheduleManual(pid, channel, startMs, stopMs)?.let { onScheduled(it.programmeStartMs) }
@@ -237,6 +241,7 @@ class LiveViewModel internal constructor(
         profileId: Long,
         programme: tv.own.owntv.core.parser.XtEpgEntry?,
     ): tv.own.owntv.core.database.entity.RecordingEntity? {
+        if (isProviderChannel(channel)) return null
         if (recordings.canRecordOn(channel.sourceId) !is StreamGrant.Allowed) return null
         val startMs = System.currentTimeMillis()
         // Start now: the programme is already under way and a live edge cannot be rewound, so the
@@ -315,6 +320,8 @@ class LiveViewModel internal constructor(
         val profileId: Long,
         val sourceIds: List<Long>,
         val sourceNames: Map<Long, String>,
+        /** Source rows that are native provider projections: native-only channels and categories. */
+        val providerSourceIds: Set<Long>,
     )
 
     // Observe the active profile's sources REACTIVELY so adding/removing a playlist refreshes Live TV
@@ -337,15 +344,23 @@ class LiveViewModel internal constructor(
                 aps.profileId,
                 liveIds,
                 aps.sources.filter { it.id in liveIds }.associate { it.id to it.name },
+                aps.sources
+                    .filter { tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) != null }
+                    .mapTo(mutableSetOf()) { it.id },
             )
         }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList(), emptyMap()))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList(), emptyMap(), emptySet()))
 
     /** Empty for zero/one active Live source so single-playlist layouts stay unchanged. */
     val providerNames: StateFlow<Map<Long, String>> = ctx
         .map { c -> c.sourceNames.takeIf { it.size > 1 } ?: emptyMap() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Sources whose channels only play through the native tune path (no playlist engine). */
+    val providerSourceIds: StateFlow<Set<Long>> = ctx
+        .map { it.providerSourceIds }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     // --- Native provider live playback --------------------------------------------------------------
     // A channel whose Room source is a provider projection never opens the playlist engines: its
@@ -751,13 +766,12 @@ class LiveViewModel internal constructor(
                 val multiSourceNames = c.sourceNames.takeIf { it.size > 1 }.orEmpty()
                 val categoriesById = cats.associateBy { it.id }
                 c to railWithCatchup(catchupCount > 0, builtIns) + folders.map { e ->
+                    val sourceId = e.categoryId?.let(categoriesById::get)?.sourceId
                     LiveRailItem(
                         key = e.categoryId?.let { LiveKey.Folder(it) } ?: LiveKey.Custom(e.customId!!),
                         title = e.displayName, locked = e.locked, sealed = e.sealed,
-                        providerName = e.categoryId
-                            ?.let(categoriesById::get)
-                            ?.sourceId
-                            ?.let(multiSourceNames::get),
+                        providerName = sourceId?.let(multiSourceNames::get),
+                        sourceId = sourceId,
                     )
                 }
             }
@@ -1290,6 +1304,8 @@ class LiveViewModel internal constructor(
 
     /** Keep [channel] for the grid, up to [limit] tiles. Adding one twice does nothing. */
     fun addToMultiview(channel: ChannelEntity, limit: Int) {
+        // A Multiview tile is a playlist engine; it cannot carry a provider session or its marker.
+        if (isProviderChannel(channel)) return
         val current = _multiviewSelection.value
         if (current.any { it.id == channel.id } || current.size >= limit) return
         _multiviewSelection.value = current + channel
@@ -1316,6 +1332,7 @@ class LiveViewModel internal constructor(
      * grid would drift the first time one of them changed.
      */
     fun tuneTile(engine: tv.own.owntv.player.LivePreviewEngine, channel: ChannelEntity, muted: Boolean) {
+        if (isProviderChannel(channel)) return
         viewModelScope.launch { live.playTile(engine, channel, muted) }
     }
 
@@ -1553,12 +1570,14 @@ class LiveViewModel internal constructor(
         // At a cold start the lock store's first read costs as much as the history query (0.3–0.6 s each on
         // the TCL with a 55k-channel playlist), and the start-up choice holds the splash on this call: read
         // it alongside the query, so the seal check below finds it already loaded.
+        // The newest history row may belong to a signed-out provider that is deliberately filtered
+        // out of ctx. Ask for a bounded window of the *visible* sources instead of reading one global
+        // row and giving up, so an ordinary playlist's last channel still resumes.
+        val ids = current.sourceIds.ifEmpty { listOf(-1L) }
         return kotlinx.coroutines.coroutineScope {
             launch { customize.observeHasLocks(pid).first() }
-            channelDao.recentlyWatched(pid, 1).first().firstOrNull()
-        }?.takeIf {
-            it.sourceId in current.sourceIds && !customize.sealsCategory(pid, it.categoryId)
-        }
+            channelDao.recentlyWatchedWithTimestampFiltered(pid, ids, 20).first()
+        }.firstOrNull { !customize.sealsCategory(pid, it.channel.categoryId) }?.channel
     }
 
     /** Final startup/deep-entry visibility check, including profile source and Customize policy. */
@@ -1586,8 +1605,7 @@ class LiveViewModel internal constructor(
         // the channel's own category the way the Guide/Search path does.
         if (list.none { it.id == channel.id }) {
             zapList.armFor(channel)
-            ensurePlaying(channel)
-            return true
+            return ensurePlaying(channel)
         }
         val key = _selected.value
         zapList.armFromBrowse(
@@ -1598,8 +1616,7 @@ class LiveViewModel internal constructor(
             key = key,
             categoryId = (key as? LiveKey.Folder)?.id,
         )
-        ensurePlaying(channel)
-        return true
+        return ensurePlaying(channel)
     }
 
     /**
@@ -1636,9 +1653,9 @@ class LiveViewModel internal constructor(
         } else {
             zapList.armFor(channel)
         }
-        ensurePlaying(channel)
-        recordLiveHistory(channel, immediate = true)
-        return true
+        val started = ensurePlaying(channel)
+        if (started) recordLiveHistory(channel, immediate = true)
+        return started
     }
 
     /** Zap to the neighbouring channel ([delta] = +1 down / -1 up) — see [LiveZapList.next] for how
@@ -1738,10 +1755,16 @@ class LiveViewModel internal constructor(
                 }
                 val currentCustom = custom.value
 
-                // Stage 1: query the currently playing source.
-                val currentSourceCandidates = channelDao.findByNumber(
-                    listOf(currentChannel.sourceId), number,
-                ).filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
+                // Stage 1: query the currently playing source, but only while it is still an active
+                // source. A provider switch can leave playingChannel briefly pointing at a retained
+                // row; reporting Found for it would make the HUD claim a tune that playChannel refuses.
+                val currentSourceCandidates = if (currentChannel.sourceId in snapshotSourceIds) {
+                    channelDao.findByNumber(
+                        listOf(currentChannel.sourceId), number,
+                    ).filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
+                } else {
+                    emptyList()
+                }
 
                 if (currentSourceCandidates.isNotEmpty()) {
                     val resolvedId = tv.own.owntv.player.resolveDirectTuneCandidate(
@@ -1886,11 +1909,14 @@ class LiveViewModel internal constructor(
      *  full **mpv** player ONLY if ExoPlayer **errors** (a stream it can't open) — never just
      *  because it's still loading (clicking OK before the preview is ready used to drop to mpv and
      *  stick on a black screen for HLS). */
-    fun ensurePlaying(channel: ChannelEntity) {
+    fun ensurePlaying(channel: ChannelEntity): Boolean {
         // A deliberate pick, not a CH+/- step: an unclaimed zap press must not be timed against it.
-        if (!isProviderPlayable(providerOf(channel))) return
+        // Returning the result closes the window between the caller's check and this tune: a sign-out
+        // or switch that lands in between must not let the caller mount the fullscreen chrome.
+        if (!isProviderPlayable(providerOf(channel))) return false
         tv.own.owntv.player.ZapTiming.shared.clear()
         startTune(channel)
+        return true
     }
 
     /** [ensurePlaying] without forgetting the zap press: the tune a CH+/- step opens, timed from that press. */
@@ -1990,8 +2016,7 @@ class LiveViewModel internal constructor(
         } else {
             zapList.armFromBrowse(zapChannels, title = null, key = null, categoryId = null)
         }
-        ensurePlaying(channel)
-        return true
+        return ensurePlaying(channel)
     }
 
     private var historyJob: Job? = null

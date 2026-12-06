@@ -79,10 +79,11 @@ internal class AutoStartProfileGate(private val app: Application) : Application.
         // Whichever signal came first, the other one must not lock again a moment later.
         AutoStartLaunchMark.clear(activity)
         val session = activity.getViewModel<ProfileGateSessionViewModel>()
-        val authenticated = session.authenticatedProfileId ?: return
-        val profiles = (activity.getViewModel<ProfilesViewModel>().profileState.value as? ProfileLoadState.Loaded)
+        val profilesVm = activity.getViewModel<ProfilesViewModel>()
+        val profileToRelock = session.profileToRelock(profilesVm.activeProfileId.value) ?: return
+        val profiles = (profilesVm.profileState.value as? ProfileLoadState.Loaded)
             ?.profiles.orEmpty()
-        val hasPin = profiles.any { it.id == authenticated && it.pinHash != null }
+        val hasPin = profiles.any { it.id == profileToRelock && it.pinHash != null }
         if (!AutoStartPolicy.regateOnLaunch(launchMarkAgeMs, hasPin)) return
         stopPlaybackForProfileGate(activity.getViewModel(), activity.get())
         session.invalidateAuthentication()

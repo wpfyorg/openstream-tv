@@ -61,6 +61,8 @@ import tv.own.owntv.providers.playback.PlaybackDrmScheme
 internal class Media3NativePlayerEngine(
     private val context: Context,
     private val baseClient: OkHttpClient,
+    initialVolume: Int = 100,
+    initialVolumeBeforeMute: Int = 100,
 ) : NativePlayerEngine, NativeVideoSink {
 
     /** Marker sampling cadence for the debug "position advancing" marker. */
@@ -76,9 +78,9 @@ internal class Media3NativePlayerEngine(
     private val aspectRatio = VideoAspectRatioTracker()
     val videoAspectRatio: StateFlow<Float?> = aspectRatio.ratio
 
-    private val _volume = MutableStateFlow(100)
+    private val _volume = MutableStateFlow(initialVolume.coerceIn(0, 100))
     val volume: StateFlow<Int> = _volume.asStateFlow()
-    private var volumeBeforeMute = 100
+    private var volumeBeforeMute = initialVolumeBeforeMute.coerceIn(1, 100)
 
     /** Player-local gain only; system stream volume is deliberately untouched. */
     fun adjustVolume(delta: Int) {
@@ -101,6 +103,7 @@ internal class Media3NativePlayerEngine(
     private var positionJob: Job? = null
 
     init {
+        player.volume = _volume.value / 100f
         // Live audio behaves like the rest of the app: it takes audio focus (duck, don't pause) and
         // pauses when headphones disconnect or a noisy route appears.
         player.setAudioAttributes(

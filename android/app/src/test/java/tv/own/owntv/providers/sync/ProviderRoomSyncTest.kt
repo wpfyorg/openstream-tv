@@ -13,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -25,6 +26,7 @@ import tv.own.owntv.core.database.dao.EpgDao
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.entity.CategoryEntity
 import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.database.entity.ProfileSourceCrossRef
 import tv.own.owntv.core.database.entity.SourceEntity
 import tv.own.owntv.core.model.MediaType
@@ -64,9 +66,13 @@ class ProviderRoomSyncTest {
         override val provider: ProviderId,
         private val channels: List<ProviderChannel>,
         private val gate: CompletableDeferred<Unit>? = null,
+        private val guideGate: CompletableDeferred<Unit>? = null,
+        private val programmes: List<ProviderProgramme> = emptyList(),
     ) : ProviderCatalogSource {
         val channelsStarted = AtomicBoolean(false)
+        val guideStarted = AtomicBoolean(false)
         val channelCalls = AtomicInteger(0)
+        val guideCalls = AtomicInteger(0)
 
         override suspend fun channels(session: ProviderSession): List<ProviderChannel> {
             channelCalls.incrementAndGet()
@@ -79,7 +85,12 @@ class ProviderRoomSyncTest {
             session: ProviderSession,
             channels: List<ProviderChannel>,
             day: LocalDate,
-        ): List<ProviderProgramme>? = null
+        ): List<ProviderProgramme>? {
+            guideCalls.incrementAndGet()
+            guideStarted.set(true)
+            guideGate?.await()
+            return programmes
+        }
     }
 
     private class FakeStore {
@@ -87,6 +98,7 @@ class ProviderRoomSyncTest {
         private val sources = mutableListOf<SourceEntity>()
         private val categories = mutableListOf<CategoryEntity>()
         private val channels = mutableListOf<ChannelEntity>()
+        private val programmes = mutableListOf<EpgProgrammeEntity>()
         private val links = mutableMapOf<Long, MutableList<Long>>()
         private var nextSourceId = 1L
         private var nextCategoryId = 100L
@@ -101,6 +113,8 @@ class ProviderRoomSyncTest {
         fun sourceSnapshot(): List<SourceEntity> = synchronized(lock) { sources.toList() }
 
         fun channelSnapshot(): List<ChannelEntity> = synchronized(lock) { channels.toList() }
+
+        fun programmeSnapshot(): List<EpgProgrammeEntity> = synchronized(lock) { programmes.toList() }
 
         fun sourceDao(): SourceDao = proxy(SourceDao::class.java) { method, args ->
             synchronized(lock) {
@@ -136,15 +150,23 @@ class ProviderRoomSyncTest {
                     "remoteIdsForSource" -> categories
                         .filter { it.sourceId == args[0] as Long && it.mediaType == args[1] as MediaType }
                         .mapNotNull { it.remoteId }
-                    "upsertAll" -> {
+                    "insertAll" -> {
                         @Suppress("UNCHECKED_CAST")
                         val rows = args[0] as List<CategoryEntity>
                         rows.map { row ->
                             val stored = row.copy(id = nextCategoryId++)
-                            categories.removeAll { it.sourceId == row.sourceId && it.remoteId == row.remoteId }
                             categories += stored
                             stored.id
                         }
+                    }
+                    "updateAll" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val rows = args[0] as List<CategoryEntity>
+                        rows.forEach { row ->
+                            val index = categories.indexOfFirst { it.id == row.id }
+                            if (index >= 0) categories[index] = row else categories += row
+                        }
+                        Unit
                     }
                     "findByRemoteIds" -> {
                         @Suppress("UNCHECKED_CAST")
@@ -169,18 +191,18 @@ class ProviderRoomSyncTest {
         fun channelDao(): ChannelDao = proxy(ChannelDao::class.java) { method, args ->
             synchronized(lock) {
                 when (method.name) {
-                    "upsertAll" -> {
+                    "insertAll" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val rows = args[0] as List<ChannelEntity>
+                        rows.forEach { row -> channels += row.copy(id = nextChannelId++) }
+                        Unit
+                    }
+                    "updateAll" -> {
                         @Suppress("UNCHECKED_CAST")
                         val rows = args[0] as List<ChannelEntity>
                         rows.forEach { row ->
-                            val index = channels.indexOfFirst {
-                                it.sourceId == row.sourceId && it.remoteId == row.remoteId
-                            }
-                            if (index >= 0) {
-                                channels[index] = row.copy(id = channels[index].id)
-                            } else {
-                                channels += row.copy(id = nextChannelId++)
-                            }
+                            val index = channels.indexOfFirst { it.id == row.id }
+                            if (index >= 0) channels[index] = row else channels += row
                         }
                         Unit
                     }
@@ -201,10 +223,17 @@ class ProviderRoomSyncTest {
             }
         }
 
-        fun epgDao(): EpgDao = proxy(EpgDao::class.java) { method, _ ->
-            when (method.name) {
-                "upsertChannels", "upsertProgrammes" -> Unit
-                else -> fallback(method)
+        fun epgDao(): EpgDao = proxy(EpgDao::class.java) { method, args ->
+            synchronized(lock) {
+                when (method.name) {
+                    "upsertChannels" -> Unit
+                    "upsertProgrammes" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        programmes += args[0] as List<EpgProgrammeEntity>
+                        Unit
+                    }
+                    else -> fallback(method)
+                }
             }
         }
     }
@@ -247,6 +276,8 @@ class ProviderRoomSyncTest {
         default: Long,
         catalogs: List<FakeCatalog>,
         extraSessions: List<ProviderId> = emptyList(),
+        transactionGate: CompletableDeferred<Unit>? = null,
+        transactionEntered: AtomicBoolean? = null,
     ): Harness {
         val providers = (listOf(active) + extraSessions).distinct()
         val manager = ProviderSessionManager(
@@ -270,6 +301,11 @@ class ProviderRoomSyncTest {
             activeProfileId = MutableStateFlow(profileId),
             defaultSourceId = defaultSource,
             setDefaultSource = { defaultSource.value = it },
+            transaction = { block ->
+                transactionEntered?.set(true)
+                transactionGate?.await()
+                block()
+            },
             scope = scope,
             io = Dispatchers.IO,
             today = { LocalDate.of(2026, 12, 5) },
@@ -305,6 +341,32 @@ class ProviderRoomSyncTest {
     }
 
     @Test
+    fun `signing out never clears an ordinary playlist default`() = runBlocking {
+        val store = FakeStore()
+        val ordinary = store.addSource(
+            SourceEntity(
+                name = "My library",
+                type = SourceType.M3U,
+                url = "https://playlist.example/library.m3u",
+                syncLive = true,
+                createdAt = 0,
+            ),
+        )
+        val catalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")))
+        val harness = harness(store, ProviderId.JIOTV, ordinary.id, listOf(catalog))
+        try {
+            await { store.channelSnapshot().any { it.name == "A1" } }
+            // The user chose the ordinary playlist as the active filter after the provider projected.
+            harness.defaultSource.value = ordinary.id
+            harness.manager.logout(ProviderId.JIOTV)
+            delay(250)
+            assertEquals(ordinary.id, harness.defaultSource.value)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun `an unrelated pending login edit does not restart the active projection`() = runBlocking {
         val store = FakeStore()
         val catalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")))
@@ -330,6 +392,165 @@ class ProviderRoomSyncTest {
     }
 
     @Test
+    fun `a repeated projection updates rows in place instead of replacing their local ids`() = runBlocking {
+        val store = FakeStore()
+        val catalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")))
+        val harness = harness(store, ProviderId.JIOTV, default = -1L, catalogs = listOf(catalog))
+        try {
+            await { catalog.channelCalls.get() == 1 && store.channelSnapshot().isNotEmpty() }
+            val first = store.channelSnapshot().single { it.remoteId == "a1" }
+            val firstSource = store.sourceSnapshot().single { providerOfSourceUrl(it.url) == ProviderId.JIOTV }
+
+            harness.sync.retry()
+            await { catalog.channelCalls.get() == 2 && store.channelSnapshot().count { it.remoteId == "a1" } == 1 }
+
+            val second = store.channelSnapshot().single { it.remoteId == "a1" }
+            assertEquals(first.id, second.id)
+            assertEquals(firstSource.id, second.sourceId)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun `signing out during an in-flight catalogue read publishes no channels and clears the default`() = runBlocking {
+        val store = FakeStore()
+        val known = store.addSource(source(provider = ProviderId.JIOTV))
+        val gate = CompletableDeferred<Unit>()
+        val catalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")), gate)
+        val harness = harness(store, ProviderId.JIOTV, known.id, listOf(catalog))
+        try {
+            await { catalog.channelsStarted.get() }
+            harness.manager.logout(ProviderId.JIOTV)
+            gate.complete(Unit)
+
+            await { harness.defaultSource.value == -1L }
+            delay(250)
+            assertFalse(store.channelSnapshot().any { it.name == "A1" })
+            // The source row is retained for a future re-login; only its visibility and default change.
+            assertTrue(store.sourceSnapshot().any { providerOfSourceUrl(it.url) == ProviderId.JIOTV })
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun `switching during the guide fill does not commit the old provider guide`() = runBlocking {
+        val store = FakeStore()
+        val guideGate = CompletableDeferred<Unit>()
+        val oldCatalog = FakeCatalog(
+            ProviderId.JIOTV,
+            listOf(ProviderChannel(id = "a1", name = "A1", guideId = "g1")),
+            guideGate = guideGate,
+            programmes = listOf(
+                ProviderProgramme(
+                    channelId = "a1",
+                    title = "Old provider show",
+                    startMillis = 1_000,
+                    endMillis = 2_000,
+                ),
+            ),
+        )
+        val newCatalog = FakeCatalog(ProviderId.AIRTEL_XSTREAM, listOf(channel("b1", "B1")))
+        val harness = harness(
+            store,
+            ProviderId.JIOTV,
+            default = -1L,
+            catalogs = listOf(oldCatalog, newCatalog),
+            extraSessions = listOf(ProviderId.AIRTEL_XSTREAM),
+        )
+        try {
+            await { oldCatalog.guideStarted.get() }
+            val oldSource = store.sourceSnapshot().first { providerOfSourceUrl(it.url) == ProviderId.JIOTV }
+            harness.defaultSource.value = oldSource.id
+            harness.manager.switchActive(ProviderId.AIRTEL_XSTREAM)
+            guideGate.complete(Unit)
+
+            await { store.channelSnapshot().any { it.name == "B1" } }
+            delay(250)
+            assertTrue(store.programmeSnapshot().none { it.title == "Old provider show" })
+            val newSource = store.sourceSnapshot().first {
+                providerOfSourceUrl(it.url) == ProviderId.AIRTEL_XSTREAM
+            }
+            assertEquals(newSource.id, harness.defaultSource.value)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun `a switch that lands while the Room transaction is committing leaves a coherent active provider`() = runBlocking {
+        val store = FakeStore()
+        val transactionGate = CompletableDeferred<Unit>()
+        val transactionEntered = AtomicBoolean(false)
+        val oldCatalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")))
+        val newCatalog = FakeCatalog(ProviderId.AIRTEL_XSTREAM, listOf(channel("b1", "B1")))
+        val harness = harness(
+            store,
+            ProviderId.JIOTV,
+            default = -1L,
+            catalogs = listOf(oldCatalog, newCatalog),
+            extraSessions = listOf(ProviderId.AIRTEL_XSTREAM),
+            transactionGate = transactionGate,
+            transactionEntered = transactionEntered,
+        )
+        try {
+            await { transactionEntered.get() }
+            val oldSource = store.sourceSnapshot().first { providerOfSourceUrl(it.url) == ProviderId.JIOTV }
+            harness.defaultSource.value = oldSource.id
+            harness.manager.switchActive(ProviderId.AIRTEL_XSTREAM)
+            transactionGate.complete(Unit)
+
+            await { store.channelSnapshot().any { it.name == "B1" } }
+            // The cancelled pass's write cannot be interrupted mid-transaction, so its retained row
+            // may commit; consumers must see only the new active provider, and the default must follow.
+            assertTrue(store.channelSnapshot().any { it.name == "A1" })
+            val newSource = store.sourceSnapshot().first {
+                providerOfSourceUrl(it.url) == ProviderId.AIRTEL_XSTREAM
+            }
+            assertEquals(newSource.id, harness.defaultSource.value)
+            val visible = providerVisibleSources(
+                kotlinx.coroutines.flow.flowOf(
+                    tv.own.owntv.core.repository.ActiveProfileSources(profileId, store.sourceSnapshot()),
+                ),
+                harness.manager,
+            ).first()
+            assertEquals(
+                listOf(newSource.id),
+                visible.sources.filter { providerOfSourceUrl(it.url) != null }.map { it.id },
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun `signing out an inactive provider leaves the active projection and default alone`() = runBlocking {
+        val store = FakeStore()
+        val catalog = FakeCatalog(ProviderId.JIOTV, listOf(channel("a1", "A1")))
+        val harness = harness(
+            store,
+            ProviderId.JIOTV,
+            default = -1L,
+            catalogs = listOf(catalog),
+            extraSessions = listOf(ProviderId.AIRTEL_XSTREAM),
+        )
+        try {
+            await { catalog.channelCalls.get() == 1 && store.channelSnapshot().any { it.name == "A1" } }
+            // The user's All-playlists choice is not replaced just because a provider projected.
+            val activeDefault = harness.defaultSource.value
+            assertEquals(-1L, activeDefault)
+            harness.manager.logout(ProviderId.AIRTEL_XSTREAM)
+            delay(300)
+            assertEquals(1, catalog.channelCalls.get())
+            assertEquals(activeDefault, harness.defaultSource.value)
+            assertTrue(store.channelSnapshot().any { it.name == "A1" })
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun `switching during an in-flight projection discards the old provider rows`() = runBlocking {
         val store = FakeStore()
         val gate = CompletableDeferred<Unit>()
@@ -344,6 +565,8 @@ class ProviderRoomSyncTest {
         )
         try {
             await { oldCatalog.channelsStarted.get() }
+            val oldSource = store.sourceSnapshot().first { providerOfSourceUrl(it.url) == ProviderId.JIOTV }
+            harness.defaultSource.value = oldSource.id
             harness.manager.switchActive(ProviderId.AIRTEL_XSTREAM)
             gate.complete(Unit)
 

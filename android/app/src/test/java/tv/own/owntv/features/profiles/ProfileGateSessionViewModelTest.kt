@@ -51,6 +51,21 @@ class ProfileGateSessionViewModelTest {
     }
 
     @Test
+    fun `a relock revokes Back restoring the profile from the chooser`() {
+        val vm = ProfileGateSessionViewModel()
+        vm.authenticateProfile(42L)
+        vm.requestSwitchProfile()
+        assertEquals(42L, vm.profileToRelock(42L))
+        vm.invalidateAuthentication()
+        assertNull(vm.profileToRelock(42L))
+
+        vm.cancelSwitchProfileRequest(42L)
+
+        assertNull(vm.authenticatedProfileId)
+        assertFalse(vm.switchProfileRequested)
+    }
+
+    @Test
     fun `add-profile flow opens and cancels back to the gate without authenticating`() {
         val vm = ProfileGateSessionViewModel()
         vm.startAddingProfile()

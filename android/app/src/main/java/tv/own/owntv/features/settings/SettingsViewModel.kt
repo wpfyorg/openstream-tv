@@ -12,6 +12,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -94,6 +95,7 @@ class SettingsViewModel(
     // Adding a playlist is core's sequence, not a copy of it — see [importState].
     private val importer: SourceImporter,
     private val sourceEditor: SourceEditor,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
     companion object {
         private const val TAG = "OwnTVHome"
@@ -179,9 +181,17 @@ class SettingsViewModel(
     }
 
     /** The profile's playlists; null until the first read, so a count never shows 0 while loading. */
-    val loadedSources: StateFlow<List<SourceEntity>?> = settings.activeProfileId
-        .flatMapLatest { pid -> if (pid < 0) flowOf(emptyList()) else sourceRepository.observeSources(pid) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val loadedSources: StateFlow<List<SourceEntity>?> = combine(
+        settings.activeProfileId
+            .flatMapLatest { pid -> if (pid < 0) flowOf(emptyList()) else sourceRepository.observeSources(pid) },
+        providerSessions.state.map { it.activeProvider }.distinctUntilChanged(),
+    ) { sources, activeProvider ->
+        // Retained provider rows are not user-manageable playlists; they stay in Room for re-login
+        // but only the active projection may surface in source/playlist settings.
+        sources.filter {
+            tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProvider)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val sources: StateFlow<List<SourceEntity>> = loadedSources
         .map { it.orEmpty() }
@@ -658,7 +668,12 @@ class SettingsViewModel(
         query: String,
     ): List<tv.own.owntv.core.database.entity.ChannelEntity> {
         if (profileId < 0L) return emptyList()
-        val sources = sourceDao.observeForProfile(profileId).first().filter { it.syncLive }
+        // Retained provider rows stay in Room for re-login, but a signed-out provider is not a
+        // selectable startup source until it is active again.
+        val activeProvider = providerSessions.state.value.activeProvider
+        val sources = sourceDao.observeForProfile(profileId).first().filter {
+            it.syncLive && tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProvider)
+        }
         val defaultSourceId = settings.defaultSourceId.first()
         val sourceIds = if (defaultSourceId > 0L && sources.any { it.id == defaultSourceId }) {
             listOf(defaultSourceId)

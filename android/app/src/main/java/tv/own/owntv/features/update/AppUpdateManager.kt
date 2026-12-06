@@ -262,7 +262,8 @@ internal class AppUpdateManager(
 
     /**
      * Called by the foreground Activity after it launched [confirmation] (or failed to). A successful
-     * launch stops the pre-launch timer; the system installer now owns the session.
+     * launch replaces the pre-launch timer with a bounded post-launch watchdog; the system installer
+     * owns the session, but a dropped terminal callback must not leave [State.Installing] forever.
      */
     fun onConfirmationLaunched(launched: Boolean) {
         synchronized(installLock) {
@@ -273,7 +274,21 @@ internal class AppUpdateManager(
             }
             if (_confirmation.compareAndSet(pending, null)) {
                 confirmationTimeout?.cancel()
-                confirmationTimeout = null
+                val sessionId = pendingSessionId
+                if (sessionId == null) {
+                    failInstall(null)
+                } else {
+                    // A launched installer is not proof of a terminal callback. Keep a bounded
+                    // post-launch watchdog so a dropped STATUS_SUCCESS/ABORTED (or an installer
+                    // Activity dismissed by the OEM) cannot leave Installing stuck for the process.
+                    confirmationTimeout = scope.launch {
+                        delay(INSTALL_WATCHDOG_MS)
+                        expireInstall(
+                            sessionId,
+                            "install result did not arrive after the confirmation was opened",
+                        )
+                    }
+                }
             }
         }
     }
@@ -342,17 +357,17 @@ internal class AppUpdateManager(
                 delay(CONFIRMATION_WINDOW_MS)
                 val pending = _confirmation.value
                 if (pending != null && pendingSessionId == sessionId && _confirmation.compareAndSet(pending, null)) {
-                    Log.w(TAG, "install confirmation was not opened before the foreground window expired")
-                    expireConfirmation(sessionId)
+                    expireInstall(sessionId, "install confirmation was not opened before the foreground window expired")
                 }
             }
         }
     }
 
-    /** Ends a confirmation that never reached the foreground, but only if it is still the live session. */
-    private fun expireConfirmation(sessionId: Int) {
+    /** Ends an install whose confirmation or result never arrived, but only for the live session. */
+    private fun expireInstall(sessionId: Int, reason: String) {
         synchronized(installLock) {
             if (_state.value !is State.Installing || pendingSessionId != sessionId) return
+            Log.w(TAG, reason)
             pendingSessionId?.let(::abandonSession)
             val info = pendingRelease
             clearPending()
@@ -677,6 +692,7 @@ internal class AppUpdateManager(
         const val READ_TIMEOUT_SECONDS = 60L
         const val DOWNLOAD_TIMEOUT_SECONDS = 300L
         const val CONFIRMATION_WINDOW_MS = 120_000L
+        const val INSTALL_WATCHDOG_MS = 15 * 60_000L
         val REDIRECT_CODES = 300..399
     }
 }

@@ -952,7 +952,7 @@ fun LiveScreen(
             focusStartMs = null,
             startDay = programmeDay,
             onWatch = { if (vm.watchFullscreen(ch, emptyList()) && (!externalPlayerOn || vm.isProviderChannel(ch))) onFullscreen() },
-            onPlayFromStart = { p -> if (vm.playCatchupProgramme(ch, p) && !externalPlayerOn) onFullscreen() },
+            onPlayFromStart = { p -> if (vm.playCatchupProgramme(ch, p)) onFullscreen() },
             onDismiss = { programmeDetails = null; scope.launch { restoreToContextRow() } },
         )
     }
@@ -965,7 +965,9 @@ fun LiveScreen(
             jumpWindowSec = remember(ch.id) { vm.catchupWindowOf(ch) },
             onJump = { offset ->
                 catchupChannel = null
-                if (vm.playCatchupAt(ch, offset) && !externalPlayerOn) onFullscreen()
+                // The jump always starts the internal timeshift, whatever the external live-player
+                // setting says, so the player it opened must be brought to full screen.
+                if (vm.playCatchupAt(ch, offset)) onFullscreen()
             },
             onDismiss = { catchupChannel = null },
         )
@@ -1026,8 +1028,10 @@ fun LiveScreen(
     contextChannel?.let { ch ->
         // Names the entry: Archive with a guide, the upstream "Catch-up" label without one.
         val menuHasGuide by produceState(false, ch.id) { value = vm.hasGuideData(ch) }
+        val providerChannel = vm.isProviderChannel(ch)
         ChannelContextMenu(
             channel = ch,
+            providerChannel = providerChannel,
             title = ch.name,
             subtitle = listOfNotNull(headerLabel, vm.sourceNameOf(ch.sourceId)).joinToString(" · "),
             isFavorite = favoriteIds.contains(ch.id),
@@ -1053,7 +1057,7 @@ fun LiveScreen(
             onPlayExternal = { vm.playExternal(ch); contextChannel = null },
             // Only offered once Multiview is switched on. Adding is silent apart from the toast: the
             // grid opens when the user plays a channel, which is the gesture that says "now".
-            onAddToMultiview = if (multiviewEnabled) {
+            onAddToMultiview = if (multiviewEnabled && !providerChannel) {
                 {
                     vm.addToMultiview(ch, multiviewTiles)
                     multiviewToast.show(
@@ -1189,6 +1193,8 @@ fun LiveScreen(
 @Composable
 private fun ChannelContextMenu(
     channel: ChannelEntity,
+    /** Provider rows carry a provider:// marker the recorder/playlist engines cannot open. */
+    providerChannel: Boolean,
     title: String,
     subtitle: String?,
     isFavorite: Boolean,
@@ -1235,8 +1241,11 @@ private fun ChannelContextMenu(
         // Record this channel from now. The guide's Record needs a programme, so a channel
         // the provider publishes no guide for can only be recorded from here. While it records, the
         // same row stops it — pressing Record again would start a second copy on another connection.
-        add(MenuAction("record", stringResource(if (isRecording) R.string.recording_stop else R.string.recording_record), OwnTVIcon.REC, group = watch, onClick = onRecord))
-        add(MenuAction("schedule_record", stringResource(R.string.recording_schedule), OwnTVIcon.CLOCK, group = watch, onClick = onScheduleRecord))
+        // A provider channel's marker is not an openable stream for the recorder.
+        if (!providerChannel) {
+            add(MenuAction("record", stringResource(if (isRecording) R.string.recording_stop else R.string.recording_record), OwnTVIcon.REC, group = watch, onClick = onRecord))
+            add(MenuAction("schedule_record", stringResource(R.string.recording_schedule), OwnTVIcon.CLOCK, group = watch, onClick = onScheduleRecord))
+        }
         if (onAddToMultiview != null) {
             add(MenuAction("add_to_multiview", stringResource(R.string.multiview_add_to), OwnTVIcon.MULTIVIEW, group = watch, onClick = onAddToMultiview))
         }
