@@ -70,13 +70,17 @@ class CustomizeItemsViewModel(
     private val customCategoryDao: CustomCategoryDao,
     private val customize: CustomizationStore,
     private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     private data class Ctx(val profileId: Long, val sources: List<tv.own.owntv.core.database.entity.SourceEntity>) {
         fun sourceIdsFor(type: MediaType): List<Long> = ActiveProfileSources(profileId, sources).sourceIdsFor(type)
     }
 
-    private val ctx: StateFlow<Ctx> = activeProfileSources(settings, sourceDao)
+    private val ctx: StateFlow<Ctx> = tv.own.owntv.providers.sync.providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .map { aps -> Ctx(aps.profileId, aps.sources) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList()))

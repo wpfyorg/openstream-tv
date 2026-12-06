@@ -12,12 +12,12 @@
     </style>
 
     <!--
-      Launch theme (audit ST3). The activity starts in this theme so the cold start shows the flip-card
-      mark on the same window background as Theme.OwnTV — no colour flash at handoff — and
-      MainActivity switches to Theme.OwnTV via postSplashScreenTheme once a real destination is ready.
-      One child per icon colour, set on that colour's launcher activity in the manifest. Here (API < 31,
-      drawn by the compat library) the icon is the still card; values-v31 swaps in the flip animation
-      and adds the wordmark at the bottom.
+      Launch theme (audit ST3). The activity starts in this theme so the cold start shows the
+      OpenStream TV ring on the same window background as Theme.OwnTV — no colour flash at handoff —
+      and MainActivity switches to Theme.OwnTV via postSplashScreenTheme once a real destination is
+      ready. One child per icon colour, set on that colour's launcher activity in the manifest. Here
+      (API < 31, drawn by the compat library) the icon is the still ring; values-v31 swaps in the
+      scale-in and adds the lockup at the bottom.
     -->
     <style name="Theme.OwnTV.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/owntv_window_bg</item>

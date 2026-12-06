@@ -13,7 +13,16 @@ class ProviderIdTest {
         val ids = ProviderId.entries.map { it.wireId }
         assertEquals(ProviderId.entries.size, ids.toSet().size)
         assertEquals(
-            listOf("jiotv", "jiotv_plus", "fastway", "airtel_xstream", "tata_play", "playbox_tv", "vzy"),
+            listOf(
+                "jiotv",
+                "jiotv_plus",
+                "fastway",
+                "airtel_xstream",
+                "tata_play",
+                "playbox_tv",
+                "vzy",
+                "iptv_org",
+            ),
             ids,
         )
     }
@@ -41,6 +50,9 @@ class ProviderIdTest {
         assertTrue(ProviderId.VZY.loginCapabilities.supports(ProviderLoginMethod.GUEST))
         assertFalse(ProviderId.VZY.loginCapabilities.supports(ProviderLoginMethod.OTP))
         assertFalse(ProviderId.VZY.loginCapabilities.supports(ProviderLoginMethod.PASSWORD))
+        assertTrue(ProviderId.IPTV_ORG.loginCapabilities.supports(ProviderLoginMethod.GUEST))
+        assertFalse(ProviderId.IPTV_ORG.loginCapabilities.supports(ProviderLoginMethod.OTP))
+        assertFalse(ProviderId.IPTV_ORG.loginCapabilities.supports(ProviderLoginMethod.PASSWORD))
     }
 
     @Test

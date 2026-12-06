@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,9 @@ import tv.own.owntv.core.content.SearchResults
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.sync.ProviderProjection
+import tv.own.owntv.providers.sync.providerVisibleSources
 
 /**
  * Cross-section search over a profile's channels, movies and series.
@@ -54,26 +58,40 @@ class SearchViewModel(
     private val settings: SettingsRepository,
     private val searchReader: SearchReader,
     private val metadata: MetadataRepository,
+    providerSessions: ProviderSessionManager,
+    providerProjection: ProviderProjection,
 ) : ViewModel() {
 
     // Observe the active profile's sources reactively so adding/removing a playlist refreshes Search
     // immediately (was read once at startup, so a new playlist showed nothing until app restart).
-    // Per-section Off flags split the id sets so an Off section never surfaces in results.
-    private val ctx: StateFlow<ActiveProfileSources> = activeProfileSources(settings, sourceDao)
+    // Per-section Off flags split the id sets so an Off section never surfaces in results. Provider
+    // projections are narrowed to the active provider so a signed-out provider's retained rows never
+    // appear in Search or its launcher rows.
+    private val ctx: StateFlow<ActiveProfileSources> = providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, ActiveProfileSources(-1L, emptyList()))
 
+    /** Re-runs Search when a projection finishes, even though the source row itself did not change. */
+    private val searchCtx: Flow<ActiveProfileSources> =
+        combine(ctx, providerProjection.publication) { sources, _ -> sources }
+
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
-    val results: StateFlow<SearchResults> = _query
+    private val queryText = _query
         .map { it.trim() }
         .debounce(300)
         .distinctUntilChanged()
-        .flatMapLatest { q ->
+    // The active provider is part of the result identity: a sign-out, switch, or finished projection
+    // must invalidate results already on screen, not wait for the user to edit the query.
+    val results: StateFlow<SearchResults> = combine(queryText, searchCtx) { q, c -> q to c }
+        .flatMapLatest { (q, c) ->
             if (q.length < 2) {
                 flowOf(SearchResults())
             } else {
-                flowOf(search(q))
+                flowOf(search(q, c))
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
@@ -105,16 +123,16 @@ class SearchViewModel(
     }
 
     /** Curated results for the active empty-state intent (bounded; reuses favourites/history queries). */
-    val curatedResults: StateFlow<SearchResults> = combine(_intent, ctx) { i, c -> i to c }
+    val curatedResults: StateFlow<SearchResults> = combine(_intent, searchCtx) { i, c -> i to c }
         .flatMapLatest { (i, c) ->
             if (i == null) flowOf(SearchResults())
             else flowOf(searchReader.curated(c.profileId, c, i))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
 
-    private suspend fun search(q: String): SearchResults {
+    private suspend fun search(q: String, ctx: ActiveProfileSources): SearchResults {
         val pid = currentProfileId() ?: return SearchResults()
-        return searchReader.search(pid, ctx.value, q)
+        return searchReader.search(pid, ctx, q)
     }
 
     // --- Stage page ---

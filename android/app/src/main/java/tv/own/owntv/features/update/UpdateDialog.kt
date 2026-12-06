@@ -38,7 +38,6 @@ import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.mpx
 import tv.own.owntv.ui.theme.mpxSp
 import tv.own.owntv.ui.theme.stageText
-import tv.own.owntv.core.update.UpdateManager
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
 import androidx.compose.foundation.background
@@ -49,12 +48,12 @@ import kotlinx.coroutines.launch
 
 /**
  * The in-app update dialog (used both from Settings → Check for updates and the automatic prompt).
- * Binds to [UpdateManager]'s state machine: checking → up-to-date / available → downloading.
+ * Binds to [AppUpdateManager]'s state machine: checking → up-to-date / available → downloading.
  * [checkOnOpen] makes opening the dialog trigger a fresh check (the Settings path).
  */
 @Composable
 fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
-    val manager: UpdateManager = koinInject()
+    val manager: AppUpdateManager = koinInject()
     val state by manager.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     val notesScroll = rememberScrollState()
@@ -64,13 +63,21 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
         if (checkOnOpen) manager.check()
     }
     LaunchedEffect(state) {
-        if (state is UpdateManager.State.Available || state is UpdateManager.State.UpToDate || state is UpdateManager.State.Failed) {
+        if (state is AppUpdateManager.State.Available || state is AppUpdateManager.State.UpToDate ||
+            state is AppUpdateManager.State.NoNativeRelease || state is AppUpdateManager.State.Failed ||
+            state is AppUpdateManager.State.Installing
+        ) {
             runCatching { focus.requestFocus() }
         }
     }
-    val busy = state is UpdateManager.State.Idle || state is UpdateManager.State.Checking || state is UpdateManager.State.Downloading
+    val busy = state is AppUpdateManager.State.Idle || state is AppUpdateManager.State.Checking ||
+        state is AppUpdateManager.State.Downloading
+    val installing = state is AppUpdateManager.State.Installing
     tv.own.owntv.ui.stage.StagePopup(
-        onDismiss = onDismiss,
+        // While installing, Back/outside must not hide the only Cancel escape. The button remains
+        // the explicit way out; a terminal callback closes the dialog through its state.
+        onDismiss = { if (!installing) onDismiss() },
+        dismissOnBackPress = !installing,
         title = stringResource(R.string.update_title),
         width = 900.mpx,
         scroll = false,
@@ -87,29 +94,34 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
         },
         buttons = if (busy) null else ({
             when (val s = state) {
-                UpdateManager.State.UpToDate ->
+                AppUpdateManager.State.UpToDate ->
                     StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
-                is UpdateManager.State.Available -> {
+                AppUpdateManager.State.NoNativeRelease ->
+                    StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
+                is AppUpdateManager.State.Available -> {
                     StageButton(stringResource(R.string.update_later), onClick = onDismiss, height = 56.mpx, textSize = 19)
                     StageButton(stringResource(R.string.update_now), onClick = { manager.downloadAndInstall() }, icon = OwnTVIcon.DOWNLOADS, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 }
-                is UpdateManager.State.Failed -> {
+                is AppUpdateManager.State.Failed -> {
                     StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19)
                     StageButton(stringResource(R.string.update_try_again), onClick = { manager.retry() }, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 }
+                is AppUpdateManager.State.Installing ->
+                    StageButton(stringResource(R.string.ost_update_cancel_install), onClick = { manager.cancelInstall() }, height = 56.mpx, textSize = 19, modifier = Modifier.focusRequester(focus))
                 else -> Unit
             }
         }),
     ) {
         val body = stageText(18, 400).copy(lineHeight = (18 * 1.45f).mpxSp)
         when (val s = state) {
-            UpdateManager.State.Idle, UpdateManager.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+            AppUpdateManager.State.Idle, AppUpdateManager.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
                 OwnTVSpinner(sizeDp = 28)
                 Spacer(Modifier.width(16.mpx))
                 Text(stringResource(R.string.update_checking), style = body, color = StageColors.Muted)
             }
-            UpdateManager.State.UpToDate -> Text(stringResource(R.string.update_latest, manager.currentVersion), style = body, color = StageColors.Muted)
-            is UpdateManager.State.Available -> {
+            AppUpdateManager.State.UpToDate -> Text(stringResource(R.string.update_latest, manager.currentVersion), style = body, color = StageColors.Muted)
+            AppUpdateManager.State.NoNativeRelease -> Text(stringResource(R.string.ost_update_no_native_release), style = body, color = StageColors.Muted)
+            is AppUpdateManager.State.Available -> {
                 Text(stringResource(R.string.update_available_version, s.info.version, manager.currentVersion), style = stageText(19, 600), color = StageColors.Text)
                 if (s.info.notes.isNotBlank()) {
                     Text(
@@ -126,7 +138,7 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
                     )
                 }
             }
-            is UpdateManager.State.Downloading -> {
+            is AppUpdateManager.State.Downloading -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OwnTVSpinner(sizeDp = 28)
                     Spacer(Modifier.width(16.mpx))
@@ -134,7 +146,15 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
                 }
                 Text(stringResource(R.string.update_installer), style = body, color = StageColors.Muted, modifier = Modifier.padding(top = 10.mpx))
             }
-            is UpdateManager.State.Failed -> Text(updateFailureText(s.failure), style = body, color = StageColors.Muted)
+            is AppUpdateManager.State.Installing -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OwnTVSpinner(sizeDp = 28)
+                    Spacer(Modifier.width(16.mpx))
+                    Text(stringResource(R.string.ost_update_installing), style = body, color = StageColors.Text)
+                }
+                Text(stringResource(R.string.update_installer), style = body, color = StageColors.Muted, modifier = Modifier.padding(top = 10.mpx))
+            }
+            is AppUpdateManager.State.Failed -> Text(updateFailureText(s.failure), style = body, color = StageColors.Muted)
         }
     }
 }

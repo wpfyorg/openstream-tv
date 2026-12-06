@@ -64,7 +64,7 @@ fun AppIconPicker(
                         contentAlignment = Alignment.Center,
                     ) { focused ->
                         LaunchedEffect(focused) { if (focused) focusedIcon = icon }
-                        BrandMark(icon, 56.dp, followAccent = false)
+                        BrandMark(icon, 56.dp, onIconBackground = true)
                     }
                 }
             }
@@ -97,7 +97,7 @@ fun AppIconSettingsDialog(chosen: AppIcon, onPick: (AppIcon) -> Unit, onDismiss:
         } else {
             Text(stringResource(R.string.settings_app_icon), style = tv.own.owntv.ui.theme.stageText(38, 800), color = tv.own.owntv.ui.theme.StageColors.Text)
             Text(
-                stringResource(R.string.settings_app_icon_summary), style = tv.own.owntv.ui.theme.stageText(18, 400), color = tv.own.owntv.ui.theme.StageColors.Muted,
+                stringResource(R.string.ost_brand_icon_summary), style = tv.own.owntv.ui.theme.stageText(18, 400), color = tv.own.owntv.ui.theme.StageColors.Muted,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.mpx, bottom = 24.mpx),
             )
             AppIconPicker(
@@ -134,13 +134,13 @@ private fun RestartContent(icon: AppIcon, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val restartFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { restartFocus.requestFocus() } }
-    BrandMark(icon, 72.dp, followAccent = false)
+    BrandMark(icon, 72.dp, onIconBackground = true)
     Text(
-        stringResource(R.string.app_icon_restart_title), style = tv.own.owntv.ui.theme.stageText(34, 800), color = tv.own.owntv.ui.theme.StageColors.Text,
+        stringResource(R.string.ost_brand_icon_restart_title), style = tv.own.owntv.ui.theme.stageText(34, 800), color = tv.own.owntv.ui.theme.StageColors.Text,
         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 20.mpx),
     )
     Text(
-        stringResource(R.string.app_icon_restart_message), style = tv.own.owntv.ui.theme.stageText(18, 400), color = tv.own.owntv.ui.theme.StageColors.Muted,
+        stringResource(R.string.ost_brand_icon_restart_message), style = tv.own.owntv.ui.theme.stageText(18, 400), color = tv.own.owntv.ui.theme.StageColors.Muted,
         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.mpx),
     )
     Row(Modifier.padding(top = 28.mpx), horizontalArrangement = Arrangement.spacedBy(14.mpx)) {

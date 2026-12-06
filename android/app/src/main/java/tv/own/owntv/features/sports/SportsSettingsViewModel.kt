@@ -35,6 +35,7 @@ class SportsSettingsViewModel(
     private val calendar: tv.own.owntv.core.sports.SportsCalendar,
     activity: SportsActivityTracker,
     sourceDao: SourceDao,
+    providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     val config: StateFlow<SportsConfig> = settings.activeSportsConfig
@@ -44,7 +45,10 @@ class SportsSettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     /** The profile's live playlists (id → name), for the Playlist filter. */
-    val playlists: StateFlow<List<Pair<Long, String>>> = activeProfileSources(settings, sourceDao)
+    val playlists: StateFlow<List<Pair<Long, String>>> = tv.own.owntv.providers.sync.providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .map { a -> a.sources.filter { it.syncLive }.map { it.id to it.name } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

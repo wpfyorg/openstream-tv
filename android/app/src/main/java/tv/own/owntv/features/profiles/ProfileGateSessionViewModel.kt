@@ -47,15 +47,27 @@ class ProfileGateSessionViewModel : ViewModel() {
     var switchProfileRequested by mutableStateOf(false)
         private set
 
+    /**
+     * Whether backing out of the chooser may restore the profile that was active when the switch
+     * began. A wake-up relock revokes it: Back must not re-authenticate what the PIN gate just sealed.
+     */
+    private var chooserCanRestoreProfile by mutableStateOf(false)
+
+    /** Wake-up relock also covers access retained by an open profile chooser. */
+    internal fun profileToRelock(activeProfileId: Long): Long? =
+        authenticatedProfileId ?: activeProfileId.takeIf { chooserCanRestoreProfile && it >= 0L }
+
     /** Record successful authentication for exactly [profileId], then close any pending switch gate. */
     fun authenticateProfile(profileId: Long?) {
         authenticatedProfileId = profileId?.takeIf { it >= 0L }
         switchProfileRequested = false
+        chooserCanRestoreProfile = false
     }
 
     /** Clear authentication before a profile is deleted or otherwise replaced. */
     fun invalidateAuthentication() {
         authenticatedProfileId = null
+        chooserCanRestoreProfile = false
     }
 
     /**
@@ -75,6 +87,7 @@ class ProfileGateSessionViewModel : ViewModel() {
         // configuration recreation's transient null into a needless PIN prompt.
         if (activeProfileId != null && authenticatedProfileId != null && authenticatedProfileId != activeProfileId) {
             authenticatedProfileId = null
+            chooserCanRestoreProfile = false
         }
     }
 
@@ -82,6 +95,7 @@ class ProfileGateSessionViewModel : ViewModel() {
     fun startAddingProfile() {
         addingProfile = true
         switchProfileRequested = false
+        chooserCanRestoreProfile = false
     }
 
     /** Add-profile onboarding completed: enter the shell as the newly active profile. */
@@ -95,10 +109,12 @@ class ProfileGateSessionViewModel : ViewModel() {
         addingProfile = false
     }
 
-    /** Back out of a user-requested switch: restore authentication for the unchanged active profile. */
+    /** Back out of a user-requested switch: restore authentication only for the unchanged active profile. */
     fun cancelSwitchProfileRequest(activeProfileId: Long?) {
+        val canRestore = chooserCanRestoreProfile
         switchProfileRequested = false
-        authenticateProfile(activeProfileId)
+        chooserCanRestoreProfile = false
+        if (canRestore) authenticateProfile(activeProfileId) else authenticatedProfileId = null
     }
 
     /**
@@ -111,5 +127,6 @@ class ProfileGateSessionViewModel : ViewModel() {
         // explicitly restores the unchanged active profile id via cancelSwitchProfileRequest().
         authenticatedProfileId = null
         switchProfileRequested = true
+        chooserCanRestoreProfile = true
     }
 }

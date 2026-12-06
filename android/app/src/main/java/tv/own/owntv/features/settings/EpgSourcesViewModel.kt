@@ -33,6 +33,7 @@ class EpgSourcesViewModel(
     private val channelDao: tv.own.owntv.core.database.dao.ChannelDao,
     private val epgSyncScheduler: EpgSyncScheduler,
     private val liveEpgReader: LiveEpgReader,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     /** An existing playlist's EPG feed, offered as a one-tap "fill from playlist" option. */
@@ -131,7 +132,7 @@ class EpgSourcesViewModel(
         val channels = epgDao.countGuideChannels(listOf(id))
         val programmes = epgDao.countForSources(listOf(id))
         val pid = settings.activeProfileId.first()
-        val playlistIds = if (pid < 0) emptyList() else sourceRepository.observeSources(pid).first().map { it.id }
+        val playlistIds = if (pid < 0) emptyList() else visibleSources(pid).map { it.id }
         val catchup = if (playlistIds.isEmpty()) 0 else channelDao.countCatchup(playlistIds)
         return Triple(channels, programmes, catchup)
     }
@@ -140,9 +141,16 @@ class EpgSourcesViewModel(
     suspend fun playlistEpgOptions(): List<PlaylistEpg> {
         val pid = settings.activeProfileId.first()
         if (pid < 0) return emptyList()
-        return sourceRepository.observeSources(pid).first()
+        return visibleSources(pid)
             // A comma-separated url-tvg names several feeds; offer each one on its own.
             .flatMap { src -> epgRepository.guideUrls(src).map { PlaylistEpg(src.name, it) } }
 
+    }
+
+    private suspend fun visibleSources(profileId: Long): List<tv.own.owntv.core.database.entity.SourceEntity> {
+        val activeProvider = providerSessions.state.value.activeProvider
+        return sourceRepository.observeSources(profileId).first().filter {
+            tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProvider)
+        }
     }
 }

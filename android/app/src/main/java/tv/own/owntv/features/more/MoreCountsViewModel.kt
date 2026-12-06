@@ -43,6 +43,8 @@ import tv.own.owntv.core.sync.local.LocalSyncManager
 import tv.own.owntv.core.sync.local.PairedDevice
 import tv.own.owntv.core.categorylock.lockAwareCount
 import tv.own.owntv.core.categorylock.sealedCategoryIds
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.sync.providerVisibleSources
 
 /** How many channels, films and shows a list holds, one number per type. */
 data class TypeCounts(val live: Int = 0, val movies: Int = 0, val series: Int = 0) {
@@ -108,6 +110,7 @@ class MoreCountsViewModel(
     private val settings: SettingsRepository,
     sourceDao: SourceDao,
     localSync: LocalSyncManager,
+    providerSessions: ProviderSessionManager,
 ) : ViewModel() {
 
     /** Local sync, read-only: the page's own view model owns hosting (see LocalSyncScreen). */
@@ -123,7 +126,10 @@ class MoreCountsViewModel(
     val lastUpdateCheckAt: StateFlow<Long?> = settings.lastUpdateCheckAt
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val ctx: StateFlow<ActiveProfileSources> = activeProfileSources(settings, sourceDao)
+    private val ctx: StateFlow<ActiveProfileSources> = providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActiveProfileSources(-1L, emptyList()))
 
     /** How many playlists the active profile shows. */

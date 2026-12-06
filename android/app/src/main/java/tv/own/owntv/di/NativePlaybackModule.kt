@@ -6,6 +6,7 @@ import tv.own.owntv.features.playback.NativeLiveTuneSource
 import tv.own.owntv.features.playback.ResolverNativeLiveTuneSource
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.fastway.FastwayPlaybackSource
+import tv.own.owntv.providers.iptvorg.IptvOrgPlaybackSource
 import tv.own.owntv.providers.jiotv.JioTvPlaybackSource
 import tv.own.owntv.providers.jiotvplus.JioTvPlusPlaybackSource
 import tv.own.owntv.providers.playback.NativePlaybackResolver
@@ -31,6 +32,7 @@ internal val nativePlaybackModule = module {
     single<ProviderPlaybackSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusPlaybackSource(get()) }
     single<ProviderPlaybackSource>(named(ProviderId.FASTWAY)) { FastwayPlaybackSource(get()) }
     single<ProviderPlaybackSource>(named(ProviderId.VZY)) { VzyPlaybackSource(get()) }
+    single<ProviderPlaybackSource>(named(ProviderId.IPTV_ORG)) { IptvOrgPlaybackSource(get()) }
     single { NativePlaybackResolver(get(), getAll<ProviderPlaybackSource>()) }
     single<NativeLiveTuneSource> { ResolverNativeLiveTuneSource(get(), get()) }
 }

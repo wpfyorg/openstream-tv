@@ -162,6 +162,8 @@ private fun PhoneProviderRow(
             )
             Spacer(Modifier.width(9.dp))
         }
+        ProviderLogo(row.provider, 40.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 providerName(row.provider),

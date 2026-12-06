@@ -71,7 +71,7 @@ internal interface NativePlayerEngine {
 }
 
 /** The video-output half of an engine, kept apart so the lifecycle stays testable without Android. */
-internal interface NativeVideoSink {
+interface NativeVideoSink {
     fun setSurface(surface: Surface)
 
     fun clearSurface()
@@ -579,7 +579,12 @@ internal class NativeLivePlayerController(
             }
 
             is NativePlayerEvent.Failed -> {
-                if (event.reason == NativePlaybackErrorReason.AUTH && !recoveryUsed) {
+                // iptv-org is accountless: a public feed's 401/403 (usually geo-blocking) is a
+                // stream problem, not a reason to offer a provider sign-in that cannot exist.
+                if (event.reason == NativePlaybackErrorReason.AUTH &&
+                    !recoveryUsed &&
+                    provider != ProviderId.IPTV_ORG
+                ) {
                     // Exactly one media 401/403 recovery per tune. The resolver performs the bounded
                     // provider refresh; a second denial falls through to the failure panel.
                     recoveryUsed = true
@@ -588,7 +593,8 @@ internal class NativeLivePlayerController(
                     enterFailure(
                         current,
                         when (event.reason) {
-                            NativePlaybackErrorReason.AUTH -> NativeLiveFailure.UNAUTHORIZED
+                            NativePlaybackErrorReason.AUTH ->
+                                failureFor(PlaybackFailure.UNAUTHORIZED)
                             NativePlaybackErrorReason.UNSUPPORTED -> NativeLiveFailure.UNSUPPORTED
                             else -> NativeLiveFailure.UNAVAILABLE
                         },
@@ -655,7 +661,14 @@ internal class NativeLivePlayerController(
     }
 
     private fun failureFor(reason: PlaybackFailure): NativeLiveFailure = when (reason) {
-        PlaybackFailure.UNAUTHORIZED -> NativeLiveFailure.UNAUTHORIZED
+        // The public iptv-org provider has no account or token to re-authenticate, so a denial is
+        // reported as the retryable stream failure it is rather than a sign-in prompt.
+        PlaybackFailure.UNAUTHORIZED ->
+            if (provider == ProviderId.IPTV_ORG) {
+                NativeLiveFailure.UNAVAILABLE
+            } else {
+                NativeLiveFailure.UNAUTHORIZED
+            }
         PlaybackFailure.UNSUPPORTED -> NativeLiveFailure.UNSUPPORTED
         PlaybackFailure.UNAVAILABLE -> NativeLiveFailure.UNAVAILABLE
     }

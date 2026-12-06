@@ -32,7 +32,8 @@ enum class ProviderId(val loginCapabilities: ProviderLoginCapabilities) {
     // One login per provider, mirroring the Rust provider flows this boundary replaces:
     // JioTV and JioTV+ are OTP; Fastway is username/password; Airtel Xstream, Tata Play and
     // PlayboxTV are OTP (Tata Play additionally selects a subscriber account); VZY is the
-    // anonymous free-tier session with no account at all.
+    // anonymous free-tier session with no account at all. IPTV_ORG is the built-in public
+    // catalogue with no account, profile or token, so it uses the same GUEST flow.
     JIOTV(ProviderLoginCapabilities(setOf(ProviderLoginMethod.OTP))),
     JIOTV_PLUS(ProviderLoginCapabilities(setOf(ProviderLoginMethod.OTP))),
     FASTWAY(ProviderLoginCapabilities(setOf(ProviderLoginMethod.PASSWORD))),
@@ -40,6 +41,7 @@ enum class ProviderId(val loginCapabilities: ProviderLoginCapabilities) {
     TATA_PLAY(ProviderLoginCapabilities(setOf(ProviderLoginMethod.OTP), requiresAccountSelection = true)),
     PLAYBOX_TV(ProviderLoginCapabilities(setOf(ProviderLoginMethod.OTP))),
     VZY(ProviderLoginCapabilities(setOf(ProviderLoginMethod.GUEST))),
+    IPTV_ORG(ProviderLoginCapabilities(setOf(ProviderLoginMethod.GUEST))),
     ;
 
     /** Stable persistence/diagnostic identifier; derived from [name] so the two cannot drift. */

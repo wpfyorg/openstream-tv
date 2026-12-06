@@ -38,6 +38,20 @@ import tv.own.owntv.core.theme.UiFontScale
 import tv.own.owntv.core.theme.UiZoom
 import tv.own.owntv.core.categorylock.CategoryRelock
 import tv.own.owntv.core.categorylock.SealedPlaybackGuard
+import tv.own.owntv.providers.sync.isProviderSourceVisible
+
+/**
+ * A stale default (for example a signed-out provider row) is not a selectable playlist any more;
+ * fall back to All instead of leaving the picker and pill pointing at an invisible id.
+ */
+internal fun visibleActivePlaylistId(
+    defaultId: Long,
+    visible: List<tv.own.owntv.core.database.entity.SourceEntity>,
+): Long = when {
+    defaultId <= 0L -> -1L
+    visible.none { it.id == defaultId } -> -1L
+    else -> defaultId
+}
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ShellViewModel(
@@ -55,6 +69,7 @@ class ShellViewModel(
     private val importFinalizer: tv.own.owntv.core.sync.ImportFinalizer,
     private val categoryUnlocks: CategoryUnlockSession,
     private val customize: CustomizationStore,
+    private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
 ) : ViewModel() {
 
     companion object {
@@ -200,25 +215,36 @@ class ShellViewModel(
         .flatMapLatest { pid -> if (pid < 0) flowOf("") else profileDao.observeById(pid).map { it?.name ?: "" } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
-    /** The active (default) source's name for the sidebar; null means the profile has none. */
-    val sourceSummary: StateFlow<String?> = settings.activeProfileId
-        .flatMapLatest { pid -> if (pid < 0) flowOf(emptyList<tv.own.owntv.core.database.entity.SourceEntity>()) else sourceRepository.observeSources(pid) }
-        .combine(settings.defaultSourceId) { sources, defaultId ->
-            when {
-                sources.isEmpty() -> null
-                else -> (sources.firstOrNull { it.id == defaultId } ?: sources.first()).name
-            }
+    /**
+     * The active profile's playlist rows with signed-out provider projections removed. The provider
+     * rows stay in Room for re-login, favourites and history; this is the view every shell surface
+     * (the pill, the picker and the sidebar subtitle) must use.
+     */
+    private val visibleSources: Flow<List<tv.own.owntv.core.database.entity.SourceEntity>> = combine(
+        settings.activeProfileId
+            .flatMapLatest { pid -> if (pid < 0) flowOf(emptyList()) else sourceRepository.observeSources(pid) },
+        providerSessions.state.map { it.activeProvider }.distinctUntilChanged(),
+    ) { sources, activeProvider ->
+        sources.filter { isProviderSourceVisible(it.url, activeProvider) }
+    }.distinctUntilChanged()
+
+    /** The active (default) source's name for the sidebar; null means the profile has none visible. */
+    val sourceSummary: StateFlow<String?> = combine(visibleSources, settings.defaultSourceId) { sources, defaultId ->
+        when {
+            sources.isEmpty() -> null
+            else -> (sources.firstOrNull { it.id == defaultId } ?: sources.first()).name
         }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** The active profile's playlists, for the top-bar quick switcher (empty when the profile has none). */
-    val playlists: StateFlow<List<tv.own.owntv.core.database.entity.SourceEntity>> = settings.activeProfileId
-        .flatMapLatest { pid -> if (pid < 0) flowOf(emptyList()) else sourceRepository.observeSources(pid) }
+    /** The active profile's visible playlists, for the top-bar quick switcher. */
+    val playlists: StateFlow<List<tv.own.owntv.core.database.entity.SourceEntity>> = visibleSources
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** The chosen active-playlist filter: -1 = All playlists (merged view), else a single playlist id. */
-    val activePlaylistId: StateFlow<Long> = settings.defaultSourceId
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), -1L)
+    /** The chosen active-playlist filter: -1 = All playlists (merged view), else a visible playlist id. */
+    val activePlaylistId: StateFlow<Long> = combine(settings.defaultSourceId, visibleSources) { id, sources ->
+        visibleActivePlaylistId(id, sources)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), -1L)
 
     /** Switch the active-playlist filter from the top-bar picker. Persists (survives restart). */
     fun setActivePlaylist(id: Long) {

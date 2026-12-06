@@ -634,6 +634,8 @@ fun StageSettingRow(
     marked: Boolean = false,
     /** Keep the panel on this row while focus is in its actions (list pages). */
     keepPanel: Boolean = false,
+    /** Drawn where [icon] goes, for rows that lead with a brand mark (a provider's logo). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val a = stageAccent
     val panel = LocalSettingsPanel.current
@@ -679,7 +681,7 @@ fun StageSettingRow(
             horizontalArrangement = Arrangement.spacedBy(18.mpx),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OwnTVIcon(icon, StageColors.Muted, Modifier.size(24.mpx))
+            if (leading != null) leading() else OwnTVIcon(icon, StageColors.Muted, Modifier.size(24.mpx))
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.mpx), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, style = stageText(21, 700), color = if (enabled) StageColors.Text else StageColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

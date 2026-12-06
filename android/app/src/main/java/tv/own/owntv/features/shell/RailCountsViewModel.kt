@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -30,6 +31,9 @@ import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.categorylock.lockAwareCount
 import tv.own.owntv.core.categorylock.recheckedOn
 import tv.own.owntv.core.categorylock.sealedCategoryIds
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.sync.isProviderChannelVisible
+import tv.own.owntv.providers.sync.providerVisibleSources
 
 /** The rail's details lines (Size = Extra wide), as data; the shell turns them into text. */
 data class RailDetails(
@@ -64,9 +68,13 @@ class RailCountsViewModel(
     profileDao: ProfileDao,
     categoryDao: CategoryDao,
     customize: CustomizationStore,
+    providerSessions: ProviderSessionManager,
 ) : ViewModel() {
 
-    val counts: StateFlow<Map<MainSection, Int>> = activeProfileSources(settings, sourceDao)
+    val counts: StateFlow<Map<MainSection, Int>> = providerVisibleSources(
+        activeProfileSources(settings, sourceDao),
+        providerSessions,
+    )
         .flatMapLatest { c ->
             if (c.profileId < 0) return@flatMapLatest flowOf(emptyMap())
             // An empty id list would make the IN clause meaningless; -1 matches nothing.
@@ -89,8 +97,11 @@ class RailCountsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    val details: StateFlow<RailDetails> = settings.activeProfileId
-        .flatMapLatest { pid ->
+    val details: StateFlow<RailDetails> = combine(
+        settings.activeProfileId,
+        providerSessions.state.map { it.activeProvider }.distinctUntilChanged(),
+    ) { pid, activeProvider -> pid to activeProvider }
+        .flatMapLatest { (pid, activeProvider) ->
             if (pid < 0) return@flatMapLatest flowOf(RailDetails())
             suspend fun allowed(categoryId: Long?) =
                 AdultCategoryClassifier.allows(pid, categoryId, profileDao, categoryDao) && !customize.sealsCategory(pid, categoryId)
@@ -101,7 +112,16 @@ class RailCountsViewModel(
                     customize.observe(pid, section),
                 ) { h, cust -> h to cust }
             val live = lastOf(MediaType.LIVE, MediaType.LIVE).map { (h, cust) ->
-                h?.let { channelDao.getById(it.itemId) }?.takeIf { allowed(it.categoryId) }?.let { cust.displayName(it) }
+                h?.let { channelDao.getById(it.itemId) }
+                    ?.takeIf { allowed(it.categoryId) }
+                    ?.takeIf { channel ->
+                        isProviderChannelVisible(
+                            streamUrl = channel.streamUrl,
+                            sourceUrl = sourceDao.getById(channel.sourceId)?.url,
+                            activeProvider = activeProvider,
+                        )
+                    }
+                    ?.let { cust.displayName(it) }
             }
             val movie = lastOf(MediaType.MOVIE, MediaType.MOVIE).map { (h, cust) ->
                 h?.let { movieDao.getById(it.itemId) }

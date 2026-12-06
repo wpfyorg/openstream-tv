@@ -4,6 +4,7 @@ import tv.own.owntv.features.sports.SportsPlayback
 import tv.own.owntv.features.pip.PictureInPicture
 import tv.own.owntv.features.sports.SportsSettingsViewModel
 import tv.own.owntv.features.sports.SportsViewModel
+import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModelOf
@@ -45,6 +46,7 @@ import tv.own.owntv.features.setup.SetupViewModel
 import tv.own.owntv.features.shell.ShellViewModel
 import tv.own.owntv.features.subtitles.FolderSubtitleViewModel
 import tv.own.owntv.features.subtitles.SubtitleSearchViewModel
+import tv.own.owntv.features.update.AppUpdateManager
 
 /**
  * Root Koin module. Each feature will contribute its own bindings as the app grows;
@@ -71,6 +73,8 @@ val appModule = module {
     singleOf(::SportsPlayback)
     // Picture-in-picture when leaving the app: one instance shared by the activity and the shell.
     singleOf(::PictureInPicture)
+    // Signed GitHub-release updates. App-owned: core's generic updater accepts any release APK.
+    single { AppUpdateManager(androidContext(), get()) }
     // Process-long scope for work that must outlive the screen that started it (a first-run restore).
     single<kotlinx.coroutines.CoroutineScope> {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
@@ -86,6 +90,9 @@ val appModule = module {
     // this note. Every argument is resolved by type, so the order here does not matter.
     viewModel {
         LiveViewModel(
+            get(),
+            get(),
+            get(),
             get(),
             get(),
             get(),
@@ -161,6 +168,7 @@ val appModule = module {
             enginePool = get(),
             importer = get(),
             sourceEditor = get(),
+            providerSessions = get(),
         )
     }
     viewModelOf(::LocalSyncViewModel)
@@ -176,6 +184,8 @@ val appModule = module {
     // 22 constructor parameters — spelled out like LiveViewModel, at the edge of what viewModelOf generates.
     viewModel {
         EpgViewModel(
+            get(),
+            get(),
             get(),
             get(),
             get(),

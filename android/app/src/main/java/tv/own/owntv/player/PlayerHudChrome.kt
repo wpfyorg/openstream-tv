@@ -369,6 +369,7 @@ internal fun BottomBar(
     onOtherChannels: (() -> Unit)? = null, otherChannelsCount: Int = 0,
     hasSources: Boolean = false,
     onOpenDialog: (HudDialog) -> Unit, onPip: (() -> Unit)?, onAudioMode: (() -> Unit)?,
+    nativeControlsLimited: Boolean = false,
     onMultiview: (() -> Unit)? = null, onRecordThis: (() -> Unit)? = null, recordingThis: Boolean = false,
     /** Given to whichever timeline is drawn, so Left/Right with the controls hidden can land on it. */
     seekFocus: FocusRequester? = null,
@@ -425,7 +426,9 @@ internal fun BottomBar(
                 // condition; only the sequence is shared, which is what makes this bar and the
                 // phone's read alike. The `when` is exhaustive, so a control added to the shared
                 // list cannot be silently missing here.
-                PlayerControl.clusterFor(tv = true, cluster = ControlCluster.MEDIA).forEach { control ->
+                PlayerControl.clusterFor(tv = true, cluster = ControlCluster.MEDIA)
+                    .filterNot { nativeControlsLimited && it in setOf(PlayerControl.AUDIO, PlayerControl.SUBTITLES) }
+                    .forEach { control ->
                     when (control) {
                         // Go Live leads the media cluster, but only while there is actually a live
                         // edge to go back to: at the edge it is absent and the tools sit flush left,
@@ -483,7 +486,9 @@ internal fun BottomBar(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // The ORDER is core's, exactly as in the media cluster above. Each control
                 // keeps its own composable and condition; only the sequence is shared.
-                PlayerControl.clusterFor(tv = true, cluster = ControlCluster.TOOLS).forEach { control ->
+                PlayerControl.clusterFor(tv = true, cluster = ControlCluster.TOOLS)
+                    .filterNot { nativeControlsLimited && it == PlayerControl.ASPECT }
+                    .forEach { control ->
                     when (control) {
                         PlayerControl.ENGINE -> {
                             // Live "compatibility mode" (Live TV + channels opened from the Guide):

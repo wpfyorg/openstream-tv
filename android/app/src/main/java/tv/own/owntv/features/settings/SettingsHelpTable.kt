@@ -158,7 +158,7 @@ internal val SETTING_HELP: Map<String, Int> = mapOf(
     "tab_CUSTOMIZE" to R.string.settings_help_customize,
     "tab_METADATA" to R.string.settings_metadata_root_description,
     "tab_OPEN_SUBTITLES" to R.string.settings_open_subtitles_description,
-    "app_icon" to R.string.settings_help_app_icon,
+    "app_icon" to R.string.ost_brand_help_app_icon,
     "brand_accent" to R.string.settings_help_brand_accent,
     "app_startup" to R.string.settings_help_startup,
     "settings_lock" to R.string.settings_help_settings_lock,

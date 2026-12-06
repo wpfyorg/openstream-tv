@@ -54,4 +54,10 @@ internal interface ProviderCatalogSource {
         channels: List<ProviderChannel>,
         day: LocalDate,
     ): List<ProviderProgramme>?
+
+    /**
+     * Called after [channels]'s rows committed to Room. A source whose playback cache is separate
+     * from that catalogue can publish it only now; a failed/cancelled write never reaches here.
+     */
+    suspend fun committed(channels: List<ProviderChannel>) = Unit
 }

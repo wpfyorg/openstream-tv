@@ -41,12 +41,10 @@ fun ProviderManagerScreen(onExit: () -> Unit, modifier: Modifier = Modifier) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
 
-    ProviderBlueThemeScope {
-        if (isTelevision) {
-            ProviderManagerTv(state = state, vm = vm, onExit = onExit, modifier = modifier)
-        } else {
-            ProviderManagerPhone(state = state, vm = vm, onExit = onExit, modifier = modifier)
-        }
+    if (isTelevision) {
+        ProviderManagerTv(state = state, vm = vm, onExit = onExit, modifier = modifier)
+    } else {
+        ProviderManagerPhone(state = state, vm = vm, onExit = onExit, modifier = modifier)
     }
 }
 
@@ -135,6 +133,7 @@ internal fun providerName(provider: ProviderId): String = stringResource(
         ProviderId.TATA_PLAY -> R.string.ost_provider_tata_play
         ProviderId.PLAYBOX_TV -> R.string.ost_provider_playbox_tv
         ProviderId.VZY -> R.string.ost_provider_vzy
+        ProviderId.IPTV_ORG -> R.string.ost_provider_iptv_org
     },
 )
 

@@ -20,6 +20,7 @@ import tv.own.owntv.providers.ProviderSessionState
 import tv.own.owntv.providers.catalog.ProviderCatalogSource
 import tv.own.owntv.providers.catalog.ProviderChannel
 import tv.own.owntv.providers.catalog.ProviderProgramme
+import tv.own.owntv.providers.sync.ProviderProjection
 
 /** A hard ceiling on one guide request; real UI windows are much smaller. */
 private const val MAX_GUIDE_CHANNEL_IDS = 32
@@ -71,6 +72,8 @@ internal class ProviderCatalogViewModel(
     private val scope: CoroutineScope? = null,
     /** Runs provider reads and their parsing/sorting; overridable so tests stay deterministic. */
     private val catalogDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Lets a manual retry re-run the Room projection that feeds the shell, not just this page. */
+    private val projection: ProviderProjection? = null,
 ) : ViewModel() {
 
     private val work: CoroutineScope = scope ?: viewModelScope
@@ -176,6 +179,7 @@ internal class ProviderCatalogViewModel(
     fun retryCatalog() {
         val current = _state.value
         val provider = current.activeProvider ?: return
+        projection?.retry()
         channelsJob?.cancel()
         channelsRequestId++
         guideJob?.cancel()

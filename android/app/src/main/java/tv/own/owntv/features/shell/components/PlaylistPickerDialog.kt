@@ -25,6 +25,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import tv.own.owntv.R
 import tv.own.owntv.core.database.entity.SourceEntity
+import tv.own.owntv.features.providers.ProviderRow
+import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.ui.components.trapAllFocusExit
 
 /**
@@ -35,6 +37,83 @@ import tv.own.owntv.ui.components.trapAllFocusExit
  */
 @Composable
 fun StagePlaylistMenu(
+    providers: List<ProviderRow>,
+    activeProvider: ProviderId?,
+    pillLabel: String,
+    pillBounds: androidx.compose.ui.geometry.Rect?,
+    onSelect: (ProviderId) -> Unit,
+    /** Room playlists this build still owns; shown when the profile also has ordinary playlists. */
+    onOpenRoomPlaylists: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val selectedFocus = remember { FocusRequester() }
+    // The active provider takes focus; with none marked active (2+ signed in, no switch yet) the
+    // first available row must, or the menu opens with nothing focused on TV.
+    val focusTarget = providers.firstOrNull { it.provider == activeProvider } ?: providers.firstOrNull()
+    LaunchedEffect(Unit) { runCatching { selectedFocus.requestFocus() } }
+    BackHandler { onDismiss() }
+
+    Box(Modifier.fillMaxSize().background(StageColors.Scrim)) {
+        if (pillBounds != null) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            with(density) {
+                tv.own.owntv.ui.stage.StagePill(
+                    text = pillLabel,
+                    icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
+                    trailingIcon = tv.own.owntv.ui.components.OwnTVIcon.CHEVRON_DOWN,
+                    onClick = {},
+                    enabled = false,
+                    highlighted = true,
+                    modifier = Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(pillBounds.left.toInt(), pillBounds.top.toInt()) }
+                        .width(pillBounds.width.toDp()),
+                )
+            }
+        }
+        tv.own.owntv.ui.stage.StageMenu(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 104.mpx, end = 100.mpx, bottom = 24.mpx)
+                .width(520.mpx)
+                .trapAllFocusExit()
+                .focusGroup(),
+        ) {
+            tv.own.owntv.ui.stage.StageMenuHeader(
+                title = stringResource(R.string.ost_providers_title),
+                subtitle = stringResource(R.string.ost_provider_picker_subtitle),
+            )
+            // The list scrolls under a fixed heading: without it the menu ran off the bottom of the screen
+            // at about 17 playlists, and the rest could not be reached (#6).
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                providers.forEach { row ->
+                    val current = row.provider == activeProvider
+                    tv.own.owntv.ui.stage.StageMenuItem(
+                        text = tv.own.owntv.features.providers.providerName(row.provider),
+                        checked = current,
+                        onClick = { onSelect(row.provider); onDismiss() },
+                        modifier = if (row.provider == focusTarget?.provider) Modifier.focusRequester(selectedFocus) else Modifier,
+                        leading = { tv.own.owntv.features.providers.ProviderLogo(row.provider, 24.mpx) },
+                    )
+                }
+            }
+            if (onOpenRoomPlaylists != null) {
+                tv.own.owntv.ui.stage.StageMenuItem(
+                    text = stringResource(R.string.content_playlist_picker_title),
+                    icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
+                    onClick = onOpenRoomPlaylists,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The Room-playlist switcher: "All playlists" plus each ordinary playlist for the active profile.
+ * It is the generic counterpart to [StagePlaylistMenu]; provider sessions switch through that menu,
+ * while retained library/local playlists keep their own filter here until the combined route lands.
+ */
+@Composable
+fun StageRoomPlaylistMenu(
     playlists: List<SourceEntity>,
     activeId: Long,
     pillLabel: String,
@@ -83,7 +162,7 @@ fun StagePlaylistMenu(
                 subtitle = stringResource(R.string.content_playlist_picker_subtitle),
             )
             // The list scrolls under a fixed heading: without it the menu ran off the bottom of the screen
-            // at about 17 playlists, and the rest could not be reached (#6).
+            // at about 17 playlists, and the rest could not be reached.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 tv.own.owntv.ui.stage.StageMenuItem(
                     text = stringResource(R.string.content_all_playlists),
