@@ -5,9 +5,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CookieJar
@@ -38,6 +40,11 @@ private const val IPTV_ORG_FEED_RETRY_AFTER_MILLIS = 30_000L
  * one mutex with a short freshness window after a success and a short backoff after a failure, so a
  * burst of missing-channel resolves, catalogue switches or concurrent callers cannot each download
  * the multi-megabyte feed.
+ *
+ * The last snapshot whose Room rows committed is also persisted through [IptvOrgSnapshotStore]. A
+ * new process hydrates that file on the first cached read, so retained rows stay tunable across a
+ * restart even while the feed is unreachable. Only validated committed entries are restored, and a
+ * failed refresh or write never replaces a good file.
  */
 internal class IptvOrgFeed(
     client: OkHttpClient = OkHttpClient(),
@@ -45,6 +52,7 @@ internal class IptvOrgFeed(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val freshForMillis: Long = IPTV_ORG_FEED_FRESH_FOR_MILLIS,
     private val retryAfterMillis: Long = IPTV_ORG_FEED_RETRY_AFTER_MILLIS,
+    private val snapshotStore: IptvOrgSnapshotStore? = null,
 ) : IptvOrgCatalog {
 
     init {
@@ -66,6 +74,10 @@ internal class IptvOrgFeed(
     @Volatile
     private var cache: List<IptvOrgCatalogEntry>? = null
 
+    /** Whether the persisted snapshot has been read once in this process. */
+    @Volatile
+    private var hydrated = false
+
     /** The latest successfully fetched snapshot, waiting for its catalogue write to commit. */
     private var pending: List<IptvOrgCatalogEntry>? = null
 
@@ -74,7 +86,7 @@ internal class IptvOrgFeed(
     private var lastFailure: IOException? = null
 
     override suspend fun entries(forceRefresh: Boolean): List<IptvOrgCatalogEntry> {
-        if (!forceRefresh) return cache ?: emptyList()
+        if (!forceRefresh) return cache ?: hydrate()
         return gate.withLock {
             val now = clock()
             // Read the committed snapshot under the same lock as publish(); a pre-lock read could
@@ -123,9 +135,28 @@ internal class IptvOrgFeed(
     }
 
     override suspend fun publish(snapshot: List<IptvOrgCatalogEntry>) {
+        // One mutex covers the in-memory publication and its file write, so a later publish can
+        // never leave an older snapshot on disk than the one cached. Only a snapshot whose Room
+        // rows committed reaches this call; a failed write keeps the previous file.
         gate.withLock {
             cache = snapshot
             if (pending === snapshot) pending = null
+            if (snapshot.isNotEmpty()) {
+                withContext(Dispatchers.IO) { snapshotStore?.save(snapshot) }
+            }
+        }
+    }
+
+    /** Reads the committed file once, so a cold playback lookup performs no provider I/O. */
+    private suspend fun hydrate(): List<IptvOrgCatalogEntry> {
+        if (hydrated) return cache ?: emptyList()
+        return gate.withLock {
+            if (!hydrated) {
+                val stored = withContext(Dispatchers.IO) { snapshotStore?.load().orEmpty() }
+                if (cache == null && stored.isNotEmpty()) cache = stored
+                hydrated = true
+            }
+            cache ?: emptyList()
         }
     }
 

@@ -228,6 +228,13 @@ internal object IptvOrgM3u {
         return CHANNEL_PREFIX + String(hex)
     }
 
+    /** True for an id this parser minted: the stable prefix followed by its SHA-256 hex. */
+    internal fun isChannelId(value: String): Boolean {
+        if (!value.startsWith(CHANNEL_PREFIX)) return false
+        val hex = value.substring(CHANNEL_PREFIX.length)
+        return hex.length == ID_HASH_CHARS && hex.all { it in HEX_DIGITS }
+    }
+
     private data class Pending(
         val tvgId: String?,
         val name: String,

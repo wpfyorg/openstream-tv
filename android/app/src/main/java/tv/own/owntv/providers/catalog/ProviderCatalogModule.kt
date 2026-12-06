@@ -4,8 +4,8 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
-import androidx.room.withTransaction
 import tv.own.owntv.R
+import tv.own.owntv.core.database.transaction
 import tv.own.owntv.features.catalog.ProviderCatalogViewModel
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.airtel.AirtelCatalogSource
@@ -13,6 +13,7 @@ import tv.own.owntv.providers.fastway.FastwayCatalogSource
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalog
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalogSource
 import tv.own.owntv.providers.iptvorg.IptvOrgFeed
+import tv.own.owntv.providers.iptvorg.IptvOrgSnapshotStore
 import tv.own.owntv.providers.jiotv.JioTvCatalogSource
 import tv.own.owntv.providers.jiotvplus.JioTvPlusCatalogSource
 import tv.own.owntv.providers.playbox.PlayboxTvCatalogSource
@@ -24,8 +25,10 @@ import tv.own.owntv.providers.sync.ProviderRoomSync
 internal val providerCatalogModule = module {
     single { CatalogHttp(get()) }
     // One process-local snapshot of the fixed official feed, shared by its catalogue source and
-    // playback resolver so a normal tune never re-reads the whole public index.
-    single<IptvOrgCatalog> { IptvOrgFeed() }
+    // playback resolver so a normal tune never re-reads the whole public index. The committed
+    // snapshot is also kept in app-private no-backup storage so retained rows survive a restart.
+    single { IptvOrgSnapshotStore.forApp(androidContext()) }
+    single<IptvOrgCatalog> { IptvOrgFeed(snapshotStore = get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.FASTWAY)) { FastwayCatalogSource(get()) }
@@ -65,7 +68,10 @@ internal val providerCatalogModule = module {
             defaultSourceId = get<tv.own.owntv.core.settings.SettingsRepository>().defaultSourceId,
             setDefaultSource = { get<tv.own.owntv.core.settings.SettingsRepository>().setDefaultSource(it) },
             transaction = { block ->
-                get<tv.own.owntv.core.database.OwnTVDatabase>().withTransaction { block() }
+                // Core builds the database with a BundledSQLiteDriver; the androidx.room
+                // withTransaction helper reaches openHelper and throws under a driver. Use core's
+                // writer connection so a committed catalogue projection still reaches publish().
+                get<tv.own.owntv.core.database.OwnTVDatabase>().transaction { block() }
             },
             scope = get(),
         )
