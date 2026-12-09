@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,11 +55,16 @@ internal sealed interface StorageBackTarget {
     data class Parent(val directory: File) : StorageBackTarget
 }
 
-/** A newer navigation, selection, or dismissal invalidates any outstanding disk result. */
+/** Navigation invalidates pending actions; dismissal also stops listing updates. */
 internal class StorageBrowserActions {
     private var current = 0L
+    private var dismissed = false
     fun begin(): Long = ++current
-    fun isCurrent(action: Long): Boolean = action == current
+    fun isCurrent(action: Long): Boolean = !dismissed && action == current
+    fun dismiss() { dismissed = true }
+
+    fun shouldRefreshCreatedDirectory(directory: File, displayed: File?): Boolean =
+        !dismissed && directory == displayed
 }
 
 private fun canonicalPath(file: File): String =
@@ -130,7 +136,7 @@ fun StorageBrowser(
     // first one's already-applied popup theme, so it skipped the user's popup font and size settings.
     var createIn by remember { mutableStateOf<((String) -> Unit)?>(null) }
     val actions = remember { StorageBrowserActions() }
-    val dismiss = { actions.begin(); onDismiss() }
+    val dismiss = { actions.dismiss(); onDismiss() }
     // Back is the browser's own (it climbs a folder first), so the popup does not close on it.
     tv.own.owntv.ui.stage.StagePopup(onDismiss = dismiss, title = null, eyebrow = null, width = 900.mpx, scroll = false, dismissOnBackPress = false) {
         StorageBrowserContent(
@@ -179,6 +185,8 @@ private fun StorageBrowserContent(
     var refresh by remember { mutableIntStateOf(0) }
     val firstFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val listingOwner = remember(rootFiles, restricted) { Any() }
+    val currentListingOwner by rememberUpdatedState(listingOwner)
 
     DisposableEffect(rootFiles, restricted) {
         onDispose { actions.begin() }
@@ -222,10 +230,10 @@ private fun StorageBrowserContent(
 
     BackHandler { if (current != null) goBack(current!!) else onDismiss() }
 
-    // Re-grab focus whenever the listing changes (open / navigate / refresh). Deferred a beat: the
+    // Re-grab focus after opening or navigating, not after a background folder creation. The
     // clicked row is removed in the same recompose, and its focus teardown lands AFTER an immediate
     // request — which would leave focus on whatever sits behind the overlay.
-    LaunchedEffect(current, hasAccess, refresh) {
+    LaunchedEffect(current, hasAccess) {
         kotlinx.coroutines.delay(120)
         runCatching { firstFocus.requestFocus() }
     }
@@ -250,18 +258,19 @@ private fun StorageBrowserContent(
             // `remember` block still runs it on the main thread during composition: a USB drive with
             // a large folder stalled the frame. Load it on IO instead; the ".." / roots rows render
             // immediately either way, so D-pad focus still lands the moment the dialog opens.
-            val listing by produceState(Listing.EMPTY, dir, refresh, mode, fileExtensions) {
-                value = Listing.EMPTY
-                value = withContext(Dispatchers.IO) {
-                    val children = runCatching { dir?.listFiles()?.toList() }.getOrNull().orEmpty()
-                    val inScope = { file: File -> !restricted || isWithinStorageRoots(file, rootFiles) }
-                    Listing(
-                        folders = children.filter { it.isDirectory && inScope(it) }.sortedBy { it.name.lowercase() },
-                        files = if (mode == BrowseMode.FILE) {
-                            children.filter { it.isFile && inScope(it) && (fileExtensions == null || it.extension.lowercase() in fileExtensions) }
-                                .sortedBy { it.name.lowercase() }
-                        } else emptyList(),
-                    )
+            val listing by key(dir, listingOwner) {
+                produceState(Listing.EMPTY, refresh, mode, fileExtensions) {
+                    value = withContext(Dispatchers.IO) {
+                        val children = runCatching { dir?.listFiles()?.toList() }.getOrNull().orEmpty()
+                        val inScope = { file: File -> !restricted || isWithinStorageRoots(file, rootFiles) }
+                        Listing(
+                            folders = children.filter { it.isDirectory && inScope(it) }.sortedBy { it.name.lowercase() },
+                            files = if (mode == BrowseMode.FILE) {
+                                children.filter { it.isFile && inScope(it) && (fileExtensions == null || it.extension.lowercase() in fileExtensions) }
+                                    .sortedBy { it.name.lowercase() }
+                            } else emptyList(),
+                        )
+                    }
                 }
             }
             val folders = listing.folders
@@ -332,12 +341,15 @@ private fun StorageBrowserContent(
                     onNewFolder { name ->
                         if (actions.isCurrent(generation) && current == dir) {
                             scope.launch {
-                                withContext<Unit>(Dispatchers.IO) {
-                                    if (!restricted || isWithinStorageRoots(dir, rootFiles)) {
-                                        runCatching { File(dir, StorageAccess.sanitize(name)).mkdirs() }
-                                    }
+                                val created = withContext(Dispatchers.IO) {
+                                    if (restricted && !isWithinStorageRoots(dir, rootFiles)) return@withContext false
+                                    runCatching { File(dir, StorageAccess.sanitize(name)).mkdirs() }.getOrDefault(false)
                                 }
-                                if (actions.isCurrent(generation) && current == dir) refresh++
+                                // A return to the same directory may already have listed it before
+                                // creation completed. Refresh in place without replaying navigation.
+                                if (created && listingOwner === currentListingOwner &&
+                                    actions.shouldRefreshCreatedDirectory(dir, current)
+                                ) refresh++
                             }
                         }
                     }
