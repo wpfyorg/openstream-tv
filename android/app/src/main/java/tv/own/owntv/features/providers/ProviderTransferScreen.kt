@@ -771,6 +771,7 @@ private fun failureText(failure: TransferFailure): String = stringResource(
         TransferFailure.INVALID_CLOCK -> R.string.ost_transfer_error_clock
         TransferFailure.NON_PORTABLE_SESSION -> R.string.ost_transfer_error_nonportable
         TransferFailure.EXISTING_SESSION -> R.string.ost_transfer_error_existing
+        TransferFailure.INSTALLATION_ID_UNAVAILABLE -> R.string.ost_transfer_error_installation_id
         TransferFailure.STORE_WRITE -> R.string.ost_transfer_error_store_write
         TransferFailure.BUSY -> R.string.ost_transfer_error_busy
         TransferFailure.ENCODE_FAILED -> R.string.ost_transfer_error_encode

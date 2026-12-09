@@ -2,8 +2,11 @@ package tv.own.owntv.providers
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 
 /**
@@ -29,6 +32,13 @@ import java.security.SecureRandom
 class ProviderInstallationIds(
     private val file: File,
     private val random: SecureRandom = SecureRandom(),
+    /** The write hook lets tests reproduce a transient storage failure without changing callers. */
+    private val writeFile: (File, String) -> Unit = { target, text ->
+        FileOutputStream(target).use { output ->
+            output.write(text.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+    },
     /** The underlying read, injectable so tests can reproduce an I/O or permission failure. */
     private val readFile: (File) -> String = { it.readText() },
 ) {
@@ -39,6 +49,7 @@ class ProviderInstallationIds(
     private var jioTvPlusId: String = ""
     private var airtelId: String = ""
     private var vzyId: String = ""
+    private var durable = false
 
     /** The 16-hex device id JioTV sends as its `androidId` / `deviceId`. */
     fun jioTvDeviceId(): String = synchronized(lock) {
@@ -50,6 +61,25 @@ class ProviderInstallationIds(
     fun jioTvPlusAndroidId(): String = synchronized(lock) {
         ensureLoadedLocked()
         jioTvPlusId
+    }
+
+    /** Transfer-only accessors refuse process-only identities when durable storage is unconfirmed. */
+    @Throws(IOException::class)
+    fun requireJioTvDeviceId(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        requireDurableLocked()
+        jioTvId
+    }
+
+    @Throws(IOException::class)
+    fun requireJioTvPlusAndroidId(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        requireDurableLocked()
+        jioTvPlusId
+    }
+
+    private fun requireDurableLocked() {
+        if (!durable) throw IOException()
     }
 
     fun airtelDeviceId(): String = synchronized(lock) {
@@ -93,8 +123,10 @@ class ProviderInstallationIds(
                 storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
                     storedAirtel == null || storedVzy == null
         }
-        if (repair) {
-            writeStored()
+        durable = when {
+            repair -> writeStored()
+            read is Stored.Present -> true
+            else -> false
         }
     }
 
@@ -103,7 +135,7 @@ class ProviderInstallationIds(
             // Files.notExists is true only when absence is proven; a permission or path-resolution
             // failure is "unknown" (false) and falls through to the read, so an unreadable record
             // can never be mistaken for a fresh install and overwritten.
-            if (Files.notExists(file.toPath())) return Stored.Absent
+            if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return Stored.Absent
             readFile(file)
         } catch (_: IOException) {
             return Stored.Unreadable
@@ -130,7 +162,7 @@ class ProviderInstallationIds(
         data object Unreadable : Stored
     }
 
-    private fun writeStored() {
+    private fun writeStored(): Boolean {
         val text = buildString {
             append(KEY_JIO_TV).append('=').append(jioTvId).append('\n')
             append(KEY_JIO_TV_PLUS).append('=').append(jioTvPlusId).append('\n')
@@ -139,14 +171,20 @@ class ProviderInstallationIds(
         }
         val temp = File(file.parentFile, file.name + TEMP_SUFFIX)
         try {
-            file.parentFile?.mkdirs()
-            temp.writeText(text)
-            if (!temp.renameTo(file)) {
-                file.writeText(text)
+            file.parentFile?.let { parent ->
+                if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+                    throw IOException()
+                }
             }
+            writeFile(temp, text)
+            // Never fall back to writing directly over the live record: a failed atomic replacement
+            // leaves the previous installation identity intact.
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            val confirmed = readFile(file)
+            if (confirmed != text) throw IOException()
+            return true
         } catch (_: IOException) {
-            // A read-only data directory leaves the in-process ids usable for this launch; the next
-            // launch simply generates a new pair rather than crashing the Provider Manager.
+            // Normal adapter callers keep process-only ids; transfer callers require a confirmed write.
         } catch (_: SecurityException) {
             // Same as above: storage being unavailable must not take the app down.
         } finally {
@@ -159,6 +197,7 @@ class ProviderInstallationIds(
                 // Leave the stale temp file behind rather than crash.
             }
         }
+        return false
     }
 
     companion object {

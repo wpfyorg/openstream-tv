@@ -157,9 +157,30 @@ class ProviderInstallationIdsTest {
         assertTrue(hex.matches(ids.jioTvPlusAndroidId()))
         assertTrue(hex.matches(ids.airtelDeviceId()))
         assertTrue(ids.vzyDeviceId().matches(Regex("^ATV_[0-9a-f]{16}$")))
+        try {
+            ids.requireJioTvDeviceId()
+            throw AssertionError("transfer must not accept an unconfirmed identity")
+        } catch (_: IOException) {
+            // The unreadable record must not be replaced by process-only values.
+        }
         // The record that could not be read is left exactly as it was, and no repair is attempted.
         assertEquals(original, file.readText())
         assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+    }
+
+    @Test
+    fun `transfer access refuses an unconfirmed fresh write while adapters retain process ids`() {
+        val file = newFile()
+        val ids = ProviderInstallationIds(file, writeFile = { _, _ -> throw IOException("temporary write failure") })
+
+        assertTrue(hex.matches(ids.jioTvDeviceId()))
+        try {
+            ids.requireJioTvDeviceId()
+            throw AssertionError("transfer must require a confirmed persistent identity")
+        } catch (_: IOException) {
+            // Retryable storage failure; ordinary provider callers can still use their process id.
+        }
+        assertFalse(file.exists())
     }
 
     @Test

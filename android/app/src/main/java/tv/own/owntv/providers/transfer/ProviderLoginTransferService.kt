@@ -1,5 +1,6 @@
 package tv.own.owntv.providers.transfer
 
+import java.io.IOException
 import tv.own.owntv.providers.ProviderAccount
 import tv.own.owntv.providers.ProviderCredentials
 import tv.own.owntv.providers.ProviderId
@@ -73,13 +74,19 @@ class ProviderLoginTransferService(
 
     suspend fun preview(file: ByteArray, passphrase: CharArray): TransferPreview {
         val document = ProviderLoginTransferCrypto.decrypt(file, passphrase)
+        // Resolve occupancy first: manager reads may suspend, so expiry must be judged at the
+        // single instant after all destination state has been observed.
+        val occupancy = document.sessions.associate { session ->
+            val provider = androidProvider(session.provider)
+            provider to (manager.session(provider) != null)
+        }
         val now = checkedNow()
         val candidates = document.sessions.map { session ->
             val provider = androidProvider(session.provider)
             TransferPreviewCandidate(
                 provider = provider,
                 expiresAtEpochMillis = session.expiresAtEpochMillis,
-                replacesExisting = manager.session(provider) != null,
+                replacesExisting = occupancy.getValue(provider),
                 expired = session.isExpiredAt(now),
             )
         }
@@ -98,6 +105,23 @@ class ProviderLoginTransferService(
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
         val now = checkedNow()
+        // Resolve every required device identity before constructing or committing any part of the
+        // batch. The usual adapters may use process-only ids during storage trouble, but transfer
+        // must bind imported credentials to identities confirmed in the durable installation file.
+        val durableIds: Map<ProviderId, String> = try {
+            buildMap<ProviderId, String> {
+                if (ProviderId.JIOTV in providers) {
+                    put(ProviderId.JIOTV, installationIds.requireJioTvDeviceId())
+                }
+                if (ProviderId.JIOTV_PLUS in providers) {
+                    put(ProviderId.JIOTV_PLUS, installationIds.requireJioTvPlusAndroidId())
+                }
+            }
+        } catch (_: IOException) {
+            throw TransferException(TransferFailure.INSTALLATION_ID_UNAVAILABLE)
+        } catch (_: SecurityException) {
+            throw TransferException(TransferFailure.INSTALLATION_ID_UNAVAILABLE)
+        }
         val sessions = mutableListOf<ProviderSession>()
         for (provider in SUPPORTED_PROVIDERS) {
             if (provider !in providers) continue
@@ -108,7 +132,7 @@ class ProviderLoginTransferService(
             if (manager.session(provider) != null) {
                 throw TransferException(TransferFailure.EXISTING_SESSION)
             }
-            sessions += localSession(transfer, now)
+            sessions += localSession(transfer, now, durableIds)
         }
         return when (val result = manager.importSessions(sessions, nowEpochMillis = clock)) {
             is ProviderSessionMutation.Rejected -> {
@@ -149,17 +173,21 @@ class ProviderLoginTransferService(
         null
     }
 
-    private fun localSession(transfer: TransferSession, now: Long): ProviderSession {
+    private fun localSession(
+        transfer: TransferSession,
+        now: Long,
+        durableIds: Map<ProviderId, String>,
+    ): ProviderSession {
         val provider = androidProvider(transfer.provider)
         val credentials = when (transfer.provider) {
             TransferProvider.JIOTV -> buildMap {
                 putAll(transfer.credentials.filterKeys { it in TransferProvider.JIOTV.credentialKeys })
                 // Bind the transferred account tokens to this installation's own identity. Never
                 // copy the exporting device's id or the OS/Keystore material behind it.
-                put("deviceId", installationIds.jioTvDeviceId())
+                put("deviceId", durableIds.getValue(provider))
             }
             TransferProvider.JIOTV_PLUS -> {
-                val device = JioTvPlusDevice(androidId = installationIds.jioTvPlusAndroidId())
+                val device = JioTvPlusDevice(androidId = durableIds.getValue(provider))
                 buildMap {
                     putAll(
                         transfer.credentials.filterKeys {
