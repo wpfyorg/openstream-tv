@@ -434,16 +434,19 @@ internal suspend fun collectCombinedChannels(
                 }
                 if (pages > 1 && newRawIds == 0) return@run AddonCombinedSourceOutcome.UNPAGEABLE
                 if (!catalog.supportsSkip) return@run AddonCombinedSourceOutcome.UNPAGEABLE
-                if (pages >= AddonCombinedLimits.MAX_PAGES_PER_CATALOG) return@run AddonCombinedSourceOutcome.CAPPED
-                // Advance by the raw page length the source actually returned, so TV rows hidden
-                // behind non-TV rows on a page are not skipped over on the next request.
-                skip = try {
-                    AddonUrls.nextOffset(skip ?: 0, items.size, catalog.supportsSkip)
+                // Use the source's schedule or its raw page length before filtering to TV rows.
+                val nextSkip = try {
+                    AddonUrls.nextOffset(skip ?: 0, items.size, catalog)
                         ?: return@run AddonCombinedSourceOutcome.COMPLETE
                 } catch (failure: AddonException) {
-                    if (failure.failure != AddonFailure.LIMIT) throw failure
-                    return@run AddonCombinedSourceOutcome.CAPPED
+                    return@run when (failure.failure) {
+                        AddonFailure.LIMIT -> AddonCombinedSourceOutcome.CAPPED
+                        AddonFailure.NOT_SUPPORTED -> AddonCombinedSourceOutcome.UNPAGEABLE
+                        else -> throw failure
+                    }
                 }
+                if (pages >= AddonCombinedLimits.MAX_PAGES_PER_CATALOG) return@run AddonCombinedSourceOutcome.CAPPED
+                skip = nextSkip
             }
             return@run AddonCombinedSourceOutcome.CAPPED
         }
