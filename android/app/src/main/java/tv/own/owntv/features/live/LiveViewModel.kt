@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -563,6 +564,9 @@ class LiveViewModel internal constructor(
     /** The open provider tune, or null while no provider channel is playing. */
     val nativeTune: StateFlow<tv.own.owntv.features.playback.NativeTuneUi?> = nativeHost.tune
     val nativeTuneDismissals = nativeHost.dismissals
+    private var nextAddonHandoff = 0L
+    private val _addonHandoff = MutableStateFlow<Long?>(null)
+    internal val addonHandoff = _addonHandoff.asStateFlow()
 
     /** The provider behind a channel's source row, or null for an ordinary playlist channel. */
     private fun providerOf(channel: ChannelEntity): tv.own.owntv.providers.ProviderId? =
@@ -602,10 +606,16 @@ class LiveViewModel internal constructor(
     }
 
     /** Stops the open provider tune and releases its player. Idempotent. */
-    fun stopNativeTune() = nativeHost.stop()
+    fun stopNativeTune() {
+        _addonHandoff.value = null
+        nativeHost.stop()
+    }
 
     /** The app became invisible: release the native tune's decoder like the other engines. */
-    fun onNativeBackground() = nativeHost.background()
+    fun onNativeBackground() {
+        _addonHandoff.value = null
+        nativeHost.background()
+    }
 
     /** The app is back: retune at the live edge, unless the tune was paused by the viewer. */
     fun onNativeForeground() = nativeHost.foreground()
@@ -1903,6 +1913,38 @@ class LiveViewModel internal constructor(
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
 
+    /** Live, profile/source-scoped watch history for the player HUD and history overlay. Room observes
+     *  the actual watch-history table written by [recordLiveHistory], so a completed debounced tune
+     *  updates the HUD without polling or triggering another history mutation. */
+    fun observeHistoryChannels(limit: Int = HISTORY_LIST_LIMIT): Flow<List<tv.own.owntv.core.database.dao.ChannelWithWatchedAt>> =
+        ctx.flatMapLatest { current ->
+            if (current.profileId < 0L) return@flatMapLatest flowOf(emptyList())
+            val sourceIds = current.sourceIds.ifEmpty { listOf(-1L) }
+            combine(
+                channelDao.recentlyWatchedWithTimestampFiltered(
+                    current.profileId, sourceIds, limit.coerceIn(1, HISTORY_LIST_LIMIT),
+                ),
+                customize.visibleOnceRead(current.profileId, MediaType.LIVE).filterNotNull(),
+                combine(categoryDao.observe(sourceIds, MediaType.LIVE), profileDao.observeById(current.profileId)) { categories, profile ->
+                    categories to profile
+                },
+            ) { entries, cust, categoryContext ->
+                val (categories, profile) = categoryContext
+                if (profile == null) return@combine emptyList()
+                val hiddenCategories = tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
+                    categories, cust.hiddenCategories, profile.isKids,
+                )
+                entries.filter { (channel) ->
+                    CustomizeKeys.channel(channel) !in cust.hiddenItems && !cust.sealsItemIn(channel.categoryId) &&
+                        (channel.categoryId == null || channel.categoryId !in hiddenCategories)
+                }.map { entry ->
+                    cust.itemNames[CustomizeKeys.channel(entry.channel)]?.let { name ->
+                        entry.copy(channel = entry.channel.copy(name = name))
+                    } ?: entry
+                }
+            }
+        }
+
     /** The profile's recently-watched channels and when each was watched, for the right-hand in-player
      *  history overlay. */
     suspend fun historyChannels(limit: Int = HISTORY_LIST_LIMIT): List<tv.own.owntv.core.database.dao.ChannelWithWatchedAt> {
@@ -2386,26 +2428,38 @@ class LiveViewModel internal constructor(
         recordLiveHistory(channel)
     }
 
-    private fun playAddonChannel(channel: ChannelEntity, preferred: tv.own.owntv.features.addons.AddonCombinedSourceChoice? = null) {
+    private suspend fun playAddonChannel(channel: ChannelEntity, preferred: tv.own.owntv.features.addons.AddonCombinedSourceChoice? = null) {
         val playlist = addonPlaylist.value ?: return
         val row = playlist.rows[channel.id] ?: return
-        historyJob?.cancel()
-        nativePreviewHost.stop()
-        live.releaseForArchive()
-        runCatching { previewEngine.stop() }
-        runCatching { player.stop() }
-        tuned(channel)
-        clearTimeshift()
-        _catchupActive.value = false
-        nativeHost.openAddon(
-            title = row.name,
-            automaticFallback = preferred == null,
-            canContinue = { addonPlaylists.isCurrent(playlist.snapshot) },
-            newCandidateResolver = {
-                if (preferred == null) addonPlaylists.autoCandidateResolver(playlist.snapshot, row)
-                else suspend { addonPlaylists.resolve(playlist.snapshot, row, preferred) }
-            },
-        )
+        val handoff = ++nextAddonHandoff
+        _addonHandoff.value = handoff
+        try {
+            // Draw the connecting surface before the old decoder is released on its UI looper.
+            // The next frame callbacks leave one traversal for Compose to present that surface.
+            repeat(2) { awaitFrame() }
+            if (_addonHandoff.value != handoff || addonPlaylist.value?.snapshot !== playlist.snapshot ||
+                sourceSelection.addonProfileId.value != playlist.snapshot.profileId
+            ) return
+            historyJob?.cancel()
+            nativePreviewHost.stop()
+            live.releaseForArchive()
+            runCatching { previewEngine.stop() }
+            runCatching { player.stop() }
+            tuned(channel)
+            clearTimeshift()
+            _catchupActive.value = false
+            nativeHost.openAddon(
+                title = row.name,
+                automaticFallback = preferred == null,
+                canContinue = { addonPlaylists.isCurrent(playlist.snapshot) },
+                newCandidateResolver = {
+                    if (preferred == null) addonPlaylists.autoCandidateResolver(playlist.snapshot, row)
+                    else suspend { addonPlaylists.resolve(playlist.snapshot, row, preferred) }
+                },
+            )
+        } finally {
+            if (_addonHandoff.value == handoff) _addonHandoff.value = null
+        }
     }
 
     internal fun watchAddonChoice(

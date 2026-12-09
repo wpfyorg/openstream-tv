@@ -288,6 +288,7 @@ fun OwnTVShell(
     val liveOnExo by liveVm.liveOnExo.collectAsStateWithLifecycle()
     // A provider channel is playing on the native Media3 engine (authenticated provider playback).
     val nativeTune by liveVm.nativeTune.collectAsStateWithLifecycle()
+    val addonHandoff by liveVm.addonHandoff.collectAsStateWithLifecycle()
     val previousLiveChannel by liveVm.previousChannelTarget.collectAsStateWithLifecycle()
     // A catch-up archive programme is playing (Guide "Watch from start" or the Live TV catch-up picker)
     // rather than the live stream — the HUD swaps live-only controls for the VOD ones.
@@ -472,16 +473,19 @@ fun OwnTVShell(
     val historyWatchedAt = remember(historyEntries) { historyEntries.associate { it.channel.id to it.watchedAt } }
     // Fullscreen history is scoped to the active profile/source and rechecked against current parental
     // and customization eligibility. The HUD gets channel identity/art only, never stream URLs.
-    val recentHudChannels by produceState(emptyList<tv.own.owntv.core.database.entity.ChannelEntity>(), playerMode, zapSource, activeProfileId, activePlaylistId, previewChannel?.id) {
+    var recentHudChannels by remember(playerMode, zapSource, activeProfileId, activePlaylistId) {
+        mutableStateOf(emptyList<tv.own.owntv.core.database.entity.ChannelEntity>())
+    }
+    LaunchedEffect(playerMode, zapSource, activeProfileId, activePlaylistId) {
         if (playerMode != PlayerMode.FULLSCREEN || zapSource != MainSection.LIVE_TV || activeProfileId == null) {
-            value = emptyList()
+            recentHudChannels = emptyList()
         } else {
-            value = runCatching {
-                liveVm.historyChannels(8).map { it.channel }
+            liveVm.observeHistoryChannels(30).collect { entries ->
+                recentHudChannels = entries.map { it.channel }
                     .filter { liveVm.isVisibleToActiveProfile(it) }
                     .distinctBy { it.id }
-                    .take(6)
-            }.getOrDefault(emptyList())
+                    .take(10)
+            }
         }
     }
     val selectRecentHudChannel: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit = { channel ->
@@ -1770,6 +1774,9 @@ fun OwnTVShell(
             // actually decoded on. Everything else (mpv) renders mpv's surface.
             val native = nativeTune
             when {
+                addonHandoff != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    tv.own.owntv.ui.components.OwnTVSpinner(sizeDp = 48)
+                }
                 native != null -> key(native.sink) {
                     tv.own.owntv.features.playback.NativeVideoSurface(
                         sink = native.sink,
@@ -1795,13 +1802,13 @@ fun OwnTVShell(
             val audioOnlyMedia by if (native != null) remember { kotlinx.coroutines.flow.MutableStateFlow(false) }.collectAsStateWithLifecycle()
             else if (liveOnExo) liveVm.previewEngine.audioOnlyMedia.collectAsStateWithLifecycle()
             else player.audioOnlyMedia.collectAsStateWithLifecycle()
-            if (audioOnlyMedia && !inPip) {
+            if (audioOnlyMedia && !inPip && addonHandoff == null) {
                 tv.own.owntv.player.AudioOnlyBadge(modifier = Modifier.fillMaxSize(), compact = !isFull)
             }
             // Direct render mode: mpv can't draw subtitles on the decoder-owned surface — the app does.
             // Also drawn docked: the mini-player is a real watching mode for a subtitled film, and
             // dropping the only line of dialogue there made subtitles look broken. Scaled to the box.
-            if (native == null && !liveOnExo && !inPip) {
+            if (native == null && !liveOnExo && !inPip && addonHandoff == null) {
                 tv.own.owntv.player.SubtitleOverlay(
                     player = player, modifier = Modifier.fillMaxSize(),
                     // Tied to the chosen mini size, but nudged up and floored: a strictly proportional
@@ -1814,7 +1821,7 @@ fun OwnTVShell(
             // The switch for what is on screen: Live TV's for a channel, films and series' otherwise.
             val afrLive = nativeTune != null || liveOnExo || player.isLiveContent
             val autoFrameRate = if (afrLive) autoFrameRateLive else autoFrameRateFilms
-            if (isFull && !inPip && !autoFrameRate && !afrPrompted) {
+            if (isFull && !inPip && !autoFrameRate && !afrPrompted && addonHandoff == null) {
                 // Frame rate of whichever engine is on screen. On the mpv side this is what the direct
                 // path judders on; on Exo it now survives "Measured stream stats" being off. A provider
                 // tune reports no fps, so its prompt simply never opens.
@@ -1839,7 +1846,7 @@ fun OwnTVShell(
                     onDismiss = { scope.launch { settingsRepo.setAutoFrameRatePrompted() } },
                 )
             }
-            if (isFull && !inPip) {
+            if (isFull && !inPip && addonHandoff == null) {
                 // Engine state still distinguishes the live edge from catch-up/archive playback for
                 // controls such as direct number tuning. It must not gate the physical CH keys below.
                 val isLiveStream = native != null || liveOnExo || player.isLiveContent
@@ -2026,6 +2033,7 @@ fun OwnTVShell(
                         tv.own.owntv.player.HudSources(load = { channelVersions.of(ch) }, playingId = ch.id, onPick = liveVm::ensurePlaying)
                     },
                     recentLiveChannels = recentHudChannels,
+                    currentLiveChannelId = previewChannel?.id,
                     onSelectRecentLiveChannel = selectRecentHudChannel,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -2208,7 +2216,7 @@ fun OwnTVShell(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-            } else if (!inPip) {
+            } else if (!inPip && addonHandoff == null) {
                 MiniPlayer(
                     player = dockedEngine,
                     onExpand = expandPlayer,

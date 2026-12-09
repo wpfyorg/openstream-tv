@@ -16,6 +16,20 @@ class PlayerHudLiveStripContractTest {
     private fun read(relative: String): String = File(moduleDir, relative).readText()
 
     @Test
+    fun `zap card follows the compact channel info design and retains guide progress`() {
+        val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")
+        val guide = read("src/main/java/tv/own/owntv/features/shell/components/LiveEpgCard.kt")
+        val card = chrome.substringAfter("internal fun ChannelOsdCard(").substringBefore("internal fun ChannelCard(")
+        assertTrue(card.contains("width(300.mpx)"))
+        assertTrue(card.contains("LiveBadge(archive = false)"))
+        assertTrue(card.contains("guide?.invoke()"))
+        val zap = guide.substringAfter("fun ZapGuideLines(").substringBefore("private fun SlotLabel(")
+        assertTrue(zap.contains("timeLeftText("))
+        assertTrue(zap.contains("fillMaxWidth(progress)"))
+        assertTrue(zap.contains("stringResource(R.string.ost_player_zap_next)"))
+    }
+
+    @Test
     fun `channel artwork uses the shared logo loader and name fallback`() {
         val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")
         assertTrue(chrome.contains("ChannelLogoTile("))
@@ -44,8 +58,10 @@ class PlayerHudLiveStripContractTest {
         val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")
         assertTrue(chrome.contains("down = volumeFocus"))
         assertTrue(chrome.contains("if (hasRecents) down = recentsFocus"))
-        assertTrue(chrome.contains("Modifier.focusRequester(firstFocus)"))
-        assertTrue(chrome.contains("focusProperties { up = returnFocus }"))
+        assertTrue(chrome.contains("if (it == 0) firstFocus else FocusRequester()"))
+        assertTrue(chrome.contains(".focusRequester(cardFocus[index])"))
+        assertTrue(chrome.contains("up = if (rowIndex == 0) returnFocus else cardFocus[index - 5]"))
+        assertTrue(chrome.contains("columnIndex.coerceAtMost(visibleRows[1].lastIndex)"))
         assertFalse(chrome.substringAfter("fun RecentLiveChannelStrip").substringBefore("fun ChannelLogo").contains("OwnTVIcon.SPARKLE"))
         assertFalse(chrome.contains("LiveStateBadge("))
         assertTrue(chrome.contains("BehindLiveBadge(timeshiftOffsetSec)"))
@@ -60,10 +76,22 @@ class PlayerHudLiveStripContractTest {
         assertTrue(hud.contains("guideHeader = liveEpgCard"))
         assertTrue(hud.contains("onSelectRecentLiveChannel"))
         assertTrue(shell.contains("playerMode != PlayerMode.FULLSCREEN || zapSource != MainSection.LIVE_TV"))
+        assertTrue(shell.contains("liveVm.observeHistoryChannels(30).collect"))
         assertTrue(shell.contains("liveVm.isVisibleToActiveProfile(it)"))
         assertTrue(shell.contains("if (liveVm.isVisibleToActiveProfile(channel))"))
         assertTrue(shell.contains("liveVm.ensurePlayingByIdAsync(channel.id)"))
-        // The strip contract passes channel entities only; it does not expose stream URLs to UI.
-        assertFalse(read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt").contains("channel.url"))
+        // The strip is a real, bounded 5×2 watch-history grid; it has no filler cards and carries
+        // channel entities only (never stream URLs) into the UI.
+        val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")
+        assertTrue(chrome.contains("channels.take(if (expanded) 10 else 5).chunked(5)"))
+        assertTrue(chrome.contains(".height(if (expanded)"))
+        assertTrue(chrome.contains("Modifier.alpha(0.5f)"))
+        assertTrue(chrome.contains("if (selected) Modifier.border(2.mpx, hudAccent"))
+        assertTrue(chrome.contains("accent = hudFocus(ring = hudAccent)"))
+        assertFalse(chrome.contains("channel.url"))
+        val liveVm = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
+        assertTrue(liveVm.contains("fun observeHistoryChannels(limit: Int"))
+        assertTrue(liveVm.contains("recentlyWatchedWithTimestampFiltered("))
+        assertTrue(liveVm.contains("historyDao.record(WatchHistoryEntity(profileId = pid, mediaType = MediaType.LIVE"))
     }
 }

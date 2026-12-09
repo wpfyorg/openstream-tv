@@ -21,6 +21,7 @@
     <string name="local_sync_browser_body">Helbide hau zure beste gailuko OpenStream TV aplikaziorako da. Ireki Tokiko sinkronizazioa bertan eta aukeratu gailu hau zerrendatik.</string>
     <string name="local_sync_browser_title">OpenStream TV tokiko sinkronizazioa</string>
     <string name="local_sync_error_unreachable">Gailu hori ezin izan da atzitu. Bertan, ireki OpenStream TV → Gehiago → Tokiko sinkronizazioa eta aktibatu Sinkronizazio modua. Bi gailuak Wi-Fi sare berean egon behar dute.</string>
+    <string name="player_trailer_blocked_title">Trailer hau ezin da ikusi OpenStream TV-n</string>
     <string name="settings_app_icon_sheet_mobile">Nola agertzen den OpenStream TV hasierako pantailan. Aplikazioa behin berrabiaraziko da.</string>
     <string name="settings_auto_start_boot_description">Ireki OpenStream TV telebista pizten denean</string>
     <string name="settings_auto_start_wake_description">Ireki OpenStream TV telebista lo-egoeratik esnatzen denean</string>
@@ -29,7 +30,7 @@
     <string name="settings_ffmpeg_audio_restart_message">Audio-deskodetzailea OpenStream TV berrabiarazi ondoren aldatzen da.</string>
     <string name="settings_help_app_icon">Zure telebistaren hasierako pantailako OpenStream TV ikonoa. Baliteke abiarazleak une bat behar izatea aldaketa erakusteko.</string>
     <string name="settings_help_auto_start_boot">OpenStream TV bere kabuz irekitzen du telebista abiarazi ondoren, Aplikazioaren abioa ezarpenean aukeratutako pantailan. Android-ek aplikazio bati bere kabuz irekitzen uzten dio beste aplikazioen gainean bistara badaiteke soilik; beraz, hau aktibatzean baimen horren pantaila irekitzen da. Telebista batzuek ez dute eskaintzen, eta haietan abiarazte automatikoak ezin du funtzionatu.</string>
-    <string name="settings_help_auto_start_wake">OpenStream TV irekitzen du telebista lo-egoeratik esnatzen den bakoitzean, beste aplikazio baterako esnatu baduzu ere. Aplikazioaren abioak kanal bat irekitzen badu, esnatze bakoitzak jario hori abiarazten du. Aktibatuta dagoen bitartean, OwnTV-k atzeko planoko zerbitzu txiki bat mantentzen du jakinarazpen isil batekin. Piztean abiaraztea bezala, beste aplikazioen gainean bistaratzeko baimena behar du.</string>
+    <string name="settings_help_auto_start_wake">OpenStream TV irekitzen du telebista lo-egoeratik esnatzen den bakoitzean, beste aplikazio baterako esnatu baduzu ere. Aplikazioaren abioak kanal bat irekitzen badu, esnatze bakoitzak jario hori abiarazten du. Aktibatuta dagoen bitartean, OpenStream TV-k atzeko planoko zerbitzu txiki bat mantentzen du jakinarazpen isil batekin. Piztean abiaraztea bezala, beste aplikazioen gainean bistaratzeko baimena behar du.</string>
     <string name="settings_help_brand_accent">Menuko, Honi buruz ataleko eta konfigurazioko OpenStream TV logotipoak bere play triangelua zure azentu-koloreaz erakusten du. Hasierako pantailako ikonoak bere koloreak mantentzen ditu.</string>
     <string name="settings_help_check_updates">GitHuben OpenStream TV berriago bat bilatzen du orain eta instalatzea eskaintzen du. Zure erreprodukzio-zerrendak, gogokoak eta ezarpenak berdin geratzen dira.</string>
     <string name="settings_help_fonts">OpenStream TV osoan erabiltzen den letra-tipoa, eta testua zein handi marrazten den. Leiho gainerakorrek letra-tipo bera erabiltzen dute.</string>
@@ -50,5 +51,6 @@
     <string name="setup_sync_device_description">Kopiatu dena zure beste OpenStream TV gailutik Wi-Fi bidez</string>
     <string name="sports_alerts_footnote">OpenStream TV itxita dagoenean, alertak minutu batean iristen dira normalean. Telefonoa denbora luzez geldi eta pantaila itzalita egon bada, Androidek 15 minutu inguru atzera ditzake. Zuzeneko emaitza-txartela ez da atzeratzen.</string>
     <string name="sports_alerts_when_closed">Alertak OpenStream TV itxita dagoenean</string>
+    <string name="sports_sport_buttons_description">Nire kirolak: zuk aukeratutakoa soilik. Kirol guztiak: OpenStream TV-k ezagutzen dituen liga guztiak, kargatzeko denbora gehiago behar dute.</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> prest dago (v<xliff:g id="current">%2$s</xliff:g> duzu).</string>
 </resources>

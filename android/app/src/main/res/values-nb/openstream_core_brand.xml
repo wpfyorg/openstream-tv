@@ -8,38 +8,49 @@
     <string name="app_icon_restart_message">Du har valgt et nytt ikon og en ny logo. De tas i bruk når OpenStream TV startes på nytt.</string>
     <string name="app_icon_restart_title">Starte OpenStream TV på nytt?</string>
     <string name="auto_start_notification_text">OpenStream TV åpnes når TV-en våkner</string>
+    <string name="common_own_tv_user">OpenStream TV-bruker</string>
     <string name="companion_add_page_title">OpenStream TV – legg til kilde</string>
+    <string name="companion_backup_description">Velg en OpenStream TV-sikkerhetskopifil (.own eller en eldre .json), og trykk på Send. Den overføres til TV-en – ta fjernkontrollen og velg hva som skal gjenopprettes der.</string>
     <string name="companion_backup_page_title">OpenStream TV – gjenopprett sikkerhetskopi</string>
+    <string name="companion_download_description">TV-en har klargjort en OpenStream TV-sikkerhetskopifil. Trykk på knappen for å lagre den på denne enheten (owntv-backup.own). Oppbevar den på et trygt sted — du kan gjenopprette fra den senere.</string>
     <string name="companion_download_page_title">OpenStream TV – last ned sikkerhetskopi</string>
     <string name="companion_edit_page_title">OpenStream TV — Rediger kilde</string>
     <string name="companion_image_page_title">OpenStream TV – bakgrunnsbilde</string>
     <string name="companion_pin_page_title">OpenStream TV – skriv inn PIN-kode</string>
     <string name="companion_saved_page_title">OpenStream TV – sendt</string>
+    <string name="content_epg_own_player">OpenStream TV-avspiller</string>
     <string name="content_exit_owntv">Avslutt OpenStream TV?</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g> vil synkronisere selv med denne enheten når OpenStream TV er åpen på begge. Bare det du tillater på denne enheten, kommer inn, og hvilken som helst av dem kan slå det av.</string>
     <string name="local_auto_sync_listen_description">På: parede enheter kan synkronisere med denne når OpenStream TV er åpen her. Av: bare mens synkroniseringsmodus er på.</string>
+    <string name="local_sync_browser_body">Denne adressen er for OpenStream TV-appen på den andre enheten. Åpne Lokal synkronisering der og velg denne enheten fra listen.</string>
     <string name="local_sync_browser_title">OpenStream TV lokal synkronisering</string>
     <string name="local_sync_error_unreachable">Enheten kunne ikke nås. Åpne OpenStream TV → Mer → Lokal synkronisering på den og slå på Synkroniseringsmodus. Begge enhetene må være på samme Wi-Fi.</string>
     <string name="player_trailer_blocked_title">Denne traileren kan ikke spilles av i OpenStream TV</string>
     <string name="recording_failed_drm">Denne kanalen er DRM-beskyttet, så den kan ses, men ikke tas opp. Beskyttelsen kommer fra leverandøren din, ikke fra OpenStream TV.</string>
     <string name="recovery_title">OpenStream TV kunne ikke åpne databasen sin</string>
     <string name="settings_app_icon_sheet_mobile">Hvordan OpenStream TV vises på startskjermen din. Appen starter på nytt én gang.</string>
+    <string name="settings_app_icon_summary">Farge på OpenStream TV-ikonet og -logoen</string>
     <string name="settings_app_startup_description">Hva OpenStream TV åpner ved oppstart</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description">Denne enheten kjører Android <xliff:g id="android_version">%1$s</xliff:g>. Under Android 12 kan TV-en ikke fortelle OpenStream TV hvilke oppdateringsfrekvenser den kan bytte til uten problemer, så det å endre oppdateringsfrekvensen kan føre til at skjermen blir svart i et par sekunder — noen ganger mer enn én gang under et program.\n\nVi anbefaler å la Auto bildefrekvens være av her. Hvis TV-en din bytter problemfritt, slå den på og se: du kan endre den tilbake når som helst.</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description_mobile">Denne enheten kjører Android <xliff:g id="android_version">%1$s</xliff:g>. Under Android 12 kan enheten ikke fortelle OpenStream TV hvilke oppdateringsfrekvenser den kan bytte til uten problemer, så det å endre oppdateringsfrekvensen kan føre til at skjermen blir svart i et par sekunder — noen ganger mer enn én gang under et program.\n\nVi anbefaler å la Auto bildefrekvens være av her. Hvis skjermen din bytter problemfritt, slå den på og se: du kan endre den tilbake når som helst.</string>
     <string name="settings_auto_start_boot_description">Åpne OpenStream TV når TV-en slås på</string>
     <string name="settings_auto_start_wake_description">Åpne OpenStream TV når TV-en våkner fra hvilemodus</string>
+    <string name="settings_catchup_player_internal">OpenStream TV-avspiller</string>
     <string name="settings_dns_toggle_description">Utfør alle domeneoppslag for OpenStream TV via en egendefinert DNS-server.</string>
     <string name="settings_ffmpeg_audio_description">På: ExoPlayer kan også dekode lyd som enheten ikke har dekoder for, for eksempel DTS, TrueHD eller MP2. Enhetens egne dekodere kommer fortsatt først. Av: ExoPlayer bruker bare enhetens dekodere. mpv dekoder alltid med FFmpeg. En endring starter OpenStream TV på nytt.</string>
     <string name="settings_ffmpeg_audio_restart_message">Lyddekoderen byttes når OpenStream TV har startet på nytt.</string>
+    <string name="settings_help_app_icon">OpenStream TV-ikonet på TV-ens startskjerm. Det kan ta et øyeblikk før startskjermen viser endringen.</string>
     <string name="settings_help_auto_start_boot">Åpner OpenStream TV av seg selv når TV-en har startet, på skjermen som er valgt i Oppstart av appen. Android lar bare en app åpne seg selv hvis den får vises over andre apper, så når du slår på dette, åpnes skjermen for den tillatelsen. Noen TV-er tilbyr den ikke, og der kan automatisk start ikke fungere.</string>
     <string name="settings_help_auto_start_wake">Åpner OpenStream TV hver gang TV-en våkner fra hvilemodus, også når du vekket den for en annen app. Hvis Oppstart av appen åpner en kanal, starter hver oppvåkning den strømmen. Så lenge dette er på, holder OpenStream TV en liten bakgrunnstjeneste i gang med et lydløst varsel. Som automatisk start ved påslag trenger den tillatelse til å vises over andre apper.</string>
+    <string name="settings_help_brand_accent">OpenStream TV-logoen i menyen, Om og oppsettet viser avspillingstrekanten i aksentfargen din. Ikonet på startskjermen beholder sine egne farger.</string>
     <string name="settings_help_check_updates">Ser etter en nyere OpenStream TV på GitHub nå og tilbyr å installere den. Spillelistene, favorittene og innstillingene dine forblir som de er.</string>
     <string name="settings_help_fonts">Skrifttypen i hele OpenStream TV og hvor stor teksten er. Popup-vinduer bruker samme skrifttype.</string>
     <string name="settings_help_pip">Trykk på Hjem eller åpne en annen app mens en video spilles i fullskjerm eller i miniavspilleren, så fortsetter den i et lite vindu over resten av TV-en. Åpne OpenStream TV igjen for å få den tilbake i fullskjerm; lukk vinduet for å stoppe avspillingen. Multivisning blir i OpenStream TV.</string>
     <string name="settings_help_startup">Hva OpenStream TV viser ved oppstart: Hjem, kanalen du så sist, favorittene dine eller en kanal du velger.</string>
     <string name="settings_help_theme">OpenStream TV er laget for mørkt tema. System følger TV-ens egen innstilling hvis den finnes; lyst passer i et lyst rom.</string>
     <string name="settings_help_update_startup">Ser etter en ny versjon hver gang OpenStream TV starter, og sier fra når det finnes en. Ingenting installeres uten å spørre.</string>
+    <string name="settings_language_contribution_description">Skann QR-koden eller åpne lenken for å velge et hvilket som helst tilgjengelig språk og bidra på tvers av alle seks OpenStream TV-oversettelseskomponentene.</string>
+    <string name="settings_language_contribution_qr_description">QR-kode for oversikten over OpenStream TV-oversettelsesprosjektet</string>
     <string name="settings_language_help_translate">Hjelp med å oversette OpenStream TV til ditt språk</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help">Bruk <xliff:g id="language">%1$s</xliff:g> i OpenStream TV, uansett hvilket språk TV-en har.</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV følger TV-ens språk (nå <xliff:g id="language">%1$s</xliff:g>). Velg et nedenfor for å bruke det bare i OpenStream TV.</string>
@@ -47,7 +58,9 @@
     <string name="settings_metadata_clear_advanced_message">TMDB API-nøkkelen din og adressen til din egen server slettes fra denne enheten, og OpenStream TV går tilbake til den innebygde delte tjenesten med den daglige andelen.</string>
     <string name="settings_metadata_fair_share">Den innebygde metadatatjenesten deles av alle som bruker OpenStream TV, så hver enhet får sin egen andel hver dag. Hvis du bruker opp andelen din, settes plakater og beskrivelser på pause til den fylles på igjen — informasjonen fra din egen spilleliste fungerer som normalt. Å legge til din egen TMDB API-nøkkel eller server fjerner grensen: det er gratis, og en personlig nøkkel har praktisk talt ingen grense.</string>
     <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · ingen oppsett</string>
+    <string name="settings_proxy_description">Send all OpenStream TV-trafikk og avspilling gjennom en HTTP-proxy.</string>
     <string name="settings_recording_timers_inexact">Denne enheten lar ikke OpenStream TV sette nøyaktige alarmer, så et opptak kan starte noen minutter for sent. Opptak starter tidligere for å veie opp for det.</string>
+    <string name="settings_restore_remote_description">På en hvilken som helst enhet med nettleser på samme Wi-Fi – telefon, datamaskin eller en annen TV – skann QR-koden (eller åpne URL-en), skriv inn denne PIN-koden, velg OpenStream TV-sikkerhetskopien din og send den. Deretter velger du her hva som skal gjenopprettes.</string>
     <string name="settings_sources_probe_unknown">OpenStream TV klarte ikke å finne ut hvor mange kanaler denne leverandøren tillater.</string>
     <string name="settings_sources_probe_warning">Mange leverandører sier aldri hvor mange kanaler du kan se samtidig, så OpenStream TV finner det ut ved å åpne noen og se hvilke som holder. Alt som spilles av nå, stopper, og dette kan ta opptil to minutter.</string>
     <string name="settings_surround_forced_description">Surround – send Dolby/DTS til en ekte 5.1/7.1-mottaker. Hvis det blir stille eller hakker, faller OpenStream TV fortsatt tilbake til stereo og gir beskjed.</string>
@@ -56,6 +69,7 @@
     <string name="setup_line_app_icon">Hvordan OpenStream TV vises på TV-ens startskjerm</string>
     <string name="setup_line_app_icon_mobile">Hvordan OpenStream TV vises på startskjermen din</string>
     <string name="setup_set_up_owntv">Konfigurer OpenStream TV</string>
+    <string name="setup_sync_device_description">Kopier alt fra den andre OpenStream TV-enheten din over Wi-Fi</string>
     <string name="setup_welcome_title">Velkommen til OpenStream TV</string>
     <string name="sports_alerts_footnote">Når OpenStream TV er lukket, kommer varsler vanligvis innen ett minutt. Har telefonen ligget stille med skjermen av lenge, kan Android holde dem tilbake i opptil rundt 15 minutter. Det direkte resultatkortet holdes ikke tilbake.</string>
     <string name="sports_alerts_when_closed">Varsler når OpenStream TV er lukket</string>

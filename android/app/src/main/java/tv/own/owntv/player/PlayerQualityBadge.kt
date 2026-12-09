@@ -116,7 +116,7 @@ internal fun PlayerQualityBadge(videoRes: String?, modifier: Modifier = Modifier
     val ink = hudInk
     Row(
         modifier
-            .height(24.mpx)
+            .height(PLAYER_HUD_BADGE_HEIGHT.mpx)
             .drawWithCache {
                 val radius = size.height / 2f
                 val path = Path().apply {
@@ -145,9 +145,9 @@ internal fun PlayerQualityBadge(videoRes: String?, modifier: Modifier = Modifier
     ) {
         Text(
             stringResource(tier.labelRes),
-            style = stageText(12, 600, 1.2.mpxSp),
+            style = stageText(14, 700, 1.2.mpxSp),
             color = ink,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Clip,
         )

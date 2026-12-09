@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
 <resources>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_help_language">
+        <item quantity="one">OpenStream TV-এর প্রতিটি মেনু ও বার্তার ভাষা। <xliff:g id="count">%1$d</xliff:g>টি ভাষা; আপনি বাছাই না করা পর্যন্ত টিভির নিজের ভাষা মেনে চলে।</item>
+        <item quantity="other">OpenStream TV-এর প্রতিটি মেনু ও বার্তার ভাষা। <xliff:g id="count">%1$d</xliff:g>টি ভাষা; আপনি বাছাই না করা পর্যন্ত টিভির নিজের ভাষা মেনে চলে।</item>
+    </plurals>
     <string name="app_icon_restart_message">আপনি নতুন আইকন ও লোগো বেছে নিয়েছেন। OpenStream TV রিস্টার্ট হলে এগুলো কার্যকর হবে।</string>
     <string name="app_icon_restart_title">OpenStream TV রিস্টার্ট করবেন?</string>
     <string name="auto_start_notification_text">টিভি জেগে উঠলে OpenStream TV খুলবে</string>
@@ -16,35 +20,49 @@
     <string name="companion_saved_page_title">OpenStream TV — পাঠানো হয়েছে</string>
     <string name="content_epg_own_player">OpenStream TV প্লেয়ার</string>
     <string name="content_exit_owntv">OpenStream TV থেকে বের হবেন?</string>
+    <string name="content_storage_folder_fallback">আপনার ডাউনলোড ফোল্ডার এখন উপলব্ধ নেই, তাই সেটি ফিরে না আসা পর্যন্ত ডাউনলোডগুলো OpenStream TV-এর নিজস্ব ফোল্ডারে সংরক্ষিত হচ্ছে।</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body">দুটোতেই OpenStream TV খোলা থাকলে <xliff:g id="device">%1$s</xliff:g> এই ডিভাইসের সঙ্গে নিজে থেকে সিঙ্ক করতে চায়। এই ডিভাইসে আপনি যা অনুমতি দেবেন শুধু সেটুকুই আসবে, আর যেকোনো ডিভাইস এটি বন্ধ করতে পারে।</string>
     <string name="local_auto_sync_listen_description">চালু: এখানে OpenStream TV খোলা থাকলেই পেয়ার করা ডিভাইস এর সঙ্গে সিঙ্ক করতে পারে। বন্ধ: শুধু সিঙ্ক মোড চালু থাকার সময়।</string>
     <string name="local_sync_browser_body">এই ঠিকানাটি আপনার অন্য ডিভাইসের OpenStream TV অ্যাপের জন্য। সেখানে লোকাল সিঙ্ক খুলে তালিকা থেকে এই ডিভাইসটি বেছে নিন।</string>
     <string name="local_sync_browser_title">OpenStream TV লোকাল সিঙ্ক</string>
     <string name="local_sync_error_unreachable">এই ডিভাইসে পৌঁছানো যায়নি। সেটিতে OpenStream TV → আরও → লোকাল সিঙ্ক খুলে সিঙ্ক মোড চালু করুন। দুটি ডিভাইসই একই ওয়াই-ফাইতে থাকতে হবে।</string>
+    <string name="player_trailer_blocked_title">এই ট্রেলারটি OpenStream TV-তে চালানো যাবে না</string>
+    <string name="recording_failed_drm">এই চ্যানেলটি DRM দ্বারা সুরক্ষিত, তাই এটি দেখা যায় কিন্তু রেকর্ড করা যায় না। এই সুরক্ষা আপনার প্রোভাইডারের দেওয়া, OpenStream TV-র নয়।</string>
     <string name="recovery_title">OpenStream TV এর ডেটাবেস খুলতে পারেনি</string>
     <string name="settings_app_icon_sheet_mobile">আপনার হোম স্ক্রিনে OpenStream TV কেমন দেখায়। অ্যাপটি একবার রিস্টার্ট হয়।</string>
     <string name="settings_app_icon_summary">OpenStream TV আইকন ও লোগোর রং</string>
     <string name="settings_app_startup_description">OpenStream TV চালু হলে কী খুলবে</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description">এই ডিভাইসে Android <xliff:g id="android_version">%1$s</xliff:g> চলছে। Android 12-এর নিচে টিভি OpenStream TV-কে জানাতে পারে না কোন রিফ্রেশ রেটগুলোতে এটি মসৃণভাবে সুইচ করতে পারে, তাই রেট পরিবর্তন করলে স্ক্রিন এক বা দুই সেকেন্ডের জন্য কালো হয়ে যেতে পারে — কখনও কখনও একটি অনুষ্ঠানের সময় একাধিকবারও।\n\nআমরা এখানে অটো ফ্রেম রেট বন্ধ রাখার পরামর্শ দিই। আপনার টিভি যদি নির্বিঘ্নে সুইচ করে, তবে এটি চালু করে দেখুন: আপনি যেকোনো সময় আবার বন্ধ করে দিতে পারবেন।</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description_mobile">এই ডিভাইসে Android <xliff:g id="android_version">%1$s</xliff:g> চলছে। Android 12-এর নিচে ডিভাইসটি OpenStream TV-কে জানাতে পারে না কোন রিফ্রেশ রেটগুলোতে এটি মসৃণভাবে সুইচ করতে পারে, তাই রেট পরিবর্তন করলে স্ক্রিন এক বা দুই সেকেন্ডের জন্য কালো হয়ে যেতে পারে — কখনও কখনও একটি অনুষ্ঠানের সময় একাধিকবারও।\n\nআমরা এখানে অটো ফ্রেম রেট বন্ধ রাখার পরামর্শ দিই। আপনার স্ক্রিন যদি নির্বিঘ্নে সুইচ করে, তবে এটি চালু করে দেখুন: আপনি যেকোনো সময় আবার বন্ধ করে দিতে পারবেন।</string>
     <string name="settings_auto_start_boot_description">টিভি চালু হলে OpenStream TV খুলুন</string>
     <string name="settings_auto_start_wake_description">টিভি স্লিপ থেকে জেগে উঠলে OpenStream TV খুলুন</string>
     <string name="settings_catchup_player_internal">OpenStream TV প্লেয়ার</string>
+    <string name="settings_dns_toggle_description">OpenStream TV-এর সব ডোমেইন লুকআপ একটি কাস্টম DNS সার্ভারের মাধ্যমে রিজলভ করুন।</string>
     <string name="settings_ffmpeg_audio_description">চালু: যে শব্দের জন্য ডিভাইসে কোনো ডিকোডার নেই, যেমন DTS, TrueHD বা MP2, ExoPlayer তাও ডিকোড করতে পারে। ডিভাইসের নিজস্ব ডিকোডারই আগে ব্যবহার হয়। বন্ধ: ExoPlayer শুধু ডিভাইসের ডিকোডার ব্যবহার করে। mpv সবসময় FFmpeg দিয়ে ডিকোড করে। এটি বদলালে OpenStream TV রিস্টার্ট হয়।</string>
     <string name="settings_ffmpeg_audio_restart_message">OpenStream TV রিস্টার্ট হওয়ার পর অডিও ডিকোডার বদলাবে।</string>
+    <string name="settings_help_app_icon">টিভির হোম স্ক্রিনে OpenStream TV-এর আইকন। পরিবর্তন দেখাতে লঞ্চারের একটু সময় লাগতে পারে।</string>
     <string name="settings_help_auto_start_boot">টিভি চালু হওয়ার পর OpenStream TV নিজে থেকে খোলে, অ্যাপ চালুর সময় সেটিংয়ে বেছে নেওয়া স্ক্রিনে। Android কোনো অ্যাপকে নিজে থেকে খুলতে দেয় শুধু তখনই, যখন সেটি অন্য অ্যাপের উপরে দেখাতে পারে, তাই এটি চালু করলে সেই অনুমতির স্ক্রিন খোলে। কিছু টিভিতে এই অনুমতি নেই, সেখানে নিজে থেকে চালু হওয়া কাজ করতে পারে না।</string>
     <string name="settings_help_auto_start_wake">প্রতিবার টিভি স্লিপ থেকে জেগে উঠলে OpenStream TV খোলে, এমনকি অন্য কোনো অ্যাপের জন্য জাগালেও। অ্যাপ চালুর সময় সেটিং যদি কোনো চ্যানেল খোলে, তাহলে প্রতিবার জাগলে সেই স্ট্রিম শুরু হয়। এটি চালু থাকলে OpenStream TV একটি নিঃশব্দ বিজ্ঞপ্তিসহ ছোট একটি ব্যাকগ্রাউন্ড পরিষেবা চালু রাখে। চালু হলে নিজে থেকে খোলার মতোই, এর জন্যও অন্য অ্যাপের উপরে দেখানোর অনুমতি লাগে।</string>
+    <string name="settings_help_bg_background">Stage OpenStream TV-এর নিজস্ব কোমল রং দেখায়। ছবি প্রতিটি স্ক্রিনের পেছনে আপনার নিজের ছবি দেখায়। সাধারণ হলো সমতল গাঢ় রং।</string>
     <string name="settings_help_brand_accent">মেনু, About ও সেটআপে OpenStream TV লোগোর প্লে ত্রিভুজ আপনার অ্যাকসেন্ট রঙে দেখায়। হোম স্ক্রিনের আইকন নিজের রঙ রাখে।</string>
     <string name="settings_help_check_updates">এখনই GitHub-এ নতুন OpenStream TV খোঁজে এবং ইনস্টল করার প্রস্তাব দেয়। আপনার প্লেলিস্ট, প্রিয় ও সেটিংস যেমন আছে তেমনই থাকে।</string>
     <string name="settings_help_fonts">OpenStream TV জুড়ে ব্যবহৃত ফন্ট এবং লেখার আকার। পপআপও একই ফন্ট ব্যবহার করে।</string>
-    <string name="settings_help_pip">পূর্ণ স্ক্রিনে বা মিনি-প্লেয়ারে ভিডিও চলার সময় হোম চাপুন বা অন্য অ্যাপ খুলুন, ভিডিওটি টিভির বাকি অংশের উপরে একটি ছোট উইন্ডোতে চলতে থাকবে। পূর্ণ স্ক্রিনে ফেরাতে আবার OpenStream TV খুলুন; প্লেব্যাক থামাতে উইন্ডোটি বন্ধ করুন। মাল্টিভিউ OwnTV-এর ভিতরেই থাকে।</string>
+    <string name="settings_help_pip">পূর্ণ স্ক্রিনে বা মিনি-প্লেয়ারে ভিডিও চলার সময় হোম চাপুন বা অন্য অ্যাপ খুলুন, ভিডিওটি টিভির বাকি অংশের উপরে একটি ছোট উইন্ডোতে চলতে থাকবে। পূর্ণ স্ক্রিনে ফেরাতে আবার OpenStream TV খুলুন; প্লেব্যাক থামাতে উইন্ডোটি বন্ধ করুন। মাল্টিভিউ OpenStream TV-এর ভিতরেই থাকে।</string>
     <string name="settings_help_startup">OpenStream TV চালু হলে কী দেখাবে: হোম, শেষ দেখা চ্যানেল, আপনার প্রিয়, অথবা আপনার বাছাই করা চ্যানেল।</string>
     <string name="settings_help_theme">OpenStream TV ডার্ক থিমের জন্য তৈরি। সিস্টেম টিভির নিজের সেটিং মেনে চলে, যদি থাকে; লাইট উজ্জ্বল ঘরের জন্য ভালো।</string>
     <string name="settings_help_update_startup">প্রতিবার OpenStream TV চালু হলে নতুন সংস্করণ খোঁজে এবং থাকলে জানায়। জিজ্ঞাসা না করে কিছু ইনস্টল হয় না।</string>
+    <string name="settings_language_contribution_description">QR কোড স্ক্যান করুন বা লিঙ্কটি খুলে যেকোনো উপলব্ধ ভাষা বেছে নিন এবং OpenStream TV-এর সব ছয়টি অনুবাদ কম্পোনেন্ট জুড়ে অবদান রাখুন।</string>
     <string name="settings_language_contribution_qr_description">OpenStream TV অনুবাদ প্রকল্পের ওভারভিউর QR কোড</string>
-    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV টিভির ভাষা অনুসরণ করে (এখন <xliff:g id="language">%1$s</xliff:g>)। শুধু OwnTV-তে ব্যবহারের জন্য নিচে একটি ভাষা বাছুন।</string>
+    <string name="settings_language_help_translate">OpenStream TV-কে আপনার ভাষায় অনুবাদ করতে সাহায্য করুন</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help">টিভির ভাষা যাই হোক, OpenStream TV-তে <xliff:g id="language">%1$s</xliff:g> ব্যবহার করুন।</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV টিভির ভাষা অনুসরণ করে (এখন <xliff:g id="language">%1$s</xliff:g>)। শুধু OpenStream TV-তে ব্যবহারের জন্য নিচে একটি ভাষা বাছুন।</string>
     <string name="settings_live_tune_timeout_description">এই সময়ের মধ্যে কোনও লাইভ চ্যানেলে ছবি না এলে OpenStream TV চেষ্টা থামিয়ে আপনাকে জানাবে, তার সব প্লেয়ার একে একে চেষ্টা করতে করতে কালো পর্দা দেখিয়ে যাওয়ার বদলে। “কখনও নয়” বেছে নিলে চেষ্টা চলতেই থাকে, আর আপনার প্রদানকারী সরিয়ে ফেলা চ্যানেলে সেটি এক মিনিটেরও বেশি সময় নিতে পারে। প্রদানকারী নিজে যে অপেক্ষা চায়, তা এই সময়ে ধরা হয় না।</string>
     <string name="settings_metadata_clear_advanced_message">আপনার TMDB API কী এবং আপনার সার্ভারের ঠিকানা এই ডিভাইস থেকে মুছে ফেলা হবে, এবং OpenStream TV দৈনিক ভাগসহ অন্তর্নির্মিত শেয়ার্ড পরিষেবায় ফিরে যাবে।</string>
     <string name="settings_metadata_fair_share">অন্তর্নির্মিত মেটাডেটা পরিষেবাটি OpenStream TV ব্যবহারকারী সবাই ভাগ করে নেন, তাই প্রতিটি ডিভাইস প্রতিদিন নিজের ভাগ পায়। ভাগ শেষ হয়ে গেলে পোস্টার ও বিবরণ আবার ভরা পর্যন্ত থেমে থাকে — আপনার নিজের প্লেলিস্টের তথ্য স্বাভাবিকভাবেই চলতে থাকে। নিজের TMDB API কী বা সার্ভার যোগ করলে এই সীমা উঠে যায়: এটি বিনামূল্যে, আর ব্যক্তিগত কী-তে কার্যত কোনো সীমা নেই।</string>
     <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · সেটআপ ছাড়াই</string>
+    <string name="settings_open_subtitles_access_priority">OpenStream TV-এর শেয়ার করা Worker ব্যবহার করতে দুটিই ফাঁকা রাখুন। কাস্টম Worker URL সরাসরি API কী-এর চেয়ে অগ্রাধিকার পায়। অ্যাকাউন্ট সেশন প্রতিটি প্রোফাইলের জন্য আলাদা থাকে।</string>
+    <string name="settings_proxy_description">OpenStream TV-এর সব ট্রাফিক ও প্লেব্যাক একটি HTTP প্রক্সির মাধ্যমে পাঠান।</string>
+    <string name="settings_recording_timers_inexact">এই ডিভাইস OpenStream TV-কে নির্ভুল অ্যালার্ম সেট করতে দেয় না, তাই রেকর্ডিং কয়েক মিনিট দেরিতে শুরু হতে পারে। তা পুষিয়ে নিতে রেকর্ডিং আগেই শুরু হয়।</string>
     <string name="settings_restore_remote_description">একই ওয়াই-ফাইয়ের ব্রাউজারযুক্ত যেকোনো ডিভাইসে — ফোন, কম্পিউটার বা অন্য টিভি — QR স্ক্যান করুন (বা URL খুলুন), এই PIN দিন, আপনার OpenStream TV ব্যাকআপ ফাইল বেছে পাঠান। তারপর কী ফেরাবেন তা এখানে বাছুন।</string>
     <string name="settings_sources_probe_unknown">এই সরবরাহকারী কতগুলি চ্যানেল অনুমোদন করে OpenStream TV তা নির্ণয় করতে পারেনি।</string>
     <string name="settings_sources_probe_warning">অনেক সরবরাহকারী কখনোই জানায় না আপনি একসঙ্গে কতগুলি চ্যানেল দেখতে পারবেন, তাই OpenStream TV কয়েকটি চ্যানেল খুলে কোনগুলি টিকে থাকে তা দেখে এটি নির্ণয় করে। এখন যা চলছে সব বন্ধ হয়ে যাবে, এবং এতে দুই মিনিট পর্যন্ত লাগতে পারে।</string>
@@ -55,8 +73,10 @@
     <string name="setup_line_app_icon_mobile">আপনার হোম স্ক্রিনে OpenStream TV কেমন দেখায়</string>
     <string name="setup_set_up_owntv">OpenStream TV সেটআপ করুন</string>
     <string name="setup_sync_device_description">ওয়াই-ফাইয়ের মাধ্যমে আপনার অন্য OpenStream TV ডিভাইস থেকে সবকিছু কপি করুন</string>
+    <string name="setup_welcome_title">OpenStream TV-তে স্বাগতম</string>
     <string name="sports_alerts_footnote">OpenStream TV বন্ধ থাকলে সতর্কতা সাধারণত এক মিনিটের মধ্যে আসে। ফোন অনেকক্ষণ স্ক্রিন বন্ধ করে স্থির পড়ে থাকলে Android এগুলো প্রায় 15 মিনিট পর্যন্ত আটকে রাখতে পারে। লাইভ স্কোর কার্ড আটকায় না।</string>
     <string name="sports_alerts_when_closed">OpenStream TV বন্ধ থাকলে সতর্কতা</string>
     <string name="sports_no_playlist_body">স্কোর, টেবিল ও সতর্কতা এটি ছাড়াও চলে। প্লেলিস্ট থাকলে OpenStream TV এই ম্যাচ দেখানো প্রতিটি চ্যানেল খুঁজে দেয়।</string>
+    <string name="sports_sport_buttons_description">আমার খেলা: শুধু যা বেছে নিয়েছেন। সব খেলা: OpenStream TV-র জানা প্রতিটি লিগ, লোড হতে বেশি সময় লাগে।</string>
     <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> প্রস্তুত (আপনার কাছে v<xliff:g id="current">%2$s</xliff:g> আছে)।</string>
 </resources>

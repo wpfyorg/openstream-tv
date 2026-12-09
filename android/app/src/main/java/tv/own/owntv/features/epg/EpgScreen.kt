@@ -560,7 +560,8 @@ fun EpgScreen(
             nowTitle = videoChannel?.let { ch -> programmeAt(vm.cachedProgrammes(ch), liveNow)?.takeIf { liveNow < it.stopMs }?.title },
             previewEngine = liveVm.previewEngine,
             showVideo = effectivePreview && previewArmed,
-            native = guideNative,
+            native = guideNative?.tune,
+            nativeStarting = guideNative?.starting == true,
             modifier = Modifier.width(640.mpx),
         )
         // … and the programme under the cursor, with what it can do.

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -452,7 +453,7 @@ class HomeViewModel(
     /** One local guide read for the spotlight even when the Recent shelf is hidden. */
     internal suspend fun spotlightProgramme(channel: ChannelEntity, now: Long): HomeSpotlightProgramme {
         val profile = currentProfileId() ?: return HomeSpotlightProgramme(null, null)
-        val custom = customize.visibleOnceRead(profile, MediaType.LIVE).first() ?: SectionCustomizations()
+        val custom = customize.visibleOnceRead(profile, MediaType.LIVE).filterNotNull().first()
         val offset = settings.epgOffsetMinutes.first()
         val guide = liveGuide.nowNextAt(channel, now, custom, offset)
         return HomeSpotlightProgramme(guide?.now, guide?.next)

@@ -17,7 +17,11 @@ import zipfile
 
 RES = Path(__file__).resolve().parents[2] / "app/src/main/res"
 OUTPUT = "openstream_core_brand.xml"
-BRAND = re.compile(r"(?<![A-Za-z0-9./@-])own[ \u00a0-]*tv(?!(?:[A-Za-z0-9/_@-]|\.[A-Za-z0-9]))", re.IGNORECASE)
+# Rebrand grammatical suffixes and compounds, but not file names or paths.
+BRAND = re.compile(
+    r"""(?<![A-Za-z0-9./@-])own[ \u00a0-]*tv(?![A-Za-z0-9/_@]|\.[A-Za-z0-9]|-[^\s<>()"'/]*[./@][A-Za-z0-9])""",
+    re.IGNORECASE,
+)
 LEGACY_BACKUP = re.compile(r"\bowntv-[^\s<>\"/]+\.own\b", re.IGNORECASE)
 URL = re.compile(r"(https?://[^\s<>]+)", re.IGNORECASE)
 ET.register_namespace("xliff", "urn:oasis:names:tc:xliff:document:1.2")
@@ -75,7 +79,7 @@ def main() -> None:
     if args.check:
         expected = set(outputs)
         actual = set(RES.glob(f"values*/{OUTPUT}"))
-        mismatches = sorted((actual ^ expected) | {p for p in (actual & expected) if p.read_text() != outputs[p]})
+        mismatches = sorted((actual ^ expected) | {p for p in (actual & expected) if p.read_text(encoding="utf-8") != outputs[p]})
         if mismatches:
             raise SystemExit("Brand overrides need regeneration: " + ", ".join(str(p.relative_to(RES)) for p in mismatches))
     else:

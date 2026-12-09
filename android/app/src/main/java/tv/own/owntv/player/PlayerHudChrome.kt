@@ -12,7 +12,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -38,11 +38,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -210,12 +213,14 @@ internal fun TopBar(
     }
 }
 
+internal const val PLAYER_HUD_BADGE_HEIGHT = 30
+
 /** The red LIVE badge, or amber ARCHIVE while a replayed picture is on screen. */
 @Composable
 private fun LiveBadge(archive: Boolean) {
     val tint = if (archive) Color(0xFFE8A33D) else Color(0xFFD8392F)
     Row(
-        Modifier.clip(RoundedCornerShape(999.mpx)).background(tint).padding(horizontal = 12.mpx, vertical = 5.mpx),
+        Modifier.height(PLAYER_HUD_BADGE_HEIGHT.mpx).clip(CircleShape).background(tint).padding(horizontal = 12.mpx),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.mpx),
     ) {
@@ -226,6 +231,7 @@ private fun LiveBadge(archive: Boolean) {
             color = Color.White,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -233,64 +239,84 @@ private fun LiveBadge(archive: Boolean) {
 @Composable
 internal fun RecentLiveChannelStrip(
     channels: List<ChannelEntity>,
+    currentLiveChannelId: Long?,
     onSelect: (ChannelEntity) -> Unit,
     firstFocus: FocusRequester,
     returnFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     if (channels.isEmpty()) return
-    Column(modifier.fillMaxWidth()) {
+    var expanded by remember { mutableStateOf(false) }
+    val cardFocus = remember(firstFocus) { List(10) { if (it == 0) firstFocus else FocusRequester() } }
+    val visibleRows = channels.take(if (expanded) 10 else 5).chunked(5)
+    Column(
+        modifier.fillMaxWidth()
+            .onFocusChanged { expanded = it.hasFocus }
+            .focusGroup(),
+    ) {
         Text(
             stringResource(R.string.content_category_recently_watched),
             style = tv.own.owntv.ui.theme.stageText(15, 600).copy(letterSpacing = 2.4.sp),
             color = hudInk,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(12.mpx))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()).focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(22.mpx),
+        Spacer(Modifier.height(8.mpx))
+        // The resting HUD offers a deliberate peek, not an accidental crop. Down focuses the first
+        // card and expands the grid; it contracts again as soon as focus returns to the toolbar.
+        Column(
+            Modifier.fillMaxWidth()
+                .height(if (expanded) (if (visibleRows.size > 1) 156 else 74).mpx else 37.mpx)
+                .clipToBounds()
+                // Measure complete cards inside the peek; clip instead of squeezing the logos/text.
+                .wrapContentHeight(Alignment.Top, unbounded = true),
+            verticalArrangement = Arrangement.spacedBy(8.mpx),
         ) {
-            channels.forEachIndexed { index, channel ->
-                key(channel.id) {
-                    val entry = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
-                    tv.own.owntv.ui.stage.StageSurface(
-                        onClick = { onSelect(channel) },
-                        radius = 12.mpx,
-                        modifier = entry.width(238.mpx).height(128.mpx)
-                            .playerGlass(12.mpx, PlayerGlassKind.RECENT)
-                            .focusProperties { up = returnFocus },
-                        focusStyle = tv.own.owntv.ui.stage.StageFocus.FX,
-                        accent = hudFocus(ring = hudInk),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.mpx),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.mpx),
-                        ) {
-                            ChannelLogoTile(
-                                logoUrl = channel.displayLogoUrl,
-                                modifier = Modifier.size(54.mpx).clip(RoundedCornerShape(9.mpx)),
-                                fill = Color.White,
-                            ) {
-                                Text(
-                                    channel.name.take(2).uppercase(),
-                                    style = tv.own.owntv.ui.theme.stageText(17, 700),
-                                    color = Color(0xFF17181A),
-                                    fontWeight = FontWeight.Bold,
-                                )
+            visibleRows.forEachIndexed { rowIndex, row ->
+                Row(Modifier.fillMaxWidth().height(74.mpx).focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.mpx)) {
+                    row.forEachIndexed { columnIndex, channel ->
+                        val index = rowIndex * 5 + columnIndex
+                        key(channel.id) {
+                            val selected = channel.id == currentLiveChannelId
+                            tv.own.owntv.ui.stage.StageSurface(
+                                onClick = { onSelect(channel) },
+                                radius = 10.mpx,
+                                modifier = Modifier.weight(1f).height(74.mpx)
+                                    .playerGlass(10.mpx, PlayerGlassKind.RECENT)
+                                    .then(if (selected) Modifier.border(2.mpx, hudAccent, RoundedCornerShape(10.mpx)) else Modifier)
+                                    .focusRequester(cardFocus[index])
+                                    .focusProperties {
+                                        up = if (rowIndex == 0) returnFocus else cardFocus[index - 5]
+                                        if (rowIndex == 0 && visibleRows.size > 1) {
+                                            down = cardFocus[5 + columnIndex.coerceAtMost(visibleRows[1].lastIndex)]
+                                        }
+                                        if (columnIndex > 0) start = cardFocus[index - 1]
+                                        if (columnIndex < row.lastIndex) end = cardFocus[index + 1]
+                                    },
+                                focusStyle = tv.own.owntv.ui.stage.StageFocus.FX,
+                                accent = hudFocus(ring = hudAccent),
+                            ) { focused ->
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.mpx),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.mpx),
+                                ) {
+                                    ChannelLogoTile(
+                                        logoUrl = channel.displayLogoUrl,
+                                        modifier = Modifier.size(48.mpx).clip(RoundedCornerShape(8.mpx))
+                                            .then(if (!expanded && !focused) Modifier.alpha(0.5f) else Modifier),
+                                        fill = Color.White,
+                                    ) {
+                                        Text(channel.name.take(2).uppercase(), style = tv.own.owntv.ui.theme.stageText(16, 700), color = Color(0xFF17181A), fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(channel.name, style = tv.own.owntv.ui.theme.stageText(19, 600), color = hudInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    if (selected) Box(Modifier.size(9.mpx).clip(CircleShape).background(hudAccent))
+                                }
                             }
-                            Text(
-                                channel.name,
-                                style = tv.own.owntv.ui.theme.stageText(21, 600),
-                                color = hudInk,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
+                    repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -319,30 +345,27 @@ private fun ChannelLogo(logoUrl: String?, title: String?, size: Number, modifier
 @Composable
 internal fun ChannelOsdCard(
     title: String?,
-    subtitle: String?,
     logoUrl: String?,
     modifier: Modifier = Modifier,
     /** Now/next under the name on a zap; null (or a channel with no guide) keeps it name-only. */
     guide: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier.widthIn(max = if (guide != null) 420.dp else 340.dp).playerGlass(14.mpx, PlayerGlassKind.CONTROL).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
+        modifier = modifier.width(300.mpx).playerGlass(14.mpx, PlayerGlassKind.CONTROL).padding(12.mpx),
+        verticalArrangement = Arrangement.spacedBy(8.mpx),
     ) {
-        ChannelLogoTile(
-            logoUrl = logoUrl,
-            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
-            fill = Color(0xFF004F46),
-        ) {
-            Text((title ?: "?").take(3).uppercase(), style = tv.own.owntv.ui.theme.stageText(22, 700), color = Color(0xFF6FF8E4), fontWeight = FontWeight.Bold)
-        }
-        Column {
-            Text(title ?: "", style = tv.own.owntv.ui.theme.stageText(25, 500), color = hudInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = tv.own.owntv.ui.theme.stageText(20, 500), color = hudInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.mpx)) {
+            ChannelLogoTile(
+                logoUrl = logoUrl,
+                modifier = Modifier.size(28.mpx).clip(RoundedCornerShape(7.mpx)),
+                fill = Color(0xFF004F46),
+            ) {
+                Text((title ?: "?").take(2).uppercase(), style = tv.own.owntv.ui.theme.stageText(12, 700), color = Color(0xFF6FF8E4), fontWeight = FontWeight.Bold)
             }
-            guide?.invoke()
+            Text(title ?: "", style = tv.own.owntv.ui.theme.stageText(15, 600), color = hudInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            LiveBadge(archive = false)
         }
+        guide?.invoke()
     }
 }
 
@@ -353,7 +376,7 @@ internal fun ChannelCard(player: PlaybackEngine, modifier: Modifier = Modifier, 
     val displayTitle = meta.title?.takeIf { it.isNotBlank() }
         ?: meta.episodeNumber?.let { stringResource(R.string.player_episode_number, it) }
         ?: ""
-    ChannelOsdCard(title = displayTitle, subtitle = meta.localizedSubtitle(), logoUrl = meta.logoUrl, modifier = modifier, guide = guide)
+    ChannelOsdCard(title = displayTitle, logoUrl = meta.logoUrl, modifier = modifier, guide = guide)
 }
 
 /** Direct-tune entry OSD: the number as it's typed, on the same surface (position, radius, scrim) the
@@ -551,8 +574,9 @@ internal fun BottomBar(
     recentsFocus: FocusRequester,
     /** Live only: the Final Player's programme header from the guide, already laid out by the shell. */
     guideHeader: (@Composable () -> Unit)? = null,
-    /** Live only: profile/source-eligible recently played channels, drawn as the panel's card row. */
+    /** Live only: profile/source-eligible recently played channels, drawn as the panel's card grid. */
     recentChannels: List<ChannelEntity> = emptyList(),
+    currentLiveChannelId: Long? = null,
     onSelectRecentChannel: ((ChannelEntity) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
@@ -783,6 +807,7 @@ internal fun BottomBar(
             Spacer(Modifier.height(18.mpx))
             RecentLiveChannelStrip(
                 channels = recentChannels,
+                currentLiveChannelId = currentLiveChannelId,
                 onSelect = onSelectRecentChannel,
                 firstFocus = recentsFocus,
                 returnFocus = volumeFocus,

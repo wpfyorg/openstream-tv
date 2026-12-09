@@ -264,9 +264,10 @@ internal fun LiveStagePane(
     val previewState by previewEngine.state.collectAsStateWithLifecycle()
     val streamChips by previewEngine.streamChips.collectAsStateWithLifecycle()
     val nativeChannel = channel?.takeIf(vm::isProviderChannel)
-    val native = nativePaneChannel(channel, vm::isProviderChannel, requestedChannelId, showVideo)?.let {
+    val nativePreview = nativePaneChannel(channel, vm::isProviderChannel, requestedChannelId, showVideo)?.let {
         rememberNativePanePreview(vm, it)
     }
+    val native = nativePreview?.tune
     val showPlaylistVideo = showVideo && nativeChannel == null
     val playing = showPlaylistVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
         previewState != tv.own.owntv.player.LivePreviewEngine.State.IDLE
@@ -301,7 +302,7 @@ internal fun LiveStagePane(
                 if (error == null) NativeVideoSurface(native.sink, false, aspectRatio, Modifier.fillMaxSize())
                 if (buffering) OwnTVSpinner(sizeDp = 28)
             }
-            if (loading) OwnTVSpinner(sizeDp = 28)
+            if (loading || nativePreview?.starting == true) OwnTVSpinner(sizeDp = 28)
             // `.shade`: black 72% at the bottom, clear by 42% up — a video-sized gradient, one pass.
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
             Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), videoR.toPx()) })
