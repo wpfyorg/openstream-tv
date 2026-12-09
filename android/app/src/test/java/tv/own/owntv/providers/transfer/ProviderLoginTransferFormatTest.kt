@@ -75,6 +75,28 @@ class ProviderLoginTransferFormatTest {
     }
 
     @Test
+    fun `validated transfer data cannot be changed through JVM collection views`() {
+        val original = session()
+        val input = original.credentials.toMutableMap()
+        val copied = TransferSession(original.provider, original.issuedAtEpochMillis, original.expiresAtEpochMillis, input)
+        val sessions = mutableListOf(copied, session(TransferProvider.JIOTV_PLUS))
+        val document = TransferDocument(1_700_000_000, sessions)
+
+        input.clear()
+        sessions.clear()
+        val mapMutation = runCatching { (copied.credentials as MutableMap<String, String>).clear() }
+        val listMutation = runCatching { (document.sessions as MutableList<TransferSession>).clear() }
+        assertTrue(mapMutation.exceptionOrNull() is UnsupportedOperationException)
+        assertTrue(listMutation.exceptionOrNull() is UnsupportedOperationException)
+        assertEquals(original.credentials, copied.credentials)
+        assertEquals(2, document.sessions.size)
+        assertArrayEquals(
+            fixture("v1-rust-to-android.ostv"),
+            ProviderLoginTransferCrypto.encrypt(document, passphrase, fixedSalt(), fixedNonce()),
+        )
+    }
+
+    @Test
     fun `shared Rust vector decrypts and Android re-encrypts it byte for byte`() {
         val file = fixture("v1-rust-to-android.ostv")
         val decoded = ProviderLoginTransferCrypto.decrypt(file, passphrase)

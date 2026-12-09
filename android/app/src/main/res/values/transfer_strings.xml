@@ -17,7 +17,7 @@
     <string name="ost_transfer_passphrase">Passphrase or PIN</string>
     <string name="ost_transfer_passphrase_placeholder">6-digit PIN or 12+ characters</string>
     <string name="ost_transfer_passphrase_confirm">Repeat PIN or passphrase</string>
-    <string name="ost_transfer_export_validation_hint">Use a 6-digit PIN or a passphrase of at least 12 characters that is not only digits.</string>
+    <string name="ost_transfer_export_validation_hint">Use a 6-digit PIN or a passphrase of at least 12 characters that is not only digits. Passphrases can use up to 1024 UTF-8 bytes.</string>
     <string name="ost_transfer_export_action">Create encrypted file</string>
     <string name="ost_transfer_export_working">Encrypting…</string>
     <string name="ost_transfer_export_done">Encrypted login file created. Keep it and its PIN or passphrase private.</string>
@@ -39,7 +39,7 @@
     <string name="ost_transfer_replaces">An existing saved login will not be overwritten; sign out first</string>
     <string name="ost_transfer_device_bound">Issued on another installation; the provider may require sign-in again</string>
     <string name="ost_transfer_back_to_menu">Back</string>
-    <string name="ost_transfer_error_weak">Use a 6-digit PIN or a passphrase with at least 12 characters that is not only digits.</string>
+    <string name="ost_transfer_error_weak">Use a 6-digit PIN or a passphrase with at least 12 characters that is not only digits. Passphrases can use up to 1024 UTF-8 bytes.</string>
     <string name="ost_transfer_error_decrypt">The file is damaged or the PIN/passphrase is wrong.</string>
     <string name="ost_transfer_error_format">That is not an OpenStream provider login file.</string>
     <string name="ost_transfer_error_version">That login file uses an unsupported version.</string>
@@ -54,8 +54,11 @@
     <string name="ost_transfer_error_nonportable">That provider login is incomplete and cannot be transferred. Sign in again on the provider instead.</string>
     <string name="ost_transfer_error_existing">This device already has a saved login for that provider. Sign out first, then import.</string>
     <string name="ost_transfer_error_installation_id">This device could not confirm its saved installation identity. Restart OpenStream TV and try again. If it still fails, check device storage.</string>
+    <string name="ost_transfer_error_store_read">Saved provider logins could not be read. Check device storage, then retry.</string>
     <string name="ost_transfer_error_store_write">The save could not be confirmed. Check the provider sessions before retrying to avoid importing twice.</string>
-    <string name="ost_transfer_error_busy">Another provider-login transfer is still running. Wait for it to finish.</string>
+    <string name="ost_transfer_error_busy">This transfer attempt was refused because another transfer or file save is still running. Wait for it to finish, then retry.</string>
+    <string name="ost_transfer_retry_discovery">Retry loading provider logins</string>
+    <string name="ost_transfer_file_selected">File selected</string>
     <string name="ost_transfer_export_saving">Saving…</string>
     <string name="ost_transfer_error_export_picker">This device has no system save picker. Export is unavailable here; use another device to create the encrypted login file.</string>
     <string name="ost_transfer_import_pick_local">Choose an .ostv file from this device</string>

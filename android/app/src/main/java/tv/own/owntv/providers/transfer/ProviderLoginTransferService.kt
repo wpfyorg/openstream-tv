@@ -8,6 +8,7 @@ import tv.own.owntv.providers.ProviderInstallationIds
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.ProviderSessionMutation
+import tv.own.owntv.providers.ProviderTransferSessionRead
 import tv.own.owntv.providers.jiotvplus.JioTvPlusDevice
 
 /** One session the current installation can offer for export. Never carries a credential. */
@@ -43,11 +44,10 @@ class ProviderLoginTransferService(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun exportCandidates(): List<TransferExportCandidate> {
-        val sessions = SUPPORTED_PROVIDERS.mapNotNull { provider ->
-            manager.session(provider)?.let { provider to it }
-        }
+        val sessions = transferSessions(SUPPORTED_PROVIDERS.toSet())
         val now = checkedNow()
-        return sessions.mapNotNull { (provider, session) ->
+        return SUPPORTED_PROVIDERS.mapNotNull { provider ->
+            val session = sessions[provider] ?: return@mapNotNull null
             if (session.isExpiredAt(now) || transferSession(session) == null) return@mapNotNull null
             TransferExportCandidate(provider, session.expiresAtEpochMillis)
         }
@@ -59,8 +59,9 @@ class ProviderLoginTransferService(
         }
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
+        val snapshot = transferSessions(providers)
         val selectedSessions = SUPPORTED_PROVIDERS.filter { it in providers }.map { provider ->
-            manager.session(provider) ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+            snapshot[provider] ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
         }
         // Session reads may suspend. Use one instant after they finish for all expiry decisions.
         val now = checkedNow()
@@ -76,17 +77,14 @@ class ProviderLoginTransferService(
         val document = ProviderLoginTransferCrypto.decrypt(file, passphrase)
         // Resolve occupancy first: manager reads may suspend, so expiry must be judged at the
         // single instant after all destination state has been observed.
-        val occupancy = document.sessions.associate { session ->
-            val provider = androidProvider(session.provider)
-            provider to (manager.session(provider) != null)
-        }
+        val destination = transferSessions(document.sessions.map { androidProvider(it.provider) }.toSet())
         val now = checkedNow()
         val candidates = document.sessions.map { session ->
             val provider = androidProvider(session.provider)
             TransferPreviewCandidate(
                 provider = provider,
                 expiresAtEpochMillis = session.expiresAtEpochMillis,
-                replacesExisting = occupancy.getValue(provider),
+                replacesExisting = provider in destination,
                 expired = session.isExpiredAt(now),
             )
         }
@@ -104,6 +102,7 @@ class ProviderLoginTransferService(
         }
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
+        val destination = transferSessions(providers)
         val now = checkedNow()
         // Resolve every required device identity before constructing or committing any part of the
         // batch. The usual adapters may use process-only ids during storage trouble, but transfer
@@ -129,7 +128,7 @@ class ProviderLoginTransferService(
                 ?: throw TransferException(TransferFailure.INVALID_SESSION)
             if (transfer.isExpiredAt(now)) throw TransferException(TransferFailure.EXPIRED_SESSION)
             transfer.requireComplete()
-            if (manager.session(provider) != null) {
+            if (destination[provider] != null) {
                 throw TransferException(TransferFailure.EXISTING_SESSION)
             }
             sessions += localSession(transfer, now, durableIds)
@@ -147,6 +146,13 @@ class ProviderLoginTransferService(
             }
             is ProviderSessionMutation.Applied -> result
         }
+    }
+
+    private suspend fun transferSessions(
+        providers: Set<ProviderId>,
+    ): Map<ProviderId, ProviderSession> = when (val read = manager.readSessionsForTransfer(providers)) {
+        is ProviderTransferSessionRead.Loaded -> read.sessions
+        is ProviderTransferSessionRead.Unreadable -> throw TransferException(TransferFailure.STORE_READ)
     }
 
     private fun checkedNow(): Long = clock().also {

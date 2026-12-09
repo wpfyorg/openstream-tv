@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,9 +82,9 @@ class ProviderTransferViewModel(
     private val candidateGeneration = CandidateLoadGeneration()
 
     /** A form identity must survive leaving and re-entering the screen with this view model. */
-    private val importFormGeneration = TransferGeneration()
+    private val importFormGeneration = ImportFormIdGenerator()
 
-    fun nextImportFormId(): Long = importFormGeneration.begin()
+    fun nextImportFormId(previousFormId: Long): Long = importFormGeneration.next(previousFormId)
 
     /** Export completion ownership; abandoning the workflow invalidates a pending export. */
     private val exportGeneration = TransferGeneration()
@@ -105,7 +106,13 @@ class ProviderTransferViewModel(
             service.exportCandidates()
         } catch (e: TransferException) {
             if (candidateGeneration.isCurrent(token)) {
-                _state.update { it.copy(failure = e.failure) }
+                _state.update { current ->
+                    current.copy(
+                        candidates = emptyList(),
+                        exportSelection = emptySet(),
+                        failure = e.failure,
+                    )
+                }
             }
             return
         }
@@ -120,6 +127,7 @@ class ProviderTransferViewModel(
                     available,
                     current.exportSelectionTouched,
                 ),
+                failure = current.failure.takeUnless { it == TransferFailure.STORE_READ },
             )
         }
     }
@@ -264,8 +272,8 @@ class ProviderTransferViewModel(
     fun clearImportApplied() = _state.update { it.copy(importApplied = false, importAppliedFormId = null) }
 
     fun beginExport(selected: Set<ProviderId>, passphrase: CharArray) {
-        // BUSY here means a previous destination write has not returned yet; it clears itself as
-        // soon as that bounded write stops (see [saveAcceptedExport] and [ExportWriteGate]).
+        // A previous destination write can retain its permit after the foreground attempt ends.
+        // BUSY reports that this attempt was refused; never queue another write behind it.
         if (_state.value.exportSaving || ExportWriteGate.isInFlight() || !operation.tryLock()) {
             passphrase.fill('\u0000')
             _state.update { it.copy(failure = TransferFailure.BUSY) }
@@ -455,6 +463,13 @@ internal class CandidateLoadGeneration {
     fun begin(): Long = generation.incrementAndGet()
 
     fun isCurrent(token: Long): Boolean = generation.get() == token
+}
+
+/** Advance past a restored form's ID before allocating any forms in the new process. */
+internal class ImportFormIdGenerator {
+    private val generation = AtomicLong(0L)
+
+    fun next(previousFormId: Long): Long = generation.updateAndGet { maxOf(it, previousFormId) + 1 }
 }
 
 internal fun reconciledExportSelection(

@@ -2,12 +2,15 @@ package tv.own.owntv.providers
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.security.SecureRandom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 
 /**
@@ -144,7 +147,16 @@ class ProviderInstallationIdsTest {
     fun `a dangling installation record is not treated as absent`() {
         val file = newFile().toPath()
         val missingTarget = file.resolveSibling("unavailable-installation-ids")
-        Files.createSymbolicLink(file, missingTarget)
+        try {
+            Files.createSymbolicLink(file, missingTarget)
+        } catch (unsupported: UnsupportedOperationException) {
+            assumeNoException(unsupported)
+        } catch (error: FileSystemException) {
+            val permissionDenied = error is AccessDeniedException ||
+                error.reason?.contains("permission denied", ignoreCase = true) == true ||
+                error.reason?.contains("privilege", ignoreCase = true) == true
+            if (permissionDenied) assumeNoException(error) else throw error
+        }
 
         val ids = ProviderInstallationIds(file.toFile())
         assertTrue(hex.matches(ids.jioTvDeviceId()))
@@ -210,6 +222,19 @@ class ProviderInstallationIdsTest {
         assertTrue(hex.matches(ids.jioTvDeviceId()))
         assertEquals(original, file.readText())
         assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+    }
+
+    @Test
+    fun `valid unchanged Jio identity stays confirmed when sibling repair fails`() {
+        val file = newFile()
+        requireNotNull(file.parentFile).mkdirs()
+        val original = "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n"
+        file.writeText(original)
+        val ids = ProviderInstallationIds(file, writeFile = { _, _ -> throw IOException("repair failed") })
+
+        assertEquals("0123456789abcdef", ids.requireJioTvDeviceId())
+        assertTrue(runCatching { ids.requireJioTvPlusAndroidId() }.exceptionOrNull() is IOException)
+        assertEquals(original, file.readText())
     }
 
     @Test

@@ -105,6 +105,23 @@ class StorageBrowserBackTest {
     }
 
     @Test
+    fun `completed folder creation refreshes a reopened directory without reviving its action`() {
+        val actions = StorageBrowserActions()
+        val directory = dir("root")
+        val creating = actions.begin()
+        actions.begin() // Back while the write is outstanding.
+        assertFalse(actions.shouldRefreshCreatedDirectory(directory, null))
+        val reopened = actions.begin()
+        assertFalse(actions.isCurrent(creating))
+        assertFalse(actions.shouldRefreshCreatedDirectory(directory, dir("other")))
+        assertTrue(actions.shouldRefreshCreatedDirectory(directory, directory))
+        assertTrue(actions.isCurrent(reopened))
+        actions.dismiss()
+        assertFalse(actions.isCurrent(reopened))
+        assertFalse(actions.shouldRefreshCreatedDirectory(directory, directory))
+    }
+
+    @Test
     fun `back and later selections invalidate out of order selection results`() {
         val actions = StorageBrowserActions()
         val filePick = actions.begin()

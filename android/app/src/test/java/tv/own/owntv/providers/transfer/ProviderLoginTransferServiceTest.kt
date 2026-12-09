@@ -24,6 +24,7 @@ import tv.own.owntv.providers.ProviderInstallationIds
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.ProviderSessionMutation
+import tv.own.owntv.providers.SessionReadFailure
 import tv.own.owntv.providers.ProviderSessionCodec
 import tv.own.owntv.providers.ProviderSessionRead
 import tv.own.owntv.providers.ProviderSessionRepository
@@ -48,9 +49,12 @@ class ProviderLoginTransferServiceTest {
     private class FakeRepository : ProviderSessionRepository {
         var stored: ProviderSessionSnapshot? = null
         var failWrite: SessionWriteFailure? = null
+        var failRead: SessionReadFailure? = null
 
         override fun read(): ProviderSessionRead =
-            stored?.let { ProviderSessionRead.Loaded(it) } ?: ProviderSessionRead.Empty
+            failRead?.let { ProviderSessionRead.Unreadable(it) }
+                ?: stored?.let { ProviderSessionRead.Loaded(it) }
+                ?: ProviderSessionRead.Empty
 
         override fun write(snapshot: ProviderSessionSnapshot): ProviderSessionWrite {
             failWrite?.let { return ProviderSessionWrite.Failed(it) }
@@ -173,6 +177,40 @@ class ProviderLoginTransferServiceTest {
         }
         assertNull(destination.session(ProviderId.JIOTV))
         assertNull(destination.session(ProviderId.JIOTV_PLUS))
+    }
+
+    @Test
+    fun `transfer store read failures are surfaced and retried instead of treated as empty`() = runBlocking {
+        val repository = FakeRepository()
+        val destination = manager(repository).apply { storeSession(jiotvSession(), makeActive = true) }
+        val source = manager().apply { storeSession(jiotvSession(), makeActive = true) }
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+        val transfer = service(destination)
+        val revision = destination.activeProviderSession()!!.revision
+        repository.failRead = SessionReadFailure.IO_ERROR
+
+        for (operation in listOf("discovery", "export", "preview", "import")) {
+            try {
+                when (operation) {
+                    "discovery" -> transfer.exportCandidates()
+                    "export" -> transfer.export(setOf(ProviderId.JIOTV), passphrase)
+                    "preview" -> transfer.preview(exported, passphrase)
+                    else -> transfer.import(exported, passphrase, setOf(ProviderId.JIOTV))
+                }
+                fail("$operation must not treat an unreadable store as empty")
+            } catch (error: TransferException) {
+                assertEquals(TransferFailure.STORE_READ, error.failure)
+            }
+        }
+
+        repository.failRead = null
+        assertEquals(listOf(ProviderId.JIOTV), transfer.exportCandidates().map { it.provider })
+        assertTrue(transfer.preview(exported, passphrase).candidates.single().replacesExisting)
+        assertEquals(revision, destination.activeProviderSession()!!.revision)
+        destination.logout(ProviderId.JIOTV)
+        assertTrue(transfer.exportCandidates().isEmpty())
+        assertFalse(transfer.preview(exported, passphrase).candidates.single().replacesExisting)
+        assertTrue(transfer.import(exported, passphrase, setOf(ProviderId.JIOTV)) is ProviderSessionMutation.Applied)
     }
 
     @Test
