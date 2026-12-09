@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from "svelte";
-  import { api, channelView, loadChannels } from "../lib/api.js";
+  import { api, channelView, invalidateChannels, loadChannels } from "../lib/api.js";
   import CopyField from "../lib/CopyField.svelte";
   import JioTVLogin from "../lib/JioTVLogin.svelte";
   import ExtrasLogin from "../lib/ExtrasLogin.svelte";
@@ -21,6 +21,8 @@
     transferResponseError,
     transferTransportProblem,
   } from "../lib/transfer.js";
+
+  let { importOutcome, beginProviderImport, finishProviderImport, clearProviderImport } = $props();
 
   let status = $state(null);
   let error = $state("");
@@ -46,7 +48,8 @@
   let transferConfirm = $state("");
   let transferError = $state("");
   let transferMessage = $state("");
-  let transferBusy = $state(false);
+  let localTransferBusy = $state(false);
+  const transferBusy = $derived(localTransferBusy || importOutcome === "pending");
   let transferFileName = $state("");
   let transferFileBytes = $state(null);
   let transferPreview = $state(null);
@@ -208,7 +211,7 @@
       transferError = "Choose at least one provider.";
       return;
     }
-    transferBusy = true;
+    localTransferBusy = true;
     try {
       const blob = await transferFetch(
         "/api/provider-login-transfer/export",
@@ -231,7 +234,7 @@
     } catch (err) {
       transferError = transferErrorText(err);
     } finally {
-      transferBusy = false;
+      localTransferBusy = false;
     }
   }
 
@@ -274,7 +277,7 @@
       return;
     }
     const token = transferGeneration.begin();
-    transferBusy = true;
+    localTransferBusy = true;
     try {
       const preview = await transferFetch(
         "/api/provider-login-transfer/preview",
@@ -297,7 +300,7 @@
       transferError = transferErrorText(err);
       transferPreview = null;
     } finally {
-      if (transferGeneration.isCurrent(token)) transferBusy = false;
+      if (transferGeneration.isCurrent(token)) localTransferBusy = false;
     }
   }
 
@@ -324,7 +327,8 @@
       return;
     }
     const token = transferGeneration.current();
-    transferBusy = true;
+    const operation = beginProviderImport();
+    if (operation === null) return;
     let outcome = "failed";
     let failure = "";
     try {
@@ -350,28 +354,17 @@
       outcome = transferImportOutcome(err);
       if (outcome === "failed") failure = transferErrorText(err);
     }
-    try {
-      if (transferGeneration.isCurrent(token)) {
-        if (outcome === "success") {
-          transferMessage =
-            "Provider login imported. The provider still decides whether it accepts the session; if it rejects the tokens, sign in again.";
-          clearTransferSecrets();
-        } else if (outcome === "committed") {
-          transferMessage =
-            "The server saved this provider login but could not confirm the write was durable. Check the connection before relying on it after a restart.";
-          clearTransferSecrets();
-        } else if (outcome === "unknown") {
-          transferError =
-            "The import request did not complete, so the result is unknown. Check the provider status before trying again.";
-        } else {
-          transferError = failure;
-        }
-      }
-    } finally {
-      transferBusy = false;
+    if (!finishProviderImport(operation, outcome)) return;
+    if (transferGeneration.isCurrent(token)) {
+      if (outcome === "success" || outcome === "committed") clearTransferSecrets();
+      else if (outcome === "failed") transferError = failure;
+      // Do not keep the outcome or credential clearing behind the status request.
+      void loginChanged();
+    } else {
+      // Settings was left; refresh the shell without touching the abandoned form.
+      invalidateChannels();
+      providerChanged();
     }
-    // Do not keep the result or credential clearing behind the status request.
-    void loginChanged();
   }
 
   function providerChanged() {
@@ -380,7 +373,7 @@
   }
 
   function beforeUnload(event) {
-    if (!transferBusy) return;
+    if (!localTransferBusy) return;
     event.preventDefault();
     event.returnValue = "";
   }
@@ -664,6 +657,7 @@
               class:active={transferOpen && transferMode === "export"}
               onclick={() => {
                 transferMode = "export";
+                clearProviderImport();
                 transferError = "";
                 transferMessage = "";
                 clearTransferSecrets();
@@ -679,6 +673,7 @@
               class:active={transferOpen && transferMode === "import"}
               onclick={() => {
                 transferMode = "import";
+                clearProviderImport();
                 transferError = "";
                 transferMessage = "";
                 clearTransferSecrets();
@@ -770,6 +765,17 @@
 
           {#if transferError}<p class="error" role="alert">{transferError}</p>{/if}
           {#if transferMessage}<p class="ok" role="status">{transferMessage}</p>{/if}
+          {#if importOutcome === "pending"}
+            <p class="muted" role="status">Importing provider login…</p>
+          {:else if importOutcome === "success"}
+            <p class="ok" role="status">Provider login imported. If the provider rejects it, sign in again.</p>
+          {:else if importOutcome === "committed"}
+            <p class="error" role="alert">The server saved this provider login but could not confirm the write was durable. Check the connection before relying on it after a restart.</p>
+          {:else if importOutcome === "unknown"}
+            <p class="error" role="alert">The import request did not complete, so the result is unknown. Check the provider status before trying again.</p>
+          {:else if importOutcome === "failed" && !transferError}
+            <p class="error" role="alert">The server refused the import. Check the provider status before retrying.</p>
+          {/if}
         {:else if transferTransport}
           <h2>Provider login transfer unavailable</h2>
           <p class="muted">{transferTransport}</p>
