@@ -45,6 +45,13 @@ data class ActiveProviderSession(
         "ActiveProviderSession(provider=$provider, revision=$revision, session=$session)"
 }
 
+/** One repository-confirmed session view for transfer discovery, export, or occupancy checks. */
+internal sealed interface ProviderTransferSessionRead {
+    data class Loaded(val sessions: Map<ProviderId, ProviderSession>) : ProviderTransferSessionRead
+
+    data class Unreadable(val failure: SessionReadFailure) : ProviderTransferSessionRead
+}
+
 enum class ProviderSessionMutationFailure {
     /** No session is stored for the provider the mutation targets. */
     NO_SESSION,
@@ -129,6 +136,25 @@ class ProviderSessionManager(
     /** The full session, credentials included; adapters only. */
     suspend fun session(provider: ProviderId): ProviderSession? =
         readLocked { snapshot.sessions[provider] }
+
+    /**
+     * Reads a fresh, coherent repository snapshot for a transfer operation. Unlike ordinary
+     * session reads, this never treats an unreadable store as an empty store or uses a stale
+     * snapshot to decide transfer occupancy. The read and in-memory reconciliation are serialized
+     * with all manager operations.
+     */
+    internal suspend fun readSessionsForTransfer(providers: Set<ProviderId>): ProviderTransferSessionRead =
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                when (val read = loadRepositoryLocked()) {
+                    is ProviderSessionRead.Loaded -> ProviderTransferSessionRead.Loaded(
+                        read.snapshot.sessions.filterKeys { it in providers },
+                    )
+                    ProviderSessionRead.Empty -> ProviderTransferSessionRead.Loaded(emptyMap())
+                    is ProviderSessionRead.Unreadable -> ProviderTransferSessionRead.Unreadable(read.failure)
+                }
+            }
+        }
 
     /**
      * The active provider and its session, with the matching generation, read atomically. A caller
@@ -518,8 +544,12 @@ class ProviderSessionManager(
     }
 
     private fun ensureLoadedLocked() {
-        if (loaded) return
-        when (val read = repository.read()) {
+        if (!loaded) loadRepositoryLocked()
+    }
+
+    private fun loadRepositoryLocked(): ProviderSessionRead {
+        val read = repository.read()
+        when (read) {
             is ProviderSessionRead.Loaded -> {
                 loaded = true
                 replaceSnapshotLocked(read.snapshot)
@@ -538,6 +568,7 @@ class ProviderSessionManager(
             }
         }
         publishLocked()
+        return read
     }
 
     private fun unresolvedReadRejectionLocked(): ProviderSessionMutation.Rejected? {

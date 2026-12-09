@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -179,7 +180,8 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         onDispose { cancelImportRead() }
     }
 
-    val exit: () -> Unit = {
+    val clearTransferDraft: () -> Unit = {
+        cancelImportRead()
         vm.abandonExport()
         vm.clearPreview()
         vm.clearImportFile()
@@ -188,12 +190,16 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         localError = null
         notice = null
         step = TransferStep.MENU
+    }
+    val exit: () -> Unit = {
+        clearTransferDraft()
         onBack()
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
+        if (step != TransferStep.EXPORT) return@rememberLauncherForActivityResult
         val bytes = state.exported
         if (uri == null || bytes == null) {
             vm.clearExported()
@@ -214,7 +220,11 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     val publishImportRead: (Long, ImportRead, String) -> Unit = { readToken, result, name ->
         when (result) {
-            is ImportRead.Bytes -> vm.publishImportFile(readToken, name, result.bytes)
+            is ImportRead.Bytes -> vm.publishImportFile(
+                readToken,
+                resolvedImportDisplayName(name, context.getString(R.string.ost_transfer_file_selected)),
+                result.bytes,
+            )
             ImportRead.TooLarge -> {
                 if (vm.isImportReadCurrent(readToken)) {
                     localError = context.getString(R.string.ost_transfer_error_file_too_large)
@@ -303,9 +313,9 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // The file is encrypted before the picker opens, so the save callback only has ciphertext in
     // memory. The view model records that the picker was launched so rotation cannot open a second
     // one; a cancelled picker clears both the bytes and the flag.
-    LaunchedEffect(state.exported, state.exportPickerLaunched) {
+    LaunchedEffect(step, state.exported, state.exportPickerLaunched) {
         val bytes = state.exported
-        if (bytes != null && !state.exportPickerLaunched) {
+        if (step == TransferStep.EXPORT && bytes != null && !state.exportPickerLaunched) {
             // No package-visibility pre-check: starting another app's activity does not depend on
             // it, and a launch that really fails is reported by the ActivityNotFound handler below.
             vm.markExportPickerLaunched()
@@ -403,6 +413,16 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         )
     }
 
+    val openSettingsSearch = tv.own.owntv.features.settings.LocalSettingsSearch.current
+    CompositionLocalProvider(
+        tv.own.owntv.features.settings.LocalSettingsSearch provides openSettingsSearch?.let { openSearch ->
+            {
+                // Search explicitly leaves the workflow. Rotation leaves the draft in place.
+                clearTransferDraft()
+                openSearch()
+            }
+        },
+    ) {
     StageFullPage(
         parents = listOf(stringResource(R.string.settings_group_providers)),
         title = stringResource(R.string.ost_transfer_title),
@@ -447,7 +467,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     onClick = {
                         if (state.exportSaving) return@StageSettingRow
                         step = TransferStep.IMPORT
-                        importFormId = vm.nextImportFormId()
+                        importFormId = vm.nextImportFormId(importFormId)
                         localError = null
                         notice = null
                         passphrase = ""
@@ -467,10 +487,18 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     color = StageColors.Text,
                 )
                 if (state.candidates.isEmpty()) {
-                    StageSettingsNote(
-                        stringResource(R.string.ost_transfer_export_empty),
-                        null,
-                    )
+                    if (state.failure == null) {
+                        StageSettingsNote(
+                            stringResource(R.string.ost_transfer_export_empty),
+                            null,
+                        )
+                    }
+                    if (state.failure == TransferFailure.STORE_READ) {
+                        StageButton(
+                            text = stringResource(R.string.ost_transfer_retry_discovery),
+                            onClick = { vm.refresh() },
+                        )
+                    }
                 } else {
                     state.candidates.forEach { candidate ->
                         val on = candidate.provider in state.exportSelection
@@ -737,6 +765,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             Text(it, style = stageText(18, 500), color = StageColors.Muted)
         }
     }
+    }
 }
 
 @Composable
@@ -772,6 +801,7 @@ private fun failureText(failure: TransferFailure): String = stringResource(
         TransferFailure.NON_PORTABLE_SESSION -> R.string.ost_transfer_error_nonportable
         TransferFailure.EXISTING_SESSION -> R.string.ost_transfer_error_existing
         TransferFailure.INSTALLATION_ID_UNAVAILABLE -> R.string.ost_transfer_error_installation_id
+        TransferFailure.STORE_READ -> R.string.ost_transfer_error_store_read
         TransferFailure.STORE_WRITE -> R.string.ost_transfer_error_store_write
         TransferFailure.BUSY -> R.string.ost_transfer_error_busy
         TransferFailure.ENCODE_FAILED -> R.string.ost_transfer_error_encode
@@ -780,6 +810,9 @@ private fun failureText(failure: TransferFailure): String = stringResource(
 
 internal fun ownsImportForm(completedFormId: Long?, currentFormId: Long): Boolean =
     completedFormId == currentFormId
+
+internal fun resolvedImportDisplayName(name: String, fallback: String): String =
+    name.takeIf { it.isNotBlank() } ?: fallback
 
 internal enum class ExportPassphraseProblem { WEAK, MISMATCH, NONE }
 

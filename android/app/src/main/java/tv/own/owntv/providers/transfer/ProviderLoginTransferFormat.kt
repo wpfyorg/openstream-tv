@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 import java.security.GeneralSecurityException
+import java.util.Collections
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -31,6 +32,7 @@ enum class TransferFailure {
     NON_PORTABLE_SESSION,
     EXISTING_SESSION,
     INSTALLATION_ID_UNAVAILABLE,
+    STORE_READ,
     STORE_WRITE,
     BUSY,
     ENCODE_FAILED,
@@ -105,7 +107,7 @@ class TransferSession(
     val expiresAtEpochMillis: Long?,
     credentials: Map<String, String>,
 ) {
-    val credentials: Map<String, String> = credentials.toSortedMap()
+    val credentials: Map<String, String> = Collections.unmodifiableSortedMap(credentials.toSortedMap())
 
     init {
         if (issuedAtEpochMillis < 0 || issuedAtEpochMillis > MAX_EPOCH_MILLIS) {
@@ -148,7 +150,7 @@ class TransferDocument(
     val exportedAtEpochSeconds: Long,
     sessions: List<TransferSession>,
 ) {
-    val sessions: List<TransferSession> = sessions.toList()
+    val sessions: List<TransferSession> = Collections.unmodifiableList(ArrayList(sessions))
 
     init {
         if (exportedAtEpochSeconds < 0 || exportedAtEpochSeconds > MAX_EPOCH_SECONDS) {

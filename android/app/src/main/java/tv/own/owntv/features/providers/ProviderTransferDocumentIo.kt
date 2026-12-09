@@ -399,14 +399,15 @@ internal object ProviderTransferDocumentIo {
         return outcome is DocumentIoOutcome.Done && outcome.value
     }
 
-    private fun readAttached(stream: InputStream, request: DocumentIoRequest, maxBytes: Int): ImportRead =
-        readAndClosePreservingTooLarge(stream, maxBytes) { !request.attach(stream) || request.isCancelled() }
-
     /** Named so a stalled document operation is identifiable in a thread dump or bug report. */
     private fun daemonThreads(owner: KClass<*>): ThreadFactory = ThreadFactory { runnable ->
         Thread(runnable, owner.java.simpleName).apply { isDaemon = true }
     }
 }
+
+/** Register the descriptor and recheck cancellation before the first read. */
+internal fun readAttached(stream: InputStream, request: DocumentIoRequest, maxBytes: Int): ImportRead =
+    readAndClosePreservingTooLarge(stream, maxBytes) { !request.attach(stream) || request.isCancelled() }
 
 /** Preserve the size refusal if close itself fails; successful reads still require a clean close. */
 internal fun readAndClosePreservingTooLarge(
