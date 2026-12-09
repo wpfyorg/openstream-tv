@@ -179,6 +179,49 @@ class VzyCatalogSourceTest {
         assertEquals("https://5093.dsp1.ott.kaltura.com/api_v3/service/asset/action/list", request.url.toString())
     }
 
+    @Test(expected = IOException::class)
+    fun `a Kaltura application error is a failed catalogue read not an empty one`() {
+        runBlocking {
+            val provider = FakeProvider { recorded ->
+                response(
+                    recorded.request,
+                    """{"result":{"error":{"code":"INVALID_KS","message":"expired"}}}""",
+                )
+            }
+            VzyCatalogSource(CatalogHttp(http(provider))).channels(session())
+        }
+    }
+
+    @Test(expected = IOException::class)
+    fun `a root-level Kaltura error fails the catalogue read`() {
+        runBlocking {
+            val provider = FakeProvider { recorded ->
+                response(
+                    recorded.request,
+                    """{"objectType":"KalturaAPIException","error":{"code":"500011"}}""",
+                )
+            }
+            VzyCatalogSource(CatalogHttp(http(provider))).channels(session())
+        }
+    }
+
+    @Test(expected = IOException::class)
+    fun `a Kaltura application error fails the guide read`() {
+        runBlocking {
+            val provider = FakeProvider { recorded ->
+                response(
+                    recorded.request,
+                    """{"result":{"error":{"code":"500016","message":"session expired"}}}""",
+                )
+            }
+            VzyCatalogSource(CatalogHttp(http(provider))).guide(
+                session(),
+                listOf(ProviderChannel(id = "vzy_1", name = "Free One", guideId = "1")),
+                LocalDate.of(2026, 12, 4),
+            )
+        }
+    }
+
     @Test
     fun `guide maps seconds to millis only for the requested channels`() = runBlocking {
         val provider = FakeProvider { recorded ->

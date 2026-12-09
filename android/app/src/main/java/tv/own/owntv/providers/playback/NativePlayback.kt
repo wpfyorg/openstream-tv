@@ -36,9 +36,10 @@ internal data class PlaybackDrm(
  * The provider's HLS AES-128 key authorization: the exact key endpoint that may receive [headers].
  *
  * Jio's key endpoint rejects a UA/cookie-only request, but its account headers must never travel to
- * the manifests, the segments or an arbitrary redirect target. [keyUrl] is therefore the provider's
- * fixed key origin and path, never the manifest origin; the player sends [headers] only to a key
- * request whose URL matches that origin and path exactly (query string aside). [toString] renders
+ * the manifests, the segments or an arbitrary redirect target. [keyUrl] supplies the provider's
+ * fixed key origin and canonical path, never the manifest origin. For JioTV+ HLS, the native player
+ * may also authorize the exact key URI parsed from a same-origin tune playlist; that URI must keep
+ * this pinned scheme/host/port and the key transport still refuses redirects. [toString] renders
  * neither the URL nor a header value.
  */
 internal data class PlaybackKeyRequest(
@@ -64,6 +65,10 @@ internal data class NativePlayback(
     val headers: Map<String, String> = emptyMap(),
     val key: PlaybackKeyRequest? = null,
     val drm: PlaybackDrm? = null,
+    /** Opt-in provider tag for narrowly scoped HLS resource-stage diagnostics. */
+    val diagnosticProvider: ProviderId? = null,
+    /** A media 401/403 warrants a fresh provider-issued URL, not a new login. Excludes DRM errors. */
+    val renewMediaUrlOnDenial: Boolean = false,
 ) {
     override fun toString(): String =
         "NativePlayback(protocol=$protocol, headers=${headers.size}, key=$key, drm=$drm, " +
@@ -80,6 +85,7 @@ internal data class NativePlayback(
 internal data class ResolvedNativePlayback(
     val playback: NativePlayback,
     val revision: Long,
+    val authRefreshAttempted: Boolean = false,
 )
 
 /** The sanitized reason a provider stream could not be resolved. */
@@ -89,6 +95,9 @@ internal enum class PlaybackFailure {
 
     /** The provider denied the session, and no permitted refresh recovered it. */
     UNAUTHORIZED,
+
+    /** The provider refused this channel request. This is not evidence of an expired login. */
+    CHANNEL_DENIED,
 
     /** The stream or the session needed to reach it is temporarily unavailable or superseded. */
     UNAVAILABLE,
@@ -135,4 +144,7 @@ internal interface ProviderPlaybackSource {
      * compare-and-replace for the same active session.
      */
     suspend fun refresh(session: ProviderSession): ProviderSession? = null
+
+    /** Pre-playback rotation, distinct from reacting to an access denial. */
+    suspend fun refreshDue(session: ProviderSession, nowMillis: Long): ProviderSession? = refresh(session)
 }

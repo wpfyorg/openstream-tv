@@ -40,4 +40,12 @@
     <string name="ost_update_install_wrong_version">The downloaded APK does not match the release version it was published under.</string>
     <string name="ost_update_install_signer_mismatch">The downloaded APK is signed with a different key than this installed app, so Android will not accept it as an update.</string>
     <string name="ost_update_install_unverifiable">The downloaded APK could not be verified, so it was not installed.</string>
+    <string name="ost_addons_error_authorization">The add-on refused that request. It may require sign-in or configuration at its source.</string>
+    <string name="ost_addons_player_play">Play</string>
+    <string name="ost_addons_player_pause">Pause</string>
+    <string name="ost_addons_player_retry">Retry</string>
+    <string name="ost_addons_player_loading">Connecting…</string>
+    <string name="ost_addons_player_finished">Playback finished.</string>
+    <string name="ost_addons_player_replay">Replay</string>
+    <string name="ost_addons_player_failed">This stream could not be played.</string>
 </resources>

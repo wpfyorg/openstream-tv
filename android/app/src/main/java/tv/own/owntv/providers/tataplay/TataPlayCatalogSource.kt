@@ -22,7 +22,8 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
  * `channels/all` only carries document ids, so the hierarchy is the document that pairs a channel
  * with its display name, logo, number and genres. Every rail's `contentList` is flattened and
  * deduplicated by upstream id, matching the Rust parser. The account's bearer token, `sid`,
- * profile id and the app-version headers are the recovered request contract.
+ * profile id, the login-bound synthetic device id and the app-version headers are the recovered
+ * request contract.
  *
  * The guide is deliberately unsupported (`null`). The merged Rust provider refuses to publish
  * Tata Play programmes because `epgStartTime`/`epgEndTime` use an epoch-millisecond encoding that
@@ -51,9 +52,11 @@ internal class TataPlayCatalogSource(
             .header("Authorization", "bearer ${access.accessToken}")
             .header("x-authenticated-userid", access.sid)
             .header("profileId", access.sid)
-        // The native sign-in slice does not persist the synthetic device id yet. If a later
-        // session carries one, send it; otherwise keep the header absent rather than invent a
-        // second device identity the login did not bind.
+        // The adapter persists the synthetic device id it bound during verification, so the
+        // catalogue presents the identity the login bound (the Rust client sends its stored
+        // `deviceId` on every catalogue request). A session with no stored id — restored from a
+        // build that did not record one, or imported — omits the header rather than inventing a
+        // second device identity the login never bound.
         access.deviceId?.let { builder.header("deviceId", it) }
         val root = parse(http.read(builder.get().build()), "catalogue")
         val payload = if (root is JSONObject) {

@@ -2,7 +2,7 @@ package tv.own.owntv.providers.airtel
 
 import java.io.IOException
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.ZoneOffset
 import okhttp3.Request
 import org.json.JSONObject
 import tv.own.owntv.providers.ProviderId
@@ -20,7 +20,8 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
  * the signed-in account, so no additional package filtering is invented here. Every call carries
  * the same `appId`, account content properties and `x-atv-utkn` signature the app's interceptor
  * builds. The guide is one account-wide window, keyed by the upstream content id; rows are
- * converted to canonical `airtel_<id>` channel ids.
+ * converted to canonical `airtel_<id>` channel ids. A guide day is an India calendar day (IST),
+ * exactly like the Rust `web_epg` window arithmetic and the other India sources here.
  *
  * Only the verified hosts are used: catalogue and guide live on `epg.airtel.tv`. There is no
  * attempt to resolve logos or playable media, so no credential ever travels to an image or stream
@@ -60,9 +61,11 @@ internal class AirtelCatalogSource(
     ): List<ProviderProgramme> {
         if (channels.isEmpty()) return emptyList()
         val access = access(session)
-        val zone = ZoneId.systemDefault()
-        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Airtel publishes an India-only schedule and the Rust reference (`web_epg` in
+        // `src/airtel_state.rs`) builds this window from IST midnights, as do the JioTV, JioTV+ and
+        // Fastway sources. The device's own zone must not shift which day is fetched.
+        val start = airtelGuideDayStartMillis(day)
+        val end = airtelGuideDayStartMillis(day.plusDays(1))
         val request = access.signedGet(
             PATH_EPG,
             listOf(
@@ -237,6 +240,13 @@ internal class AirtelCatalogSource(
         }
     }
 }
+
+/** IST (`epg::IST_OFFSET_MS` on the Rust side): Airtel's guide days are India calendar days. */
+internal val AIRTEL_GUIDE_ZONE: ZoneOffset = ZoneOffset.ofHoursMinutes(5, 30)
+
+/** IST midnight at the start of [day]: the window start the Rust `web_epg` requests. */
+internal fun airtelGuideDayStartMillis(day: LocalDate): Long =
+    day.atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli()
 
 private fun JSONObject.string(key: String): String = opt(key)?.let { it as? String }.orEmpty()
 

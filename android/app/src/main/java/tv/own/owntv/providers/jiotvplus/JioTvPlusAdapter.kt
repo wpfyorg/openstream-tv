@@ -255,31 +255,31 @@ class JioTvPlusAdapter(
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
         val verified = parseVerifiedCredentials(verifiedBody)
             ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
-        if (verified.ssoToken.isEmpty()) {
+        if (verified.ssoToken.isBlank()) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED)
         }
         val exchanged = when (val exchange = exchangeToken(challenge.number, verified.ssoToken, verified.subscriberId)) {
-            is CallOutcome.Failed -> return ProviderLoginResult.Failed(exchange.failure)
+            is CallOutcome.Failed -> return ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_UNAVAILABLE)
             is CallOutcome.Http -> exchange
         }
         if (!exchanged.isSuccessful) {
-            // The token exchange failed after the OTP was spent; the boundary has no partial
-            // session, so the login fails and the viewer signs in again.
-            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+            // Verification already succeeded. Neither a service outage nor an exchange refusal
+            // is evidence of a bad code. Do not reuse the code or install a partial session.
+            val unavailable = exchanged.code in 300..399 || exchanged.code in setOf(408, 429) || exchanged.code >= 500
+            return ProviderLoginResult.Failed(if (unavailable) ProviderLoginFailure.VERIFIED_SIGN_IN_UNAVAILABLE
+                else ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE)
         }
-        val exchangedBody = exchanged.body
-            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
-        val tokens = parseExchangedTokens(exchangedBody)
-            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
-        if (tokens.authToken.isEmpty()) {
-            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+        val tokens = exchanged.body?.let(::parseExchangedTokens)
+            ?: return ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE)
+        if (tokens.authToken.isBlank()) {
+            return ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE)
         }
         val now = clock()
         val expiry = tokenExpiry(tokens.authToken, now)
         if (expiry is TokenExpiry.Expired) {
             // A token the provider already considers expired never becomes a session: the
             // boundary requires the expiry to be at or after the issue time.
-            return ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED)
+            return ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE)
         }
         val subscriberId = tokens.subscriberId.ifEmpty { verified.subscriberId }
         return ProviderLoginResult.Authenticated(

@@ -53,6 +53,7 @@ class FastwayAdapter(
         // the username/password body cannot be forwarded to a different origin.
         .followRedirects(false)
         .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
         .callTimeout(requestTimeoutMillis, TimeUnit.MILLISECONDS)
         .build()
 
@@ -93,7 +94,24 @@ class FastwayAdapter(
         if (username.isEmpty() || password.isEmpty()) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS)
         }
-        val device = DeviceIdentity.generate()
+        return login(username, password, DeviceIdentity.generate())
+    }
+
+    /** Reuse the original device slot. Missing imported fields require interactive sign-in. */
+    internal suspend fun relogin(session: ProviderSession): ProviderLoginResult {
+        require(session.provider == provider)
+        val saved = session.credentials
+        val username = saved.value(CREDENTIAL_USERNAME)
+        val password = saved.value(CREDENTIAL_PASSWORD)
+        val box = saved.value(CREDENTIAL_DEVICE_BOX_ID)
+        val mac = saved.value(CREDENTIAL_DEVICE_MAC)
+        if (username.isNullOrBlank() || password.isNullOrEmpty() || box.isNullOrBlank() || mac.isNullOrBlank()) {
+            return ProviderLoginResult.Failed(ProviderLoginFailure.INVALID_CREDENTIALS)
+        }
+        return login(username, password, DeviceIdentity(box, mac))
+    }
+
+    private suspend fun login(username: String, password: String, device: DeviceIdentity): ProviderLoginResult {
         val issuedAt = clock()
         val body = JSONObject()
             .put("appid", 1)

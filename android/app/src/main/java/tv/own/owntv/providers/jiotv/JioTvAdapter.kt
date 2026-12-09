@@ -299,7 +299,7 @@ internal sealed interface TokenExpiry {
  */
 internal fun tokenExpiry(token: String, nowMillis: Long): TokenExpiry = try {
     val parts = token.split('.')
-    if (parts.size < 2) {
+    if (parts.size < 3) {
         TokenExpiry.Unknown
     } else {
         val decoded = Base64.getUrlDecoder().decode(padBase64(parts[1]))

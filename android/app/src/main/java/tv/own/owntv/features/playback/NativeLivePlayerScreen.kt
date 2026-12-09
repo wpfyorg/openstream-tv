@@ -713,6 +713,7 @@ private fun PlayerErrorPanel(
 ) {
     val body = when (state.failure) {
         NativeLiveFailure.UNAUTHORIZED -> stringResource(R.string.native_playback_error_unauthorized)
+        NativeLiveFailure.CHANNEL_DENIED -> stringResource(R.string.native_playback_channel_denied)
         NativeLiveFailure.UNSUPPORTED -> stringResource(R.string.native_playback_error_unsupported)
         NativeLiveFailure.UNAVAILABLE, null -> stringResource(R.string.native_playback_error_unavailable)
     }

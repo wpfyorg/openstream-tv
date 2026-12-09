@@ -126,16 +126,21 @@ class PlayboxTvAdapter(
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
         if (reply.code !in 200..299) {
-            return sendRefusal(reply.code)
+            return sendRefusal(reply.code.toLong())
         }
         val envelope = try {
             JSONObject(reply.body ?: return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE))
         } catch (_: JSONException) {
             return ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE)
         }
+        // `playboxgetOTP` starts a challenge only for `statusCode == 200` (`src/playbox.rs`
+        // `Client::send_otp`, which reports success only for that status). Any other value - a
+        // rejection, a redirect-shaped envelope, an unexpected 2xx, or a status the response does
+        // not carry - means no OTP was sent, so the viewer must not be sent to an OTP screen that
+        // can never succeed.
         val statusCode = envelope.optLong(STATUS_CODE, 0L)
-        if (statusCode >= 400) {
-            return sendRefusal(statusCode.toInt())
+        if (statusCode != SUCCESS_STATUS) {
+            return sendRefusal(statusCode)
         }
         return ProviderLoginResult.Continue(
             ProviderLoginContinuation(
@@ -224,12 +229,17 @@ class PlayboxTvAdapter(
         return number.takeIf { it.length == 10 && it.all { digit -> digit in '0'..'9' } }
     }
 
-    private fun sendRefusal(status: Int): ProviderLoginResult.Failed =
+    /**
+     * Coarse mapping for a refused OTP *send*. Only a 4xx that rejects the number itself is the
+     * viewer's to fix; a transient status (408/429/5xx), a redirect-shaped envelope status and a
+     * status the response does not carry are retryable provider failures instead.
+     */
+    private fun sendRefusal(status: Long): ProviderLoginResult.Failed =
         ProviderLoginResult.Failed(
-            if (status == 408 || status == 429 || status >= 500) {
-                ProviderLoginFailure.PROVIDER_UNAVAILABLE
-            } else {
+            if (status in 400L..499L && status != 408L && status != 429L) {
                 ProviderLoginFailure.INVALID_CREDENTIALS
+            } else {
+                ProviderLoginFailure.PROVIDER_UNAVAILABLE
             },
         )
 

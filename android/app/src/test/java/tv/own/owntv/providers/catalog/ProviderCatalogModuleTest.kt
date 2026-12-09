@@ -36,7 +36,10 @@ class ProviderCatalogModuleTest {
             modules(
                 module { single { OkHttpClient() } },
                 providerCatalogModule,
-                module { single { store } },
+                module {
+                    single { store }
+                    single { tv.own.owntv.providers.jiotv.JioTvAvailabilityStore { error("registration must not read preferences") } }
+                },
             )
         }
         try {

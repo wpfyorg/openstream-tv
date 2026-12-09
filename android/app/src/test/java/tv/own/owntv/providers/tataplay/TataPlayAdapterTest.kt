@@ -220,7 +220,7 @@ class TataPlayAdapterTest {
         assertEquals("lit-1", session.account?.id)
         assertEquals("Primary", session.account?.label)
         assertEquals(
-            setOf("access_token", "refresh_token", "subscriber_id", "sid"),
+            setOf("access_token", "refresh_token", "subscriber_id", "sid", "device_id"),
             session.credentials.keys,
         )
         assertEquals("access-value", session.credentials.value("access_token"))
@@ -245,8 +245,11 @@ class TataPlayAdapterTest {
         val details = JSONObject(verify.headers.getValue("device_details"))
         assertEquals("android", details.getString("device_type"))
         assertEquals("1.0.10", details.getString("app_version"))
-        // The same synthetic device identity the OTP request sent travels inside device_details.
+        // The same synthetic device identity the OTP request sent travels inside device_details...
         assertEquals(provider.requests.first().headers["deviceId"], details.getString("device_id"))
+        // ...and is carried into the session, so the catalogue presents the identity this login
+        // bound instead of a second one.
+        assertEquals(details.getString("device_id"), session.credentials.value("device_id"))
     }
 
     @Test

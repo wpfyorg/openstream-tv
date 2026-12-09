@@ -71,4 +71,6 @@
     <string name="ost_providers_error_sign_out_failed">Sign-out could not be confirmed. Check the provider status.</string>
     <string name="ost_providers_error_switch_failed">The provider switch could not be confirmed. Check the active provider.</string>
     <string name="ost_providers_error_switch_no_session">This provider has no saved session on this device. Sign in again.</string>
+    <string name="ost_providers_error_verified_unavailable">Code accepted. The TV sign-in service could not be reached or is temporarily unavailable. Try again later.</string>
+    <string name="ost_providers_error_verified_incomplete">Code accepted, but the provider did not issue a usable TV session.</string>
 </resources>

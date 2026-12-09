@@ -15,8 +15,11 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.DefaultDashChunkSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.DefaultLoadControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,10 +31,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import tv.own.owntv.BuildConfig
+import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.playback.NativePlayback
 import tv.own.owntv.providers.playback.PlaybackDrmScheme
+
+/** Startup-only policy for the native live engine; queue and rebuffer defaults stay Media3-owned. */
+internal object NativeLiveBufferPolicy {
+    /** Start after the first decodable media is ready instead of waiting for a full second. */
+    const val START_BUFFER_MS = 250
+}
 
 /**
  * The Media3/ExoPlayer engine of the native live player.
@@ -63,20 +75,34 @@ internal class Media3NativePlayerEngine(
     private val baseClient: OkHttpClient,
     initialVolume: Int = 100,
     initialVolumeBeforeMute: Int = 100,
+    audioManagedByPlaybackSession: Boolean = false,
+    silentPreview: Boolean = false,
 ) : NativePlayerEngine, NativeVideoSink {
 
     /** Marker sampling cadence for the debug "position advancing" marker. */
     private val markers = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // No engine-level MediaSourceFactory: prepare builds a local one per tune and passes the
-    // created source to the player, so a retune has no shared factory to mutate.
-    private val player: ExoPlayer = ExoPlayer.Builder(context).build()
+    // created source to the player, so a retune has no shared factory to mutate. This engine is
+    // exclusively for live provider/add-on tunes (including the muted native preview); lower only
+    // the first-start threshold while keeping Media3's default queue and post-rebuffer protection.
+    private val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setLoadControl(
+            DefaultLoadControl.Builder().setBufferDurationsMs(
+                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                NativeLiveBufferPolicy.START_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            ).build(),
+        )
+        .build()
 
     // The decoded display ratio of the tune's current video, cleared by clear(), which prepare()
     // calls before every retune, and by release(). The screen collects this to fit the picture
     // inside its bounds without distortion.
     private val aspectRatio = VideoAspectRatioTracker()
     val videoAspectRatio: StateFlow<Float?> = aspectRatio.ratio
+    val videoRes: StateFlow<String> = aspectRatio.resolution
 
     private val _volume = MutableStateFlow(initialVolume.coerceIn(0, 100))
     val volume: StateFlow<Int> = _volume.asStateFlow()
@@ -96,21 +122,31 @@ internal class Media3NativePlayerEngine(
         if (value > 0) volumeBeforeMute = value
         _volume.value = value
         player.volume = value / 100f
+        if (eventSink != null) NativePlaybackLog.playerGain(value)
     }
 
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
+    private var firstFrameStartedAtMs: Long? = null
+    private var activeHlsKeyUriAuthorization: HlsKeyUriAuthorization? = null
+    private var activeHlsLoadErrorPolicy: JioTvPlusHlsLoadErrorPolicy? = null
+    private var activeHlsPlaylistCookies: HlsPlaylistCookies? = null
     private var released = false
     private var positionJob: Job? = null
+    private var diagnosticsJob: Job? = null
 
     init {
         player.volume = _volume.value / 100f
-        // Live audio behaves like the rest of the app: it takes audio focus (duck, don't pause) and
-        // pauses when headphones disconnect or a noisy route appears.
-        player.setAudioAttributes(
-            androidx.media3.common.AudioAttributes.DEFAULT,
-            /* handleAudioFocus = */ true,
-        )
-        player.setHandleAudioBecomingNoisy(true)
+        // Standalone playback owns Android audio focus and noisy-route handling itself. In the
+        // shell, PlaybackSession already does both for the active engine. A second focus request
+        // from Media3 would let one of the app's own listeners pause the other after Ready.
+        val ownsAudioFocus = !audioManagedByPlaybackSession && !silentPreview
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, ownsAudioFocus)
+        player.setHandleAudioBecomingNoisy(ownsAudioFocus)
+        if (silentPreview) {
+            // Muted browse previews neither decode audio nor compete for system audio focus.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+        }
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val sink = eventSink ?: return
@@ -128,7 +164,22 @@ internal class Media3NativePlayerEngine(
                 }
             }
 
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (BuildConfig.DEBUG && eventSink != null && events.containsAny(
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                        Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+                    )
+                ) {
+                    NativePlaybackLog.playerState(
+                        player.playbackState, player.isPlaying, player.playWhenReady, player.playbackSuppressionReason,
+                    )
+                }
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (eventSink != null) NativePlaybackLog.playIntent(playWhenReady, reason)
                 if (playWhenReady) return
                 // Media3 clears playWhenReady after a noisy route or permanent audio focus loss.
                 // Transient focus loss suppresses playback separately and Media3 resumes it.
@@ -141,15 +192,37 @@ internal class Media3NativePlayerEngine(
             override fun onRenderedFirstFrame() {
                 if (eventSink == null) return
                 NativePlaybackLog.marker(NativePlaybackMarker.FIRST_FRAME)
+                firstFrameStartedAtMs?.let { startedAt ->
+                    NativePlaybackLog.duration(
+                        NativePlaybackTiming.FIRST_FRAME,
+                        System.nanoTime() / 1_000_000L - startedAt,
+                    )
+                    firstFrameStartedAtMs = null
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 aspectRatio.onVideoSize(videoSize)
+                NativePlaybackLog.videoSize(videoSize.width, videoSize.height)
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (!BuildConfig.DEBUG) return
+                val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                val heights = videoGroups.flatMap { group ->
+                    (0 until group.length).map { group.getTrackFormat(it).height }
+                }
+                // An adaptive group can select several eligible tracks. Report the active
+                // format, not the first (often lowest) eligible rendition.
+                val selectedHeight = player.videoFormat?.height
+                NativePlaybackLog.videoTracks(heights, selectedHeight)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val sink = eventSink ?: return
                 val status = httpStatusOf(error)
+                // The playlist policy already claimed this refusal for media-URL recovery.
+                if (activeHlsLoadErrorPolicy?.isReporting(status) == true) return
                 val reason = playbackErrorReason(error.errorCode, status)
                 NativePlaybackLog.error(reason, status)
                 sink.invoke(NativePlayerEvent.Failed(reason, status))
@@ -163,21 +236,52 @@ internal class Media3NativePlayerEngine(
         })
     }
 
-    override fun prepare(playback: NativePlayback, onEvent: (NativePlayerEvent) -> Unit) {
+    private var rollingDash: RollingDashMedia? = null
+    private var dashRefresh: Job? = null
+
+    override fun prepare(playback: NativePlayback, onEvent: (NativePlayerEvent) -> Unit) =
+        prepareNative(playback, null, onEvent)
+
+    override fun prepareRollingDash(playback: NativePlayback, renew: suspend () -> NativePlayback?, onEvent: (NativePlayerEvent) -> Unit) =
+        prepareNative(playback, renew, onEvent)
+
+    private fun prepareNative(playback: NativePlayback, renew: (suspend () -> NativePlayback?)?, onEvent: (NativePlayerEvent) -> Unit) {
         if (released) return
         clear()
+        val setupStartedAt = System.nanoTime() / 1_000_000L
+        firstFrameStartedAtMs = setupStartedAt
         eventSink = onEvent
 
         val request = nativeMediaRequest(playback)
         NativePlaybackLog.stream(playback.protocol, playback.drm?.scheme)
+        NativePlaybackLog.playerGain(_volume.value)
         // This tune's media headers live only in this tune's client and this tune's local factory.
         // A later prepare builds a different factory; it cannot reach into the client an earlier
         // manifest/segment request is using.
         val policy = PlaybackHeaderPolicy.forPlayback(playback)
-        val mediaClient = baseClient
-            .newBuilder()
-            .addNetworkInterceptor(policy.interceptor())
-            .build()
+        val rolling = renew?.let { RollingDashMedia(playback) }.also { rollingDash = it }
+        val mediaClientBuilder = baseClient.newBuilder().addNetworkInterceptor(rolling?.media() ?: policy.interceptor())
+        val key = request.key
+        val jioTvPlusHls = request.diagnosticProvider == ProviderId.JIOTV_PLUS &&
+            request.mimeType == MimeTypes.APPLICATION_M3U8
+        val keyPolicy = key?.let(PlaybackHeaderPolicy::forKey)
+        // Both Jio APIs can issue a signed playlist whose exact AES key URL differs from
+        // the historical default path. Trust only Media3's parsed URI for this tune on
+        // the pinned HTTPS key origin, never a redirect or arbitrary path on that host.
+        val jioHls = jioTvPlusHls || (request.diagnosticProvider == ProviderId.JIOTV &&
+            request.mimeType == MimeTypes.APPLICATION_M3U8)
+        val keyUriAuthorization = if (jioHls && keyPolicy != null) {
+            HlsKeyUriAuthorization(
+                trustedTuneOrigin = PlaybackOrigin.of(playback.manifestUrl),
+                keyPolicy = keyPolicy,
+            ).also { activeHlsKeyUriAuthorization = it }
+        } else {
+            null
+        }
+        keyUriAuthorization?.let {
+            mediaClientBuilder.addNetworkInterceptor(it.provenanceInterceptor())
+        }
+        val mediaClient = mediaClientBuilder.build()
         // A fresh factory and provider per tune. Media3's DefaultDrmSessionManagerProvider caches
         // the manager it built for one DrmConfiguration, and that manager keeps the data source
         // factory it was built with, so reusing a provider would let a cached manager outlive the
@@ -196,16 +300,95 @@ internal class Media3NativePlayerEngine(
         }
 
         val mediaItem = mediaItemOf(request)
-        val key = request.key
         val mediaSource = if (key != null && request.mimeType == MimeTypes.APPLICATION_M3U8) {
             // Media3 asks an HlsDataSourceFactory for a data source per data type. The media
             // factory is used for the manifest and the segments; a separate, from-scratch key
             // transport is used only for the AES-128 encryption keys (C.DATA_TYPE_DRM), with this
-            // tune's exact key origin/path policy and redirects refused.
-            val keyFactory = OkHttpDataSource.Factory(keyTransport(PlaybackHeaderPolicy.forKey(key), policy))
-            HlsMediaSource.Factory(
-                NativeHlsDataSourceFactory(media = mediaDataSourceFactory, key = keyFactory),
+            // tune's pinned key origin, with redirects refused. Alternate paths require
+            // exact per-tune proof from the HTTPS playlist consumed by Media3.
+            val diagnoseHlsMediaStages = BuildConfig.DEBUG && jioHls
+            val keyPolicy = requireNotNull(keyPolicy)
+            val playlistFactory = keyUriAuthorization?.let { authorization ->
+                val playlistBuilder = mediaClient.newBuilder().cache(null).cookieJar(CookieJar.NO_COOKIES)
+                if (jioTvPlusHls) {
+                    val cookies = HlsPlaylistCookies(PlaybackOrigin.of(playback.manifestUrl))
+                    activeHlsPlaylistCookies = cookies
+                    playlistBuilder.addInterceptor(cookies.captureAndRetry())
+                        .addNetworkInterceptor(cookies.applyReplacement())
+                }
+                val playlistClient = playlistBuilder.build()
+                OkHttpDataSource.Factory(authorization.playlistCallFactory(playlistClient))
+            } ?: mediaDataSourceFactory
+            val hlsFactory = HlsMediaSource.Factory(
+                NativeHlsDataSourceFactory(
+                    media = mediaDataSourceFactory,
+                    key = OkHttpDataSource.Factory(
+                        keyTransport(
+                            keyPolicy,
+                            policy,
+                            allowKeyUriHdnea = jioTvPlusHls,
+                            keyUriAuthorization = keyUriAuthorization,
+                        ),
+                    ),
+                    rootManifestUri = if (diagnoseHlsMediaStages) Uri.parse(request.manifestUrl) else null,
+                    onHttpFailure = if (diagnoseHlsMediaStages) { stage, status, uri ->
+                        val keyDiagnostics = if (stage == HlsDataSourceStage.AES_KEY) {
+                            hlsKeyFailureDiagnostics(uri, key, keyPolicy, policy, keyUriAuthorization)
+                        } else {
+                            null
+                        }
+                        NativePlaybackLog.hlsFailure(stage, status, keyDiagnostics)
+                    } else {
+                        null
+                    },
+                    keyUriAuthorization = keyUriAuthorization,
+                    manifest = playlistFactory,
+                ),
             )
+            keyUriAuthorization?.let { hlsFactory.setPlaylistParserFactory(it.parserFactory()) }
+            if (jioTvPlusHls) {
+                val manifestErrors = JioTvPlusHlsLoadErrorPolicy { owner, status ->
+                    // Media3 calls its retry policy from the playback looper. Controller calls
+                    // must stay on the application thread and must not outlive this prepare().
+                    markers.launch {
+                        if (activeHlsLoadErrorPolicy === owner && eventSink === onEvent) {
+                            positionJob?.cancel()
+                            positionJob = null
+                            NativePlaybackLog.error(NativePlaybackErrorReason.AUTH, status)
+                            onEvent(NativePlayerEvent.PlaylistRefused)
+                        }
+                    }
+                }
+                activeHlsLoadErrorPolicy = manifestErrors
+                hlsFactory.setLoadErrorHandlingPolicy(manifestErrors)
+            }
+            hlsFactory
+                .setDrmSessionManagerProvider(drmProvider)
+                .createMediaSource(mediaItem)
+        } else if (rolling != null && renew != null) {
+            val manifestClient = mediaClient.newBuilder().cache(null).cookieJar(CookieJar.NO_COOKIES)
+                .addInterceptor(rolling.manifests {
+                    // OkHttp runs this callback off the player thread. Check play intent and
+                    // reserve the interval only once back on Media3's application looper.
+                    markers.launch {
+                        if (rollingDash !== rolling || !player.playWhenReady ||
+                            dashRefresh?.isActive == true || !rolling.tryStartRefresh()
+                        ) return@launch
+                        dashRefresh = markers.launch {
+                            val next = renew()
+                            if (next != null && rollingDash === rolling) {
+                                if (rolling.update(next)) {
+                                    NativePlaybackLog.marker(NativePlaybackMarker.DASH_MEDIA_UPDATED)
+                                } else {
+                                    // An incompatible renewal cannot be silently ignored: stop at
+                                    // the existing tune boundary, without widening DRM authority.
+                                    onEvent(NativePlayerEvent.Failed(NativePlaybackErrorReason.HTTP, null))
+                                }
+                            }
+                        }
+                    }
+                }).build()
+            DashMediaSource.Factory(DefaultDashChunkSource.Factory(mediaDataSourceFactory), OkHttpDataSource.Factory(manifestClient))
                 .setDrmSessionManagerProvider(drmProvider)
                 .createMediaSource(mediaItem)
         } else {
@@ -218,13 +401,50 @@ internal class Media3NativePlayerEngine(
         player.setMediaSource(mediaSource)
         player.playWhenReady = true
         player.prepare()
-        startPositionMarker()
+        NativePlaybackLog.duration(
+            NativePlaybackTiming.PREPARE_SETUP,
+            System.nanoTime() / 1_000_000L - setupStartedAt,
+        )
+        observePosition(playback.renewMediaUrlOnDenial)
+        samplePlaybackForQa()
+    }
+
+    /** A direct add-on tune uses this same engine, but never the provider's request transport. */
+    fun prepareDirect(
+        url: HttpUrl,
+        mimeType: String?,
+        mediaClient: OkHttpClient,
+        licenseClient: OkHttpClient,
+        onEvent: (NativePlayerEvent) -> Unit,
+    ) {
+        if (released) return
+        clear()
+        eventSink = onEvent
+        val item = MediaItem.Builder()
+            .setUri(Uri.parse(url.toString()))
+            .apply { if (mimeType != null) setMimeType(mimeType) }
+            .build()
+        val drm = DefaultDrmSessionManagerProvider().apply {
+            setDrmHttpDataSourceFactory(OkHttpDataSource.Factory(licenseClient))
+        }
+        val source = DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(OkHttpDataSource.Factory(mediaClient))
+            .setDrmSessionManagerProvider(drm)
+            .createMediaSource(item)
+        player.setMediaSource(source)
+        player.playWhenReady = true
+        player.prepare()
+        samplePlaybackForQa()
     }
 
     /** Stops playback and forgets the media, keeping the player and surface for the next tune. */
     override fun clear() {
+        invalidateTuneRequests()
+        firstFrameStartedAtMs = null
         positionJob?.cancel()
         positionJob = null
+        diagnosticsJob?.cancel()
+        diagnosticsJob = null
         eventSink = null
         aspectRatio.clear()
         if (released) return
@@ -246,8 +466,11 @@ internal class Media3NativePlayerEngine(
     override fun release() {
         if (released) return
         released = true
+        invalidateTuneRequests()
         positionJob?.cancel()
         positionJob = null
+        diagnosticsJob?.cancel()
+        diagnosticsJob = null
         eventSink = null
         aspectRatio.clear()
         player.stop()
@@ -255,6 +478,18 @@ internal class Media3NativePlayerEngine(
         player.clearVideoSurface()
         player.release()
         markers.cancel()
+    }
+
+    private fun invalidateTuneRequests() {
+        rollingDash?.close()
+        rollingDash = null
+        dashRefresh?.cancel()
+        dashRefresh = null
+        activeHlsLoadErrorPolicy = null
+        activeHlsKeyUriAuthorization?.invalidate()
+        activeHlsKeyUriAuthorization = null
+        activeHlsPlaylistCookies?.invalidate()
+        activeHlsPlaylistCookies = null
     }
 
     override fun setSurface(surface: Surface) {
@@ -302,20 +537,73 @@ internal class Media3NativePlayerEngine(
         return builder.build()
     }
 
-    /** Debug-only: reports once when the position is actually advancing for this prepare. */
-    private fun startPositionMarker() {
+    private fun samplePlaybackForQa() {
         if (!BuildConfig.DEBUG) return
-        var lastPosition = -1L
+        diagnosticsJob = markers.launch {
+            var lastTime = android.os.SystemClock.elapsedRealtime()
+            var lastPosition = player.currentPosition
+            var lastRendered = 0
+            var lastDropped = 0
+            // Closely sample startup, then cover a few HLS expiry windows without flooding logcat.
+            repeat(36) { sample ->
+                delay(if (sample < 6) POSITION_SAMPLE_MS else 10_000L)
+                val time = android.os.SystemClock.elapsedRealtime()
+                val position = player.currentPosition
+                val counters = player.videoDecoderCounters
+                counters?.ensureUpdated()
+                val rendered = counters?.renderedOutputBufferCount ?: 0
+                val dropped = counters?.droppedBufferCount ?: 0
+                NativePlaybackLog.frameSample(
+                    time - lastTime, position - lastPosition, (rendered - lastRendered).coerceAtLeast(0),
+                    (dropped - lastDropped).coerceAtLeast(0), player.audioFormat != null,
+                )
+                lastTime = time
+                lastPosition = position
+                lastRendered = rendered
+                lastDropped = dropped
+            }
+        }
+    }
+
+    /** A ready frame alone cannot re-arm recovery; the replacement must actually play. */
+    private fun observePosition(allowMediaRenewal: Boolean) {
+        positionJob?.cancel()
+        if (!BuildConfig.DEBUG && !allowMediaRenewal) return
         positionJob = markers.launch {
+            var lastPosition = -1L
+            var lastRendered = -1
+            var advancingMs = 0L
+            var logged = false
             while (isActive) {
                 delay(POSITION_SAMPLE_MS)
-                if (!player.isPlaying) continue
+                if (!player.isPlaying) {
+                    lastPosition = -1L
+                    lastRendered = -1
+                    advancingMs = 0L
+                    continue
+                }
                 val position = player.currentPosition
-                if (lastPosition >= 0 && position > lastPosition) {
-                    NativePlaybackLog.positionAdvancing(renderedVideoBuffers())
+                val rendered = renderedVideoBuffers()
+                val positionAdvanced = lastPosition >= 0 && position > lastPosition
+                if (BuildConfig.DEBUG && !logged && positionAdvanced) {
+                    NativePlaybackLog.positionAdvancing(rendered)
+                    logged = true
+                    if (!allowMediaRenewal) return@launch
+                }
+                // A sliding live window can move the relative position backward while frames
+                // are playing. Use the decoder counter for video, and position for audio-only.
+                val advancing = if (player.videoDecoderCounters != null) {
+                    lastRendered >= 0 && rendered > lastRendered
+                } else {
+                    positionAdvanced
+                }
+                advancingMs = if (advancing) advancingMs + POSITION_SAMPLE_MS else 0L
+                if (allowMediaRenewal && advancingMs >= MEDIA_RENEWAL_REARM_MS) {
+                    eventSink?.invoke(NativePlayerEvent.SteadyPlayback)
                     return@launch
                 }
                 lastPosition = position
+                lastRendered = rendered
             }
         }
     }
@@ -332,6 +620,7 @@ internal class Media3NativePlayerEngine(
 
     private companion object {
         const val POSITION_SAMPLE_MS = 2_000L
+        const val MEDIA_RENEWAL_REARM_MS = 30_000L
     }
 }
 
@@ -359,11 +648,17 @@ internal class VideoAspectRatioTracker {
     private val _ratio = MutableStateFlow<Float?>(null)
     val ratio: StateFlow<Float?> = _ratio.asStateFlow()
 
+    private val _resolution = MutableStateFlow(String())
+    val resolution = _resolution.asStateFlow()
+
     fun onVideoSize(videoSize: VideoSize) {
+        val lines = minOf(videoSize.width, videoSize.height)
+        _resolution.value = if (lines > 0) lines.toString() + 'p' else String()
         _ratio.value = videoDisplayAspectRatio(videoSize)
     }
 
     fun clear() {
+        _resolution.value = String()
         _ratio.value = null
     }
 }

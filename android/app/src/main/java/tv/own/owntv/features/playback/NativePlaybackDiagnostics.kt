@@ -15,10 +15,31 @@ import tv.own.owntv.providers.playback.PlaybackProtocol
  */
 internal enum class NativePlaybackMarker(val label: String) {
     READY("ready"),
+    DASH_MEDIA_UPDATED("DASH media updated in place"),
     FIRST_FRAME("first frame"),
     DRM_KEYS("DRM keys loaded"),
     POSITION_ADVANCING("position advancing"),
 }
+
+/** Fixed monotonic timing stages; never include channel, provider, URL or session identifiers. */
+internal enum class NativePlaybackTiming(val label: String) {
+    RESOLUTION("resolution"),
+    PREPARE_SETUP("prepare_setup"),
+    FIRST_FRAME("first_frame"),
+}
+
+internal fun nativePlaybackDurationMessage(stage: NativePlaybackTiming, elapsedMillis: Long): String =
+    "${stage.label}_ms=${elapsedMillis.coerceAtLeast(0)}"
+
+/** Height-only track summary: deliberately excludes format IDs, codecs, and all request metadata. */
+internal fun nativeVideoTracksMessage(heights: Iterable<Int>, selectedHeight: Int?): String {
+    val available = heights.filter { it > 0 }.distinct().sortedDescending()
+    return "video_tracks=${available.joinToString(",").ifEmpty { "none" }} " +
+        "available_max=${available.firstOrNull() ?: 0} selected=${selectedHeight?.takeIf { it > 0 } ?: 0}"
+}
+
+internal fun nativeVideoSizeMessage(width: Int, height: Int): String =
+    "video_size=${width.takeIf { it > 0 } ?: 0}x${height.takeIf { it > 0 } ?: 0}"
 
 /**
  * The sanitized reason a tune failed. The player reduces every Media3 error to one of these labels
@@ -42,8 +63,50 @@ internal object NativePlaybackLog {
         if (BuildConfig.DEBUG) Log.d(TAG, marker.label)
     }
 
+    /** Coarse monotonic stage duration. [stage] is supplied only by fixed call sites. */
+    fun duration(stage: NativePlaybackTiming, elapsedMillis: Long) {
+        if (BuildConfig.DEBUG) Log.d(TAG, nativePlaybackDurationMessage(stage, elapsedMillis))
+    }
+
+    fun videoSize(width: Int, height: Int) {
+        if (BuildConfig.DEBUG) Log.d(TAG, nativeVideoSizeMessage(width, height))
+    }
+
+    fun videoTracks(heights: Iterable<Int>, selectedHeight: Int?) {
+        if (BuildConfig.DEBUG) Log.d(TAG, nativeVideoTracksMessage(heights, selectedHeight))
+    }
+
     fun error(reason: NativePlaybackErrorReason, httpStatus: Int?) {
         if (BuildConfig.DEBUG) Log.d(TAG, "error reason=${reason.label} status=${httpStatus ?: "none"}")
+    }
+
+    fun playerState(state: Int, playing: Boolean, wanted: Boolean, suppression: Int) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "player state=$state playing=$playing wanted=$wanted suppression=$suppression")
+    }
+
+    fun playIntent(wanted: Boolean, reason: Int) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "play intent wanted=$wanted reason=$reason")
+    }
+
+    fun playerGain(percent: Int) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "player gain percent=$percent")
+    }
+
+    fun frameSample(intervalMs: Long, positionDeltaMs: Long, rendered: Int, dropped: Int, audio: Boolean) {
+        if (BuildConfig.DEBUG) Log.d(
+            TAG, "player sample ms=$intervalMs position_delta_ms=$positionDeltaMs rendered=$rendered dropped=$dropped audio_track=$audio",
+        )
+    }
+
+    /** JioTV+ HLS resource refusal; [stage] is a fixed label and [httpStatus] is numeric only. */
+    fun hlsFailure(
+        stage: HlsDataSourceStage,
+        httpStatus: Int,
+        keyDiagnostics: HlsKeyFailureDiagnostics? = null,
+    ) {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, hlsFailureMessage(stage, httpStatus, keyDiagnostics))
+        }
     }
 
     /**
@@ -69,6 +132,27 @@ internal object NativePlaybackLog {
                     "renderedVideoBuffers=$renderedVideoBuffers",
             )
         }
+    }
+}
+
+internal fun hlsFailureMessage(
+    stage: HlsDataSourceStage,
+    httpStatus: Int,
+    keyDiagnostics: HlsKeyFailureDiagnostics? = null,
+): String = buildString {
+    append("hls stage=${stage.label} status=$httpStatus")
+    keyDiagnostics?.let { details ->
+        append(" request_parse_valid=${details.requestParseValid}")
+        append(" key_scheme_match=${details.keySchemeMatches}")
+        append(" key_host_match=${details.keyHostMatches}")
+        append(" key_port_match=${details.keyPortMatches}")
+        append(" key_path_match=${details.keyPathMatches}")
+        append(" external_identity_present=${details.externalIdentityPresent}")
+        append(" key_target_matches=${details.keyTargetMatches}")
+        append(" alternate_path_authorized=${details.alternatePathAuthorized}")
+        append(" key_headers_present=${details.keyHeadersPresent}")
+        append(" key_profile=${details.headerProfile.label}")
+        append(" cookie_source=${details.cookieSource.label}")
     }
 }
 

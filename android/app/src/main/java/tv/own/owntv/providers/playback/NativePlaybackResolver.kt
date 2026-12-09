@@ -27,8 +27,9 @@ import tv.own.owntv.providers.ProviderSessionManager
  * generation that produced the playback; a fresh generation always wins, including A -> B -> A,
  * where the provider id comes back unchanged.
  *
- * On a resolver 401/403 ([PlaybackFailure.UNAUTHORIZED]) or when the caller says its media pipeline
- * already saw a denial (`recoverAuth`), the resolver attempts at most one refresh and one resolve.
+ * A due JioTV/JioTV+ access token can be renewed before a new authorized tune. Otherwise on a
+ * resolver denial ([PlaybackFailure.UNAUTHORIZED]) or an already observed media denial
+ * (`recoverAuth`), the resolver attempts at most one refresh and one resolve.
  * Refreshes are serialized per provider so two concurrent replays cannot rotate a single-use token:
  * the first caller persists the new session under compare-and-replace and records the exact
  * refresh, and a later caller reuses that recorded session only for the same failed generation. An
@@ -47,6 +48,7 @@ internal class NativePlaybackResolver(
     sources: List<ProviderPlaybackSource>,
     /** Runs provider resolution, refresh and parsing off the caller's dispatcher. */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
 
     /**
@@ -114,7 +116,8 @@ internal class NativePlaybackResolver(
      * session, returning the stream with the exact generation that produced it. With [recoverAuth],
      * the caller has already observed a media denial (for example a 401/403 from the manifest or a
      * segment), so the session is refreshed before the single resolve instead of replaying the
-     * denied manifest.
+     * denied manifest. For media-URL renewal, [allowAuthRefresh] is false: ask the playback API
+     * once on the same session and let its own refusal, not a CDN refusal, justify login recovery.
      *
      * Throws [PlaybackResolutionException] and never lets a provider URL, header or credential
      * leave this boundary. Runs entirely on [ioDispatcher].
@@ -124,15 +127,34 @@ internal class NativePlaybackResolver(
         revision: Long,
         channelId: String,
         recoverAuth: Boolean = false,
+        allowAuthRefresh: Boolean = true,
     ): ResolvedNativePlayback = withContext(ioDispatcher) {
         val source = sources[provider]
             ?: throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
         val requested = activeSession(provider, revision)
             ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
 
+        if (!allowAuthRefresh) return@withContext resolveOnce(source, requested, channelId)
         if (recoverAuth) {
             val recovered = refreshForRetry(source, requested)
             return@withContext resolveOnce(source, recovered, channelId)
+        }
+        val now = nowMillis()
+        if (providerRenewalDue(requested.session, now)) {
+            // This is the tune's one attempt, not an additional retry. Use the same generation
+            // gate as a denial, preserving atomic publication of a single-use rotation.
+            val usable = try {
+                refreshForRetry(source, requested, dueAt = now)
+            } catch (failure: PlaybackResolutionException) {
+                if (failure.reason != PlaybackFailure.UNAVAILABLE ||
+                    requested.session.isExpiredAt(nowMillis()) ||
+                    activeSession(provider, revision)?.session != requested.session
+                ) throw failure
+                // A transport/local failure must not prevent trying an access token that has not
+                // expired. A denial from this next request propagates, without a second refresh.
+                requested
+            }
+            return@withContext resolveOnce(source, usable, channelId).copy(authRefreshAttempted = true)
         }
 
         try {
@@ -219,6 +241,7 @@ internal class NativePlaybackResolver(
     private suspend fun refreshForRetry(
         source: ProviderPlaybackSource,
         failed: ActiveProviderSession,
+        dueAt: Long? = null,
     ): ActiveProviderSession {
         val gate = refreshGates.getValue(source.provider)
         return gate.mutex.withLock {
@@ -262,7 +285,7 @@ internal class NativePlaybackResolver(
             coroutineContext.ensureActive()
             val refreshedActive = withContext(NonCancellable) {
                 val refreshed = try {
-                    source.refresh(live.session)
+                    if (dueAt != null) source.refreshDue(live.session, dueAt) else source.refresh(live.session)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: PlaybackResolutionException) {
