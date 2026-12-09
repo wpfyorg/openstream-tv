@@ -5,13 +5,17 @@ import java.nio.file.Files
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.koin.core.qualifier.named
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.iptvorg.IptvOrgCountries
 import tv.own.owntv.providers.iptvorg.IptvOrgSnapshotStore
+import tv.own.owntv.providers.jiotv.JioTvAvailabilityStore
+import tv.own.owntv.providers.jiotv.JioTvPlanReader
 
 class ProviderCatalogModuleTest {
 
@@ -48,6 +52,9 @@ class ProviderCatalogModuleTest {
             for (provider in ProviderId.entries) {
                 assertEquals(provider, app.koin.get<ProviderCatalogSource>(named(provider)).provider)
             }
+            // Live and Guide consume these scoped browse helpers even before the first network read.
+            assertSame(app.koin.get<JioTvAvailabilityStore>(), app.koin.get<JioTvPlanReader>().store)
+            assertTrue(app.koin.get<IptvOrgCountries>().countryByTvgId.value.isEmpty())
         } finally {
             app.close()
         }
