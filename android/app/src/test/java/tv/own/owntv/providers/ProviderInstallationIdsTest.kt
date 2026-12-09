@@ -141,6 +141,19 @@ class ProviderInstallationIdsTest {
     }
 
     @Test
+    fun `a dangling installation record is not treated as absent`() {
+        val file = newFile().toPath()
+        val missingTarget = file.resolveSibling("unavailable-installation-ids")
+        Files.createSymbolicLink(file, missingTarget)
+
+        val ids = ProviderInstallationIds(file.toFile())
+        assertTrue(hex.matches(ids.jioTvDeviceId()))
+        assertTrue(runCatching { ids.requireJioTvDeviceId() }.exceptionOrNull() is IOException)
+        assertEquals(missingTarget, Files.readSymbolicLink(file))
+        assertFalse(Files.exists(missingTarget))
+    }
+
+    @Test
     fun `an existing record is not replaced when reading it fails with an IOException`() {
         val file = newFile()
         requireNotNull(file.parentFile).mkdirs()
