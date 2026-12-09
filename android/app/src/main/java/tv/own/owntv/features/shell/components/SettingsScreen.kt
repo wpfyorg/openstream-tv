@@ -422,6 +422,7 @@ fun SettingsScreen(
                 tv.own.owntv.features.settings.StageFullPage(
                     parents = listOf(stringResource(R.string.settings_group_content_metadata)),
                     title = stringResource(R.string.ost_addons_title),
+                    count = "",
                     onBack = { tab = SettingsTab.ROOT },
                     modifier = modifier,
                 ) {

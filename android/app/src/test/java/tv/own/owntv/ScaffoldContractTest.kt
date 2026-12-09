@@ -350,7 +350,7 @@ class ScaffoldContractTest {
         assertTrue(engine.contains("audioManagedByPlaybackSession: Boolean = false"))
         assertTrue(engine.contains("val ownsAudioFocus = !audioManagedByPlaybackSession && !silentPreview"))
         assertTrue(engine.contains("setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, ownsAudioFocus)"))
-        assertTrue(engine.contains("setHandleAudioBecomingNoisy(ownsAudioFocus)"))
+        assertTrue(engine.contains("setHandleAudioBecomingNoisy(!silentPreview)"))
         assertTrue(engine.contains(".setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)"))
         assertTrue(native.contains("audioManagedByPlaybackSession = !previewOnly"))
         assertTrue(native.contains("val silent = previewOnly && previewMuted"))

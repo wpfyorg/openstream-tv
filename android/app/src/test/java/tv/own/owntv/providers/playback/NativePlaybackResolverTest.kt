@@ -139,7 +139,7 @@ class NativePlaybackResolverTest {
         ) + ".signature"
         val freshAccess = sso.copy(
             issuedAtEpochMillis = 83_800_000L,
-            credentials = ProviderCredentials.of(credentials.asMap() + ("ssoToken" to ssoJwt)),
+            credentials = ProviderCredentials.of(sso.credentials.asMap() + ("ssoToken" to ssoJwt)),
         )
         assertTrue("SSO lead uses SSO expiry, not access issue time", jiotvSsoRenewalDue(freshAccess, 83_800_000L))
         assertFalse(providerRenewalDue(active.copy(provider = ProviderId.FASTWAY), 8_000_000L))
