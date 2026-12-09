@@ -110,8 +110,11 @@ fun LiveScreen(
      * More → History show channels without a second copy of this list existing.
      */
     lockedKey: LiveKey? = null,
-    /** Guide view (Live TV tool row): opens the TV Guide until an in-place guide exists. */
+    /** Guide view (compact browse menu): opens the TV Guide until an in-place guide exists. */
     onOpenGuide: () -> Unit = {},
+    onOpenSources: (() -> Unit)? = null,
+    onAddEpg: (() -> Unit)? = null,
+    onOpenAddonSettings: (() -> Unit)? = null,
 ) {
     val vm: LiveViewModel = koinViewModel()
     val lockVm: tv.own.owntv.features.categorylock.CategoryLockViewModel = koinViewModel()
@@ -128,6 +131,53 @@ fun LiveScreen(
     }
     val railItems by vm.railItems.collectAsStateWithLifecycle()
     val providerNames by vm.providerNames.collectAsStateWithLifecycle()
+    val addonPlaylistSelected by vm.addonPlaylistSelected.collectAsStateWithLifecycle()
+    // The top strip's own state: provider topics/countries come from the profile's rail and the
+    // committed iptv-org caches; add-on groups/countries from the projected playlist's facets.
+    val browseFilters by vm.browseFilters.collectAsStateWithLifecycle()
+    val topics by vm.topics.collectAsStateWithLifecycle()
+    val showCountryFilter by vm.showCountryFilter.collectAsStateWithLifecycle()
+    val countryCodes by vm.countryCodes.collectAsStateWithLifecycle()
+    val availableAddonTopics by vm.addonTopics.collectAsStateWithLifecycle()
+    val addonCountries by vm.addonCountries.collectAsStateWithLifecycle()
+    val addonLanguages by vm.addonLanguages.collectAsStateWithLifecycle()
+    val addonSelectionFilters by vm.addonFilters.collectAsStateWithLifecycle()
+    val addonTopicChoice by vm.addonTopicChoice.collectAsStateWithLifecycle()
+    val addonCountryChoice by vm.addonCountryChoice.collectAsStateWithLifecycle()
+    // The strip's chips. A provider profile offers the rail's built-in scopes and its category
+    // folders; a cached add-on playlist offers its own catalog groups and country facets, read from
+    // the same persisted filters the Add-ons settings dialog edits. No chip triggers a scan or a
+    // fetch: topics/countries are already in the profile's state, and the country metadata is only
+    // refreshed from the pill itself (see `onRefreshCountries`).
+    val unknownLabel = stringResource(R.string.ost_addon_unclassified)
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val scopes = remember(railItems) {
+        val order = listOf(LiveKey.History, LiveKey.Favorites, LiveKey.All, LiveKey.Catchup)
+        liveScopeShortcuts(railItems).sortedBy { order.indexOf(it.key) }
+    }
+    val providerTopics = topics.map { item ->
+        LiveFilterChoice((item.key as LiveKey.Folder).id.toString(), item.displayLabel())
+    }
+    val addonTopics = tv.own.owntv.features.addons.AddonLiveTopic.entries
+        .filter {
+            // Keep every canonical topic visible; Unclassified only appears when it has rows.
+            it != tv.own.owntv.features.addons.AddonLiveTopic.UNCLASSIFIED || it in availableAddonTopics
+        }
+        .map { LiveFilterChoice(it.name, stringResource(it.label)) }
+    val providerCountryChoices = remember(countryCodes, locale, unknownLabel) {
+        countryFilterChoices(countryCodes, locale, unknownLabel)
+    }
+    val addonCountryChoices = remember(addonCountries, locale, unknownLabel) {
+        countryFilterChoices(addonCountries, locale, unknownLabel)
+    }
+    val addonLanguageChoices = remember(addonLanguages, locale, unknownLabel) {
+        languageFilterChoices(addonLanguages, locale, unknownLabel)
+    }
+    val addonLanguageLabels = remember(addonLanguageChoices) { addonLanguageChoices.associate { it.id to it.label } }
+    val facetSeparator = stringResource(R.string.settings_sources_details_separator)
+    // The provider strip is the one that filters the Room query; the add-on strip's choices are the
+    // persisted add-on filters the projection already applies.
+    val filtersActive = !addonPlaylistSelected && browseFilters != LiveBrowseFilters()
     val railFocus = remember { FocusRequester() }
     val selectedKey by vm.selectedKey.collectAsStateWithLifecycle()
     val count by vm.count.collectAsStateWithLifecycle()
@@ -160,16 +210,18 @@ fun LiveScreen(
     // in a large category was a dozen chunked queries a minute to learn nothing new.
     val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
     val loadedChannels = channels.itemSnapshotList.items.filterNotNull()
-    LaunchedEffect(loadedChannels.size, loadedChannels.firstOrNull()?.id, loadedChannels.lastOrNull()?.id) {
+    val addonGuideRevision by vm.addonGuideRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(loadedChannels.size, loadedChannels.firstOrNull()?.id, loadedChannels.lastOrNull()?.id, addonGuideRevision.takeIf { addonPlaylistSelected }) {
         vm.ensureNowPlaying(loadedChannels)
     }
     // Turnover happens on the minute, so wait for the next one rather than 60s from mount — otherwise
     // rows change late and at different instants from each other.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(addonPlaylistSelected) {
         while (true) {
             val now = System.currentTimeMillis()
             kotlinx.coroutines.delay(60_000 - (now % 60_000))
             vm.refreshNowPlaying(channels.itemSnapshotList.items.filterNotNull())
+            if (addonPlaylistSelected) vm.tickAddonGuide()
         }
     }
     // Preview runs only when the player isn't busy (previewEnabled) AND the user hasn't turned it off.
@@ -199,6 +251,16 @@ fun LiveScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val selFocus = remember { FocusRequester() }
     val firstItemFocus = remember { FocusRequester() }
+    val sourcesAction = onOpenSources.takeIf { lockedKey == null }
+    // The compact browse menu button — the strip's leading item on the browse section, a small row
+    // of its own on a pinned (More) list, which has no strip.
+    val browseMenuFocus = remember { FocusRequester() }
+    var browseMenuOpen by remember { mutableStateOf(false) }
+    // The search field is revealed by the compact menu's Search row (or by a query that is still
+    // typed), so the browse surface keeps its single quiet row until search is actually wanted.
+    var searchOpen by remember { mutableStateOf(false) }
+    val searchVisible = searchOpen || searchQuery.isNotBlank()
+    var searchFocusSignal by remember { mutableIntStateOf(0) }
     // Right from the rail on an empty list: the list's search box, so a search with no results can be cleared.
     val listSearchFocus = remember { FocusRequester() }
 
@@ -216,8 +278,12 @@ fun LiveScreen(
     // the category changes (fixes the cross-category scroll-leak bug).
     val perCategoryStates = remember { mutableStateMapOf<LiveKey, androidx.compose.foundation.lazy.LazyListState>() }
     val perCategoryChannelIds = remember { mutableStateMapOf<LiveKey, Long>() }
+    // A filtered browse is its own list: keys stop being row positions, so it never shares the
+    // per-category scroll memory with the unfiltered one (see LiveFilteredPagingSource).
+    val filteredListState = remember(selectedKey, browseFilters) { androidx.compose.foundation.lazy.LazyListState() }
     val effectiveListState =
-        if (rememberLive) perCategoryStates.getOrPut(selectedKey) { androidx.compose.foundation.lazy.LazyListState() }
+        if (filtersActive) filteredListState
+        else if (rememberLive) perCategoryStates.getOrPut(selectedKey) { androidx.compose.foundation.lazy.LazyListState() }
         else listState
     LaunchedEffect(selectedKey, rememberLive) {
         if (!rememberLive) runCatching { listState.scrollToItem(0) }
@@ -514,7 +580,8 @@ fun LiveScreen(
     }
 
     // Focus from the categories to the channel list: the remembered channel, else the first row (a
-    // locked category's Enter PIN button holds its requester), else the search field.
+    // locked category's Enter PIN button holds its requester), else the revealed search field, else
+    // the compact menu button (the field stays hidden until search is wanted).
     fun focusChannelList() {
         val targetId = if (rememberLive) perCategoryChannelIds[selectedKey] ?: previewChannel?.id else previewChannel?.id
         scope.launch {
@@ -529,19 +596,47 @@ fun LiveScreen(
                     if (runCatching { firstItemFocus.requestFocus() }.getOrDefault(false)) return@launch
                     withFrameNanos { }
                 }
-            } else if (!runCatching { firstItemFocus.requestFocus() }.getOrDefault(false)) {
-                runCatching { listSearchFocus.requestFocus() }
+            } else if (!(searchVisible && runCatching { listSearchFocus.requestFocus() }.getOrDefault(false))) {
+                // Empty list: the revealed search field, else the strip's leading control (which
+                // also gives a pinned list its compact way back in).
+                runCatching { browseMenuFocus.requestFocus() }
             }
         }
     }
     val listPin = rememberListPinFocus(channels.itemCount, firstItemFocus, { revealRow(0) }) { focusChannelList() }
+    // The compact menu's Search row reveals the field and lands in it, after the popup has gone.
+    LaunchedEffect(searchFocusSignal) {
+        if (searchFocusSignal == 0 || !searchVisible) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { listSearchFocus.requestFocus() }
+    }
+    // Back over the revealed search field: clear the query first, then close the field. Composed
+    // before the categories sheet's own handler so the sheet (the bigger surface) closes first.
+    BackHandler(enabled = searchVisible && !categoriesOpen) {
+        if (searchQuery.isNotBlank()) vm.setSearchQuery("")
+        else {
+            searchOpen = false
+            runCatching { browseMenuFocus.requestFocus() }
+        }
+    }
     // Back closes the sheet: one level out, to the current row (or the list's way in when a lock emptied it).
     BackHandler(enabled = categoriesOpen) { categoriesOpen = false; focusListAfterSheet(scope, ::focusCurrentRow, { channelPaneFocused }, ::focusChannelList) }
-    // ◀ Categories, from a row, the search field or a locked category's Enter PIN: the sheet (Stage) or the column (Separate).
     fun openCategories() { if (separate) runCatching { railFocus.requestFocus() } else categoriesOpen = true }
+    fun focusBrowseBar() {
+        if (separate) openCategories() else runCatching { browseMenuFocus.requestFocus() }
+    }
 
     val (categoryEntries, groupsHeading) = liveCategoryEntries(railItems, railCounts)
-    val headerLabel = if (selectedItem?.key is LiveKey.Folder || selectedItem?.key is LiveKey.Custom) ProviderTags.parse(selectedLabel).name else selectedLabel
+    val headerLabel = if (addonPlaylistSelected) stringResource(R.string.ost_addons_playlist_title)
+        else if (selectedItem?.key is LiveKey.Folder || selectedItem?.key is LiveKey.Custom) ProviderTags.parse(selectedLabel).name else selectedLabel
+    // Favorites and History keep their own order: the compact menu reads the fixed order and
+    // disables the row there, exactly as the old tool row did.
+    val fixedOrder = selectedKey.hasFixedOrder
+    val sortLabel = when {
+        fixedOrder -> stringResource(R.string.content_newest_first)
+        sortMode == tv.own.owntv.core.settings.SettingsRepository.SortMode.ALPHA -> stringResource(R.string.settings_sort_alpha)
+        else -> stringResource(R.string.content_epg_sort_provider)
+    }
 
     // CH± in the categories moves the highlight only; OK picks.
     var catFocusIndex by remember { mutableStateOf<Int?>(null) }
@@ -602,7 +697,7 @@ fun LiveScreen(
         val previewShown = if (separate) panelShares?.preview != 0 else stageWidths?.preview != 0
         val liveHints = listOf(
             stringResource(R.string.common_ok) to stringResource(R.string.content_key_watch),
-            "◀" to stringResource(R.string.content_category_browser_title),
+            "◀" to stringResource(R.string.ost_live_browse_menu),
             "▶" to stringResource(R.string.content_programme_details),
             stringResource(R.string.content_key_hold_ok) to stringResource(R.string.content_key_options),
         )
@@ -625,11 +720,13 @@ fun LiveScreen(
         } else {
             // The design's geometry.
             colW = fx(350); sheetW = fx(450)
-            listW = if (separate) fx(620) else fx(846)
-            stageW = if (separate) fx(766) else fx(912)
+            listW = if (separate) fx(620) else fx(812)
+            stageW = if (separate) fx(766) else row - gapStage - listW
         }
         val listX = if (separate) margin + colW + gapCat else margin
         val listWidth = if (previewShown) listW else row - (listX - margin)
+        val topicsTop = 118.mpx
+        val listTop = if (lockedKey == null) 202.mpx else topicsTop
 
         if (separate) {
             LiveCategories(
@@ -669,14 +766,43 @@ fun LiveScreen(
         ) {
             LiveHeader(
                 category = headerLabel,
-                count = count.takeUnless { selectedItem?.sealed == true },
+                count = if (addonPlaylistSelected) channels.itemCount else count.takeUnless { selectedItem?.sealed == true || filtersActive },
                 showChevron = !separate && lockedKey == null,
                 modifier = Modifier.padding(start = fx(84), top = 52.mpx).width(listX - fx(84) + listWidth),
             )
-            // Header tools + channel list: one focus group.
+            // One horizontal strip over both the channel list and the live preview.
+            if (lockedKey == null) {
+                LiveFilterStrip(
+                    showCountry = if (addonPlaylistSelected) addonCountryChoices.isNotEmpty() else showCountryFilter,
+                    countryChoices = if (addonPlaylistSelected) addonCountryChoices else providerCountryChoices,
+                    selectedCountry = if (addonPlaylistSelected) addonCountryChoice else browseFilters.countryCode,
+                    onCountry = { if (addonPlaylistSelected) vm.selectAddonCountry(it) else vm.selectCountry(it) },
+                    language = if (addonPlaylistSelected && addonLanguageChoices.isNotEmpty()) {
+                        LiveLanguageFacet(addonLanguageChoices, addonSelectionFilters.languages, vm::selectAddonLanguage)
+                    } else null,
+                    useAllCategories = addonPlaylistSelected,
+                    scopes = if (addonPlaylistSelected) emptyList() else scopes,
+                    scope = selectedKey,
+                    onScope = vm::select,
+                    topics = if (addonPlaylistSelected) addonTopics else providerTopics,
+                    selectedTopic = if (addonPlaylistSelected) addonTopicChoice?.name else browseFilters.topicId?.toString(),
+                    onTopic = { id ->
+                        if (addonPlaylistSelected) vm.selectAddonTopic(id) else vm.selectTopic(id?.toLongOrNull())
+                    },
+                    onRefreshCountries = { if (!addonPlaylistSelected) vm.loadCountryMetadata() },
+                    modifier = Modifier.padding(start = listX, end = margin, top = topicsTop),
+                    leading = {
+                        LiveBrowseMenuButton(
+                            onClick = { browseMenuOpen = true },
+                            modifier = Modifier.focusRequester(browseMenuFocus),
+                        )
+                    },
+                )
+            }
+            // Search and channel list form one focus group below the shared strip.
             Column(
                 modifier = Modifier
-                    .padding(start = listX, top = 118.mpx)
+                    .padding(start = listX, top = listTop)
                     .width(listWidth)
                     .fillMaxHeight()
                     .onFocusChanged { channelPaneFocused = it.hasFocus }
@@ -736,53 +862,51 @@ fun LiveScreen(
                     }
                     .focusGroup(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.mpx),
-                    modifier = Modifier.padding(start = 4.mpx).focusGroup(),
-                ) {
-                    tv.own.owntv.ui.stage.StageSearchField(
-                        query = searchQuery,
-                        onQueryChange = vm::setSearchQuery,
-                        onEditingChange = { searchEditing = it },
-                        placeholder = if (separate) stringResource(R.string.common_search) else stringResource(R.string.content_search_in, headerLabel),
-                        // The design's share of the list width, but never more than the two tools leave:
-                        // a narrow custom list shrinks the field, not "Guide view".
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .width(if (separate) listWidth * (230f / 620f) else listWidth * (456f / 846f))
-                            .focusRequester(listSearchFocus)
-                            // ◀ Categories from the search field too, as from the rows (not while typing — a search that found nothing here may be in another category).
-                            .onDpadLeft({ !searchEditing && lockedKey == null }) { openCategories() },
-                    )
-                    // Favorites and History keep their own order: the sort reads "Newest first" there and
-                    // cannot be changed; the stored choice still applies to every other list.
-                    val fixedOrder = selectedKey.hasFixedOrder
-                    tv.own.owntv.ui.stage.StageTool(
-                        text = null,
-                        icon = OwnTVIcon.SORT,
-                        value = when {
-                            fixedOrder -> stringResource(R.string.content_newest_first)
-                            sortMode == tv.own.owntv.core.settings.SettingsRepository.SortMode.ALPHA -> stringResource(R.string.settings_sort_alpha)
-                            else -> stringResource(R.string.content_epg_sort_provider)
-                        },
-                        onClick = vm::toggleSort,
-                        enabled = !fixedOrder,
-                    )
-                    tv.own.owntv.ui.stage.StageTool(
-                        text = stringResource(R.string.content_live_guide_view),
-                        icon = OwnTVIcon.GRID,
-                        onClick = onOpenGuide,
-                    )
+                if (searchVisible) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.mpx),
+                        modifier = Modifier.padding(start = 4.mpx).focusGroup(),
+                    ) {
+                        tv.own.owntv.ui.stage.StageSearchField(
+                            query = searchQuery,
+                            onQueryChange = vm::setSearchQuery,
+                            onEditingChange = { searchEditing = it },
+                            onNavigateDown = ::focusChannelList,
+                            placeholder = if (separate) stringResource(R.string.common_search) else stringResource(R.string.content_search_in, headerLabel),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .width(if (separate) listWidth * (230f / 620f) else listWidth * (456f / 846f))
+                                .focusRequester(listSearchFocus)
+                                // In the default layout left returns to the horizontal controls.
+                                .onDpadLeft({ !searchEditing && lockedKey == null }) { focusBrowseBar() },
+                        )
+                    }
+                    Spacer(Modifier.height(8.mpx))
                 }
-                Spacer(Modifier.height(20.mpx))
-                if (channels.itemCount == 0) {
+                if (lockedKey != null) {
+                    // A pinned More list has no group strip: the same compact control is its only
+                    // way to search, sort or reach the Guide without a tool row.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 4.mpx).focusGroup(),
+                    ) {
+                        LiveBrowseMenuButton(
+                            onClick = { browseMenuOpen = true },
+                            modifier = Modifier.focusRequester(browseMenuFocus),
+                        )
+                    }
+                    Spacer(Modifier.height(20.mpx))
+                }
+                if (channels.itemCount == 0 && filtersActive && channels.loadState.refresh is androidx.paging.LoadState.Loading) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { OwnTVSpinner() }
+                } else if (channels.itemCount == 0) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         tv.own.owntv.features.categorylock.CategoryEmptyState(
                             if (selectedItem?.sealed == true) stringResource(R.string.content_category_locked_placeholder) else if (searchQuery.isNotBlank()) stringResource(R.string.content_no_channels_found, searchQuery.trim()) else stringResource(R.string.content_no_channels_here),
                             sealed = selectedItem?.sealed == true, pinFocus = firstItemFocus, horizontalAlignment = Alignment.CenterHorizontally,
                             onEnterPin = { selectedItem?.let { listPin.askedFromList(); lockVm.open(tv.own.owntv.core.model.MediaType.LIVE, it.key) } },
-                            onNavigateLeft = { openCategories() }.takeIf { lockedKey == null },
+                            onNavigateLeft = { focusBrowseBar() }.takeIf { lockedKey == null },
                         )
                     }
                 } else {
@@ -829,6 +953,10 @@ fun LiveScreen(
                                     // and the stage beside it can never disagree.
                                     now = if (isPreviewed) nowNext?.now ?: nowProgrammes[channel.id] else nowProgrammes[channel.id],
                                     nowTitle = nowPlaying[channel.id],
+                                    metadataLine = if (addonPlaylistSelected) {
+                                        vm.addonLanguageCodes(channel.id).sorted().mapNotNull(addonLanguageLabels::get)
+                                            .joinToString(facetSeparator).ifBlank { null }
+                                    } else null,
                                     isFavorite = favoriteIds.contains(channel.id),
                                     showNumber = showChannelNumbers,
                                     mark = playlistMarks[channel.sourceId],
@@ -842,19 +970,25 @@ fun LiveScreen(
                                         when (e.key) {
                                             // The remote's Menu key opens the same menu as holding OK.
                                             androidx.compose.ui.input.key.Key.Menu -> { contextChannel = channel; contextChannelId = channel.id; true }
-                                            // ◀ Categories: the sheet (Stage) or the column (Separate); pinned lists have none.
+                                            // The horizontal strip is the primary category navigation.
                                             androidx.compose.ui.input.key.Key.DirectionLeft -> when {
                                                 lockedKey != null -> false
-                                                else -> { openCategories(); true }
+                                                else -> { focusBrowseBar(); true }
                                             }
                                             // ▶ or the remote's Info key: this channel's Program details page.
                                             androidx.compose.ui.input.key.Key.DirectionRight, androidx.compose.ui.input.key.Key.Info -> {
-                                                contextChannelId = channel.id; programmeDay = 0; programmeDetails = channel; true
+                                                contextChannelId = channel.id
+                                                if (vm.isAddonRow(channel)) contextChannel = channel
+                                                else { programmeDay = 0; programmeDetails = channel }
+                                                true
                                             }
                                             // ▲/▼ step by row number, not by focus search: a held key outran the
                                             // lazy list at the edge or a page boundary and stopped.
                                             androidx.compose.ui.input.key.Key.DirectionDown -> (stepTarget ?: index).let { from -> from + 1 < channels.itemCount && run { stepTo(from + 1); true } }
-                                            androidx.compose.ui.input.key.Key.DirectionUp -> (stepTarget ?: index).let { from -> from > 0 && run { stepTo(from - 1); true } }
+                                            androidx.compose.ui.input.key.Key.DirectionUp -> (stepTarget ?: index).let { from ->
+                                                if (from > 0) { stepTo(from - 1); true }
+                                                else runCatching { browseMenuFocus.requestFocus() }.getOrDefault(false)
+                                            }
                                             else -> false
                                         }
                                     },
@@ -911,11 +1045,12 @@ fun LiveScreen(
                 channel = videoChannel,
                 channelName = videoChannel?.let { ProviderTags.parse(it.name).name },
                 nowNext = nowNext,
-                previewEngine = vm.previewEngine,
+                vm = vm,
+                requestedChannelId = paneChannel?.id,
                 showVideo = effectivePreview && (!previewOnOk || paneChannel != null),
                 singleSessionBlocked = previewBlockedSingleSession,
                 modifier = Modifier
-                    .padding(start = screenW - margin - stageW, top = 120.mpx)
+                    .padding(start = screenW - margin - stageW, top = listTop + 12.mpx)
                     .width(stageW),
             )
         }
@@ -943,6 +1078,47 @@ fun LiveScreen(
             )
         }
     }
+
+    val jioView by vm.jioView.collectAsStateWithLifecycle()
+    LiveBrowseMenu(
+        availabilityLabel = jioView?.let { stringResource(if (it.view == tv.own.owntv.providers.jiotv.JioTvChannelView.ALL) R.string.ost_jio_all_channels else R.string.ost_jio_available_channels) },
+        onAvailability = vm::toggleJioView,
+        open = browseMenuOpen,
+        sortLabel = sortLabel,
+        // A cached add-on playlist has its own projection order; Favorites/History have a fixed one.
+        sortEnabled = !addonPlaylistSelected && !fixedOrder,
+        onSearch = {
+            browseMenuOpen = false
+            searchOpen = true
+            searchFocusSignal++
+        },
+        onSort = {
+            browseMenuOpen = false
+            vm.toggleSort()
+            scope.launch { withFrameNanos { }; runCatching { browseMenuFocus.requestFocus() } }
+        },
+        onGuide = { browseMenuOpen = false; onOpenGuide() },
+        onSources = sourcesAction?.let { action -> { browseMenuOpen = false; action() } },
+        onCategories = if (!addonPlaylistSelected && lockedKey == null && !separate) {
+            { browseMenuOpen = false; openCategories() }
+        } else null,
+        onAddEpg = if (addonPlaylistSelected) {
+            onAddEpg?.let { action -> { browseMenuOpen = false; action() } }
+        } else {
+            null
+        },
+        onOpenAddonSettings = onOpenAddonSettings?.let { action ->
+            {
+                browseMenuOpen = false
+                vm.stopPreview()
+                action()
+            }
+        },
+        onDismiss = {
+            browseMenuOpen = false
+            scope.launch { withFrameNanos { }; runCatching { browseMenuFocus.requestFocus() } }
+        },
+    )
 
     programmeDetails?.let { ch ->
         val epgVm: tv.own.owntv.features.epg.EpgViewModel = koinViewModel()
@@ -1024,8 +1200,18 @@ fun LiveScreen(
         )
     }
 
-    // Long-press a channel → quick actions.
-    contextChannel?.let { ch ->
+    // Add-on rows are virtual. Offer source choices without Room commands or an external player.
+    contextChannel?.takeIf(vm::isAddonRow)?.let { ch ->
+        tv.own.owntv.features.addons.AddonLiveChoices(
+            name = ch.name,
+            sources = vm.addonChoices(ch),
+            onAuto = { contextChannel = null; if (vm.watchFullscreen(ch, loadedChannels)) onFullscreen() },
+            onSelect = { choice -> contextChannel = null; if (vm.watchAddonChoice(ch, choice, loadedChannels)) onFullscreen() },
+            onDismiss = { contextChannel = null },
+        )
+    }
+    // Long-press an ordinary channel → quick actions.
+    contextChannel?.takeUnless(vm::isAddonRow)?.let { ch ->
         // Names the entry: Archive with a guide, the upstream "Catch-up" label without one.
         val menuHasGuide by produceState(false, ch.id) { value = vm.hasGuideData(ch) }
         val providerChannel = vm.isProviderChannel(ch)
@@ -1291,7 +1477,7 @@ private fun ChannelContextMenu(
                     title = listOfNotNull(channel.number?.toString(), ProviderTags.parse(channel.name).name).joinToString(" · "),
                     subtitle = subtitle,
                     leading = {
-                        LivePlate(channel.displayLogoUrl, 70.mpx, 50.mpx)
+                        LivePlate(channel.displayLogoUrl, 70.mpx, 50.mpx, addonArtwork = channel.sourceId == 0L && channel.id < 0L)
                     },
                 )
                 val menu = arranged(ContentMenu.LIVE, actions)

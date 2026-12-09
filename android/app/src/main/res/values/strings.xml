@@ -40,7 +40,63 @@
     <string name="ost_update_install_wrong_version">The downloaded APK does not match the release version it was published under.</string>
     <string name="ost_update_install_signer_mismatch">The downloaded APK is signed with a different key than this installed app, so Android will not accept it as an update.</string>
     <string name="ost_update_install_unverifiable">The downloaded APK could not be verified, so it was not installed.</string>
+
+    <!-- Stremio-compatible add-ons. The app-owned strings stay English until the core catalogue
+         carries a translation; every user-visible word is a resource, never a literal. -->
+    <string name="ost_addons_title">Add-ons</string>
+    <string name="ost_addons_summary">Browse catalogs and direct HTTP(S) streams from Stremio-compatible add-ons you add yourself.</string>
+    <string name="ost_addons_library_title">Installed add-ons</string>
+    <string name="ost_addons_library_empty_title">No add-ons installed</string>
+    <string name="ost_addons_library_empty_body">Add a manifest URL from a Stremio-compatible add-on to browse its catalogs. Only HTTP and HTTPS add-ons are supported; torrents and external links are shown but not played.</string>
+    <string name="ost_addons_manifest_url">Manifest URL</string>
+    <string name="ost_addons_manifest_url_hint">https://example.com/addon/manifest.json</string>
+    <string name="ost_addons_add">Add add-on</string>
+    <string name="ost_addons_save">Save changes</string>
+    <string name="ost_addons_cancel">Cancel</string>
+    <string name="ost_addons_list_separator">, </string>
+    <string name="ost_addons_remove">Remove</string>
+    <string name="ost_addons_remove_title">Remove %1$s?</string>
+    <string name="ost_addons_remove_body">Its catalogs and streams will no longer be available in OpenStream TV.</string>
+    <string name="ost_addons_browse">Browse</string>
+    <string name="ost_addons_edit">Edit</string>
+    <string name="ost_addons_refresh">Refresh</string>
+    <string name="ost_addons_no_catalogs">This add-on does not advertise any catalogs.</string>
+    <string name="ost_addons_requires_filter">Requires a filter this app cannot set</string>
+    <string name="ost_addons_no_items">This catalog is empty.</string>
+    <string name="ost_addons_no_results">No items match that search.</string>
+    <string name="ost_addons_no_streams">This add-on did not return a stream for this item.</string>
+    <string name="ost_addons_choose_video">Choose a video to see its streams.</string>
+    <string name="ost_addons_catalog_search_hint">Search this catalog</string>
+    <string name="ost_addons_search">Search</string>
+    <string name="ost_addons_clear_search">Clear search</string>
+    <string name="ost_addons_load_more">Load more</string>
+    <string name="ost_addons_details">Details</string>
+    <string name="ost_addons_streams">Streams</string>
+    <string name="ost_addons_videos">Videos</string>
+    <string name="ost_addons_play">Play</string>
+    <string name="ost_addons_episode">S%1$d · E%2$d</string>
+    <string name="ost_addons_supports_search">search</string>
+    <string name="ost_addons_supports_skip">paging</string>
+    <string name="ost_addons_privacy_note">Add-ons receive only the request they advertise. OpenStream TV never attaches a provider session, account token or cookie, and never opens an external player.</string>
+    <string name="ost_addons_error_invalid_url">Enter an HTTP or HTTPS add-on URL that ends with /manifest.json and contains no user name or password.</string>
+    <string name="ost_addons_error_invalid_manifest">This response is not a valid Stremio-compatible manifest.</string>
+    <string name="ost_addons_error_invalid_data">The add-on returned data this app cannot read.</string>
+    <string name="ost_addons_error_network">The add-on could not be reached. Check the URL and the network connection.</string>
+    <string name="ost_addons_error_too_large">The add-on response is larger than this app accepts.</string>
+    <string name="ost_addons_error_not_supported">This add-on does not support that request.</string>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_error_limit">
+        <item quantity="one">You can add up to <xliff:g id="count">%1$d</xliff:g> add-on.</item>
+        <item quantity="other">You can add up to <xliff:g id="count">%1$d</xliff:g> add-ons.</item>
+    </plurals>
+    <string name="ost_addons_error_storage">Add-ons could not be saved securely on this device.</string>
     <string name="ost_addons_error_authorization">The add-on refused that request. It may require sign-in or configuration at its source.</string>
+    <string name="ost_addons_stream_unsupported_torrent">Torrent (not supported)</string>
+    <string name="ost_addons_stream_unsupported_youtube">YouTube (not supported)</string>
+    <string name="ost_addons_stream_unsupported_external">External link (not supported)</string>
+    <string name="ost_addons_stream_unsupported_usenet">Usenet or archive (not supported)</string>
+    <string name="ost_addons_stream_unsupported_headers">Requires custom headers (not supported)</string>
+    <string name="ost_addons_stream_unsupported_url">Not an HTTP(S) URL (not supported)</string>
+    <string name="ost_addons_stream_unsupported_other">Unsupported stream</string>
     <string name="ost_addons_player_play">Play</string>
     <string name="ost_addons_player_pause">Pause</string>
     <string name="ost_addons_player_retry">Retry</string>
@@ -48,4 +104,50 @@
     <string name="ost_addons_player_finished">Playback finished.</string>
     <string name="ost_addons_player_replay">Replay</string>
     <string name="ost_addons_player_failed">This stream could not be played.</string>
+
+    <!-- The Live TV top strip: the leading country pill, the All-topics reset and the group chips.
+         App-owned like every ost_ string; core's translated category names serve the chips themselves. -->
+    <string name="ost_live_country">Country</string>
+    <string name="ost_live_all_countries">All countries</string>
+    <string name="ost_live_all_languages">All languages</string>
+    <string name="ost_live_multiple_languages">Multiple languages</string>
+    <string name="ost_live_all_topics">All topics</string>
+    <string name="ost_live_all_categories">All categories</string>
+    <string name="ost_live_topic_general">General</string>
+    <string name="ost_live_topic_entertainment">Entertainment</string>
+    <string name="ost_live_topic_news">News</string>
+    <string name="ost_live_topic_infotainment">Infotainment</string>
+    <string name="ost_live_topic_music">Music</string>
+    <string name="ost_live_topic_devotional">Devotional</string>
+    <string name="ost_live_topic_educational">Educational</string>
+    <string name="ost_live_topic_lifestyle">Lifestyle</string>
+    <string name="ost_live_topic_movies">Movies</string>
+    <string name="ost_live_topic_sports">Sports</string>
+    <string name="ost_live_topic_business">Business</string>
+    <string name="ost_live_topic_kids">Kids</string>
+    <string name="ost_live_topic_shopping">Shopping</string>
+    <!-- The compact browse menu's own heading and its list-order row (the value beside it is core's
+         translated order name). -->
+    <string name="ost_live_browse_menu">Browse options</string>
+    <string name="ost_live_sort">Sort</string>
+
+    <!-- One shared source inventory (Settings › Playlists and the header pill/picker). -->
+    <string name="ost_sources_active">Active</string>
+    <string name="ost_sources_switching">Switching source…</string>
+    <string name="ost_sources_switch_confirmed">This is now your active source.</string>
+    <string name="ost_sources_switch_failed">Could not switch to this source. Try again.</string>
+    <string name="ost_sources_open_live_tv">Open Live TV</string>
+    <string name="ost_sources_addon_desc">Cached channels from your installed add-ons</string>
+    <string name="ost_sources_kind_m3u">M3U playlist</string>
+    <string name="ost_sources_kind_xtream">Xtream account</string>
+    <string name="ost_sources_kind_stalker">Stalker portal</string>
+    <string name="ost_sources_kind_other">Playlist</string>
+    <!-- Standalone TV Guide while the cached add-on channels are the selected source. -->
+    <string name="ost_guide_addon_title">Add-on channels guide</string>
+    <string name="ost_guide_addon_body">Add-on channels use their own Now/Next information. Open the add-on channel list to see what is on.</string>
+    <string name="ost_guide_addon_open">Open add-on channels</string>
+
+    <!-- The player's quality badge: the tier of the picture the engine is decoding right now
+         (design node R0fNp, beside the LIVE badge). These are the four tiers as the design names
+         them; a translator may shorten or re-case them but should not change the tiering. -->
 </resources>

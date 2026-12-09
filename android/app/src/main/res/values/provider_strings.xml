@@ -61,6 +61,8 @@
     <string name="ost_providers_error_otp">That code was not accepted.</string>
     <string name="ost_providers_error_otp_expired">That code has expired. Request a new one.</string>
     <string name="ost_providers_error_account">No subscriber account matched that sign-in.</string>
+    <string name="ost_providers_error_verified_unavailable">Code accepted. The TV sign-in service could not be reached or is temporarily unavailable. Try again later.</string>
+    <string name="ost_providers_error_verified_incomplete">Code accepted, but the provider did not issue a usable TV session.</string>
     <string name="ost_providers_error_session">The provider rejected the session.</string>
     <string name="ost_providers_error_network">The provider could not be reached. Check the connection and try again.</string>
     <string name="ost_providers_error_provider">The provider is not responding right now. Try again in a moment.</string>
@@ -71,6 +73,7 @@
     <string name="ost_providers_error_sign_out_failed">Sign-out could not be confirmed. Check the provider status.</string>
     <string name="ost_providers_error_switch_failed">The provider switch could not be confirmed. Check the active provider.</string>
     <string name="ost_providers_error_switch_no_session">This provider has no saved session on this device. Sign in again.</string>
-    <string name="ost_providers_error_verified_unavailable">Code accepted. The TV sign-in service could not be reached or is temporarily unavailable. Try again later.</string>
-    <string name="ost_providers_error_verified_incomplete">Code accepted, but the provider did not issue a usable TV session.</string>
+    <string name="ost_jio_channel_view">Account channel list</string>
+    <string name="ost_jio_all_channels">All channels</string>
+    <string name="ost_jio_available_channels">Available to watch</string>
 </resources>

@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okio.Path.Companion.toOkioPath
@@ -28,6 +29,7 @@ import tv.own.owntv.core.di.dataModule
 import tv.own.owntv.di.appModule
 import tv.own.owntv.di.nativePlaybackModule
 import tv.own.owntv.di.playerModule
+import tv.own.owntv.features.addons.addonsModule
 import tv.own.owntv.providers.catalog.providerCatalogModule
 import tv.own.owntv.providers.providerAdapterModule
 import tv.own.owntv.providers.providerSessionModule
@@ -144,6 +146,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
                 providerSessionModule,
                 providerCatalogModule,
                 nativePlaybackModule,
+                addonsModule,
                 // The compiled native adapters; their installation ids are read lazily, on the first
                 // Provider Manager resolution, not on the launch path.
                 providerAdapterModule(),
@@ -155,6 +158,22 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         // the player must see provider data whether or not the old catalogue host ever composes.
         runCatching {
             GlobalContext.get().get<tv.own.owntv.providers.sync.ProviderRoomSync>().start()
+        }
+        // Add-on guide consent and scheduling are separate from the core playlist EPG worker.
+        appScope.launch {
+            val koin = GlobalContext.get()
+            val settings = koin.get<tv.own.owntv.core.settings.SettingsRepository>()
+            val guides = koin.get<tv.own.owntv.features.addons.AddonPresetGuides>()
+            settings.activeProfileId.collectLatest { profile ->
+                try {
+                    guides.onProfileActive(profile)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed migration/configuration must not block shell startup. Its consent
+                    // marker stays on disk, and the next app launch can try the migration again.
+                }
+            }
         }
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app
         // is next in the background, never while it is on screen.

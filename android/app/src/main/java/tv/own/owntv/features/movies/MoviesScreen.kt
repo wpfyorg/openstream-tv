@@ -591,6 +591,11 @@ fun MoviesScreen(
                         )
                         VodSortTool(sortMode, selectedKey.hasFixedOrder, Modifier.focusRequester(sortFocus)) { sortOpen = true }
                         StageTool(text = stringResource(R.string.content_category_browser_title), icon = OwnTVIcon.LIST, onClick = { categoriesOpen = true })
+                        if (lockedKey == null) {
+                            tv.own.owntv.features.addons.AddonBrowseButton(
+                                tv.own.owntv.features.addons.AddonBrowseSection.ENTERTAINMENT,
+                            )
+                        }
                         Spacer(Modifier.weight(1f))
                         StageKeyHints(listOf(playHint, optionsHint, "◀" to stringResource(R.string.content_category_browser_title)))
                     }
@@ -713,6 +718,11 @@ fun MoviesScreen(
                         icons = listOf(OwnTVIcon.GRID, OwnTVIcon.LIST),
                         onSelect = { i -> if ((i == 1) != (viewMode == SettingsRepository.VodViewMode.LIST)) vm.toggleViewMode() },
                     )
+                    if (lockedKey == null) {
+                        tv.own.owntv.features.addons.AddonBrowseButton(
+                            tv.own.owntv.features.addons.AddonBrowseSection.ENTERTAINMENT,
+                        )
+                    }
                 }
                 // The lists clip what is drawn outside them, which cut the focused card's glow: they are
                 // laid out [glowRoom] wider at each side and padded back by the same amount.

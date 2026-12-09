@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +66,8 @@ import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.features.home.durationText
 import tv.own.owntv.features.live.LivePlate
+import tv.own.owntv.features.playback.NativeTuneUi
+import tv.own.owntv.features.playback.NativeVideoSurface
 import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
@@ -103,6 +106,11 @@ private const val Tabular = "tnum"
 /**
  * The top-left video (640×360, radius 28): the focused channel through Live TV's preview player — no
  * second decoder — with the LIVE badge and "259 · Sky Cinema Family · Toy Story 4" along the bottom.
+ *
+ * A playlist channel draws [tv.own.owntv.player.ExoPreviewSurface] on the shared preview engine. A
+ * provider projection row instead draws [native]: the authenticated preview-only tune the Live pane
+ * also uses (rememberNativePanePreview), one surface for the whole app — the shared playlist engine
+ * is never sent a provider marker, and the logo stays behind the picture until the first frame.
  */
 @Composable
 internal fun GuideVideo(
@@ -111,10 +119,12 @@ internal fun GuideVideo(
     nowTitle: String?,
     previewEngine: tv.own.owntv.player.LivePreviewEngine,
     showVideo: Boolean,
+    native: NativeTuneUi? = null,
     modifier: Modifier = Modifier,
 ) {
     val previewState by previewEngine.state.collectAsStateWithLifecycle()
-    val playing = showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
+    // One surface: a provider row's picture is the native tune's, never the playlist engine's.
+    val playing = native == null && showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
         previewState != tv.own.owntv.player.LivePreviewEngine.State.IDLE
     val r = 28.mpx
     val videoShadow = tv.own.owntv.ui.theme.stageShadow(0.55f)
@@ -127,12 +137,26 @@ internal fun GuideVideo(
         contentAlignment = Alignment.Center,
     ) {
         if (channel != null) {
-            ChannelLogoTile(logoUrl = channel.displayLogoUrl, modifier = Modifier.size(200.mpx), fill = Color.Transparent) {
+            ChannelLogoTile(
+                logoUrl = channel.displayLogoUrl,
+                modifier = Modifier.size(200.mpx),
+                fill = Color.Transparent,
+                // Advertised add-on art uses the bounded, credential-free add-on loader; the
+                // ordinary logo loader must not fetch catalogue-provided URLs for these rows.
+                imageLoader = guideLogoLoader(channel.isAddonGuideRow() && !channel.displayLogoUrl.isNullOrBlank()),
+            ) {
                 OwnTVIcon(OwnTVIcon.LIVE_TV, tint = StageColors.Dim, modifier = Modifier.size(48.mpx))
             }
         }
         if (playing) tv.own.owntv.player.ExoPreviewSurface(engine = previewEngine, modifier = Modifier.fillMaxSize())
-        if (showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING) OwnTVSpinner(sizeDp = 24)
+        if (native != null) key(native.sink) {
+            val aspectRatio by native.aspectRatio.collectAsStateWithLifecycle()
+            val error by native.player.error.collectAsStateWithLifecycle()
+            val buffering by native.player.buffering.collectAsStateWithLifecycle()
+            if (error == null) NativeVideoSurface(native.sink, false, aspectRatio, Modifier.fillMaxSize())
+            if (buffering) OwnTVSpinner(sizeDp = 24)
+        }
+        if (native == null && showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING) OwnTVSpinner(sizeDp = 24)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
         Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), r.toPx()) })
         if (channel != null) {
@@ -148,6 +172,13 @@ internal fun GuideVideo(
         }
     }
 }
+
+/** Add-on artwork is fetched by the feature's own bounded loader, never the app-wide logo loader. */
+@Composable
+private fun guideLogoLoader(addonArtwork: Boolean): coil3.ImageLoader? =
+    if (!addonArtwork) null else org.koin.compose.koinInject(
+        org.koin.core.qualifier.named(tv.own.owntv.features.addons.ADDON_IMAGE_LOADER),
+    )
 
 /** "Starts in 58 min · 20:05 – 21:40 · 95 min · Sky Cinema Family" — or "Live now · …", or just the times once it has been on. */
 @Composable
@@ -275,7 +306,7 @@ internal fun GuideChannelLabel(channel: ChannelEntity, name: String, dot: Color?
             // Always whole: the column fits the longest number in the list; only the name is cut.
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(numberWidth),
         )
-        LivePlate(channel.displayLogoUrl, 58.mpx, 40.mpx, radius = 10.mpx)
+        LivePlate(channel.displayLogoUrl, 58.mpx, 40.mpx, radius = 10.mpx, addonArtwork = channel.isAddonGuideRow())
         Text(name, style = stageText(17, 700), color = if (selected) a.accent else StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (channel.catchup) OwnTVIcon(OwnTVIcon.REWIND, if (selected) a.accent else StageColors.Dim, Modifier.padding(end = 8.mpx).size(20.mpx))
     }
@@ -313,6 +344,8 @@ internal fun GuideMenuHost(x: Float, top: Dp, width: Dp, onDismiss: () -> Unit, 
 
 /** What a programme can do right now, worked out by the screen; null actions are shown disabled. */
 internal class GuideProgrammeActions(
+    /** A projected add-on row: only live channel tuning and its own schedule are honest. */
+    val addon: Boolean,
     val reminderSet: Boolean,
     val onReminder: (() -> Unit)?,
     val onWatchChannel: () -> Unit,
@@ -357,21 +390,23 @@ internal fun guideProgrammeActions(
     val reminderRows by vm.reminderRows.collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteChannelIds.collectAsStateWithLifecycle()
     val catchupPlayer by vm.catchupPlayer.collectAsStateWithLifecycle()
+    val addon = ch.isAddonGuideRow()
     val recording = remember(recordingRows, ch.id, p.startMs) { vm.recordingFor(ch, p) }
     val seriesRule by androidx.compose.runtime.produceState<tv.own.owntv.core.database.entity.RecordingRuleEntity?>(null, ch.id, p.title, recordingRows) {
-        value = vm.seriesRuleFor(ch, p)
+        value = if (addon) null else vm.seriesRuleFor(ch, p)
     }
     val canCatchup = vm.canCatchup(ch, p, now)
     val upcoming = p.stopMs > now
     val status = recording?.status
     // Provider rows carry a provider:// placeholder that only the native tune path resolves, so the
     // recorder would no-op. Keep existing rows cancellable but never offer a new one.
-    val recordable = tv.own.owntv.providers.sync.providerOfChannelStream(ch.streamUrl) == null
+    val recordable = !addon && tv.own.owntv.providers.sync.providerOfChannelStream(ch.streamUrl) == null
     return GuideProgrammeActions(
-        reminderSet = reminderRows.any { it.channelId == ch.id && it.startMs == p.startMs },
-        onReminder = if (p.startMs > now) ({ vm.toggleReminder(ch, p) }) else null,
+        addon = addon,
+        reminderSet = !addon && reminderRows.any { it.channelId == ch.id && it.startMs == p.startMs },
+        onReminder = if (!addon && p.startMs > now) ({ vm.toggleReminder(ch, p) }) else null,
         onWatchChannel = onWatch,
-        onWatchFromStart = if (canCatchup) onPlayFromStart else null,
+        onWatchFromStart = if (!addon && canCatchup) onPlayFromStart else null,
         startsAt = p.startMs,
         catchupPlayer = catchupPlayer,
         onCatchupPlayer = vm::setCatchupPlayer,
@@ -385,22 +420,22 @@ internal fun guideProgrammeActions(
         onRecord = when (status) {
             tv.own.owntv.core.model.RecordingStatus.RECORDING -> ({ vm.stopRecording(recording) })
             tv.own.owntv.core.model.RecordingStatus.SCHEDULED -> ({ vm.cancelRecording(recording) })
-            else -> if (upcoming && recordable) ({ vm.record(ch, p) }) else null
+            else -> if (!addon && upcoming && recordable) ({ vm.record(ch, p) }) else null
         },
-        seriesActive = seriesRule != null,
+        seriesActive = !addon && seriesRule != null,
         // An existing rule stays stoppable even on a provider channel (its rule predates the guard);
-        // only a new rule is refused there.
-        onSeries = if (upcoming && (recordable || seriesRule != null)) ({
+        // only a new rule is refused there. Add-on rows never had one.
+        onSeries = if (!addon && upcoming && (recordable || seriesRule != null)) ({
             seriesRule?.let { vm.stopSeries(it) } ?: vm.recordSeries(ch, p)
         }) else null,
-        onRecordFromCatchup = if (!upcoming && canCatchup && recording == null && recordable) ({ vm.record(ch, p) }) else null,
-        isFavorite = ch.id in favoriteIds,
-        onFavorite = { vm.toggleFavoriteChannel(ch) },
-        onPickEpg = onPickEpg,
-        onAutoMatch = if (autoMatch) ({ vm.autoMatchOne(ch) }) else null,
-        epgOffsetValue = vm.currentEpgShift(ch)?.let { tv.own.owntv.features.live.liveEpgShiftLabel(it) }
+        onRecordFromCatchup = if (!addon && !upcoming && canCatchup && recording == null && recordable) ({ vm.record(ch, p) }) else null,
+        isFavorite = !addon && ch.id in favoriteIds,
+        onFavorite = { if (!addon) vm.toggleFavoriteChannel(ch) },
+        onPickEpg = if (addon) null else onPickEpg,
+        onAutoMatch = if (autoMatch && !addon) ({ vm.autoMatchOne(ch) }) else null,
+        epgOffsetValue = if (addon) null else vm.currentEpgShift(ch)?.let { tv.own.owntv.features.live.liveEpgShiftLabel(it) }
             ?: stringResource(R.string.content_epg_offset_global_short),
-        onEpgOffset = onEpgOffset,
+        onEpgOffset = if (addon) null else onEpgOffset,
     )
 }
 
@@ -432,71 +467,77 @@ internal fun GuideProgrammeMenu(title: String, subtitle: String, actions: GuideP
             onClick = { onDismiss(); onDetails() },
             modifier = Modifier.focusRequester(focus),
         )
-        StageGroupLabel(stringResource(R.string.content_menu_group_new).uppercase(locale))
-        StageMenuItem(
-            text = stringResource(if (actions.reminderSet) R.string.content_reminder_set else R.string.content_remind_me),
-            icon = OwnTVIcon.BELL,
-            value = if (actions.reminderSet) null else tv.own.owntv.features.live.reminderLeadText(leadMinutes),
-            checked = actions.reminderSet,
-            enabled = actions.onReminder != null,
-            onClick = { actions.onReminder?.invoke(); onDismiss() },
-        )
+        if (!actions.addon) {
+            StageGroupLabel(stringResource(R.string.content_menu_group_new).uppercase(locale))
+            StageMenuItem(
+                text = stringResource(if (actions.reminderSet) R.string.content_reminder_set else R.string.content_remind_me),
+                icon = OwnTVIcon.BELL,
+                value = if (actions.reminderSet) null else tv.own.owntv.features.live.reminderLeadText(leadMinutes),
+                checked = actions.reminderSet,
+                enabled = actions.onReminder != null,
+                onClick = { actions.onReminder?.invoke(); onDismiss() },
+            )
+        }
         StageGroupLabel(stringResource(R.string.content_menu_group_watch).uppercase(locale))
         StageMenuItem(
             text = stringResource(R.string.content_epg_watch_channel), icon = OwnTVIcon.LIVE_TV,
             onClick = { onDismiss(); actions.onWatchChannel() },
         )
-        StageMenuItem(
-            text = stringResource(R.string.content_epg_watch_start), icon = OwnTVIcon.REWIND,
-            value = if (actions.onWatchFromStart == null && actions.startsAt > System.currentTimeMillis()) {
-                stringResource(R.string.content_epg_after_time, formatTime(actions.startsAt))
-            } else null,
-            enabled = actions.onWatchFromStart != null,
-            onClick = { onDismiss(); actions.onWatchFromStart?.invoke() },
-        )
-        // Steps through the three choices in place: the value is the setting, and the menu stays open.
-        StageMenuItem(
-            text = stringResource(R.string.settings_catchup_player) + "…", icon = OwnTVIcon.EXTERNAL,
-            value = playerLabel,
-            onClick = {
-                val all = SettingsRepository.CatchupPlayer.entries
-                actions.onCatchupPlayer(all[(all.indexOf(player) + 1) % all.size])
-            },
-        )
-        StageGroupLabel(stringResource(R.string.content_menu_group_record).uppercase(locale))
-        StageMenuItem(
-            text = actions.recordLabel, icon = OwnTVIcon.REC, iconFilled = true,
-            enabled = actions.onRecord != null,
-            onClick = { actions.onRecord?.invoke(); onDismiss() },
-        )
-        StageMenuItem(
-            text = stringResource(if (actions.seriesActive) R.string.recording_stop_series else R.string.recording_record_series),
-            icon = OwnTVIcon.REC, iconFilled = true,
-            enabled = actions.onSeries != null,
-            onClick = { actions.onSeries?.invoke(); onDismiss() },
-        )
-        StageMenuItem(
-            text = stringResource(R.string.recording_from_archive), icon = OwnTVIcon.REWIND,
-            enabled = actions.onRecordFromCatchup != null,
-            onClick = { actions.onRecordFromCatchup?.invoke(); onDismiss() },
-        )
-        StageGroupLabel(stringResource(R.string.content_menu_group_channel).uppercase(locale))
-        StageMenuItem(
-            text = stringResource(if (actions.isFavorite) R.string.content_epg_remove_favourite else R.string.content_epg_add_favourite),
-            icon = OwnTVIcon.FAVORITE,
-            onClick = { actions.onFavorite(); onDismiss() },
-        )
-        if (actions.onAutoMatch != null) {
-            StageMenuItem(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = { onDismiss(); actions.onAutoMatch.invoke() })
-        }
-        if (actions.onPickEpg != null) {
-            StageMenuItem(text = stringResource(R.string.content_epg_pick_manually), icon = OwnTVIcon.EPG, onClick = { onDismiss(); actions.onPickEpg.invoke() })
-        }
-        if (actions.onEpgOffset != null) {
+        if (!actions.addon) {
             StageMenuItem(
-                text = stringResource(R.string.content_epg_time_offset), icon = OwnTVIcon.CLOCK, value = actions.epgOffsetValue,
-                onClick = { onDismiss(); actions.onEpgOffset.invoke() },
+                text = stringResource(R.string.content_epg_watch_start), icon = OwnTVIcon.REWIND,
+                value = if (actions.onWatchFromStart == null && actions.startsAt > System.currentTimeMillis()) {
+                    stringResource(R.string.content_epg_after_time, formatTime(actions.startsAt))
+                } else null,
+                enabled = actions.onWatchFromStart != null,
+                onClick = { onDismiss(); actions.onWatchFromStart?.invoke() },
             )
+            // Steps through the three choices in place: the value is the setting, and the menu stays open.
+            StageMenuItem(
+                text = stringResource(R.string.settings_catchup_player) + "…", icon = OwnTVIcon.EXTERNAL,
+                value = playerLabel,
+                onClick = {
+                    val all = SettingsRepository.CatchupPlayer.entries
+                    actions.onCatchupPlayer(all[(all.indexOf(player) + 1) % all.size])
+                },
+            )
+        }
+        if (!actions.addon) {
+            StageGroupLabel(stringResource(R.string.content_menu_group_record).uppercase(locale))
+            StageMenuItem(
+                text = actions.recordLabel, icon = OwnTVIcon.REC, iconFilled = true,
+                enabled = actions.onRecord != null,
+                onClick = { actions.onRecord?.invoke(); onDismiss() },
+            )
+            StageMenuItem(
+                text = stringResource(if (actions.seriesActive) R.string.recording_stop_series else R.string.recording_record_series),
+                icon = OwnTVIcon.REC, iconFilled = true,
+                enabled = actions.onSeries != null,
+                onClick = { actions.onSeries?.invoke(); onDismiss() },
+            )
+            StageMenuItem(
+                text = stringResource(R.string.recording_from_archive), icon = OwnTVIcon.REWIND,
+                enabled = actions.onRecordFromCatchup != null,
+                onClick = { actions.onRecordFromCatchup?.invoke(); onDismiss() },
+            )
+            StageGroupLabel(stringResource(R.string.content_menu_group_channel).uppercase(locale))
+            StageMenuItem(
+                text = stringResource(if (actions.isFavorite) R.string.content_epg_remove_favourite else R.string.content_epg_add_favourite),
+                icon = OwnTVIcon.FAVORITE,
+                onClick = { actions.onFavorite(); onDismiss() },
+            )
+            if (actions.onAutoMatch != null) {
+                StageMenuItem(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = { onDismiss(); actions.onAutoMatch.invoke() })
+            }
+            if (actions.onPickEpg != null) {
+                StageMenuItem(text = stringResource(R.string.content_epg_pick_manually), icon = OwnTVIcon.EPG, onClick = { onDismiss(); actions.onPickEpg.invoke() })
+            }
+            if (actions.onEpgOffset != null) {
+                StageMenuItem(
+                    text = stringResource(R.string.content_epg_time_offset), icon = OwnTVIcon.CLOCK, value = actions.epgOffsetValue,
+                    onClick = { onDismiss(); actions.onEpgOffset.invoke() },
+                )
+            }
         }
     }
 }
@@ -532,6 +573,8 @@ internal fun GuideOrderMenu(
     onShowEmpty: (Boolean) -> Unit,
     showPreview: Boolean,
     onShowPreview: (Boolean) -> Unit,
+    availabilityLabel: String?,
+    onAvailability: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -547,6 +590,12 @@ internal fun GuideOrderMenu(
         }
         // SHOW, as the Series page's order menu has it: a filter, not an order.
         StageGroupLabel(stringResource(R.string.content_menu_group_show).uppercase(androidx.compose.ui.text.intl.Locale.current.platformLocale))
+        if (availabilityLabel != null) {
+            StageMenuItem(
+                text = stringResource(R.string.ost_jio_channel_view), icon = OwnTVIcon.LIST,
+                value = availabilityLabel, onClick = onAvailability,
+            )
+        }
         StageMenuItem(
             text = stringResource(R.string.content_epg_show_empty), icon = OwnTVIcon.EYE_OFF,
             value = stringResource(if (showEmpty) R.string.common_on else R.string.common_off),
@@ -567,6 +616,7 @@ internal fun GuideOrderMenu(
 @Composable
 internal fun GuideChannelMenu(
     channel: ChannelEntity,
+    addon: Boolean,
     isFavorite: Boolean,
     epgOffsetValue: String,
     onWatch: () -> Unit,
@@ -586,14 +636,16 @@ internal fun GuideChannelMenu(
         )
         StageGroupLabel(stringResource(R.string.content_menu_group_watch).uppercase(locale))
         StageMenuItem(text = stringResource(R.string.content_epg_watch_channel), icon = OwnTVIcon.LIVE_TV, onClick = { onDismiss(); onWatch() }, modifier = Modifier.focusRequester(focus))
-        StageGroupLabel(stringResource(R.string.content_menu_group_channel).uppercase(locale))
-        StageMenuItem(
-            text = stringResource(if (isFavorite) R.string.content_epg_remove_favourite else R.string.content_epg_add_favourite),
-            icon = OwnTVIcon.FAVORITE, onClick = { onFavorite(); onDismiss() },
-        )
-        StageMenuItem(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = { onDismiss(); onAutoMatch() })
-        StageMenuItem(text = stringResource(R.string.content_epg_pick_manually), icon = OwnTVIcon.EPG, onClick = { onDismiss(); onPickEpg() })
-        StageMenuItem(text = stringResource(R.string.content_epg_time_offset), icon = OwnTVIcon.CLOCK, value = epgOffsetValue, onClick = { onDismiss(); onEpgOffset() })
+        if (!addon) {
+            StageGroupLabel(stringResource(R.string.content_menu_group_channel).uppercase(locale))
+            StageMenuItem(
+                text = stringResource(if (isFavorite) R.string.content_epg_remove_favourite else R.string.content_epg_add_favourite),
+                icon = OwnTVIcon.FAVORITE, onClick = { onFavorite(); onDismiss() },
+            )
+            StageMenuItem(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = { onDismiss(); onAutoMatch() })
+            StageMenuItem(text = stringResource(R.string.content_epg_pick_manually), icon = OwnTVIcon.EPG, onClick = { onDismiss(); onPickEpg() })
+            StageMenuItem(text = stringResource(R.string.content_epg_time_offset), icon = OwnTVIcon.CLOCK, value = epgOffsetValue, onClick = { onDismiss(); onEpgOffset() })
+        }
     }
 }
 

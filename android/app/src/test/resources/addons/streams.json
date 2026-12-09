@@ -1,0 +1,30 @@
+{
+  "streams": [
+    {
+      "name": "Direct",
+      "title": "Synthetic direct stream",
+      "description": "An HTTP(S) choice the app may play.",
+      "url": "https://media.example/synthetic/stream.m3u8",
+      "behaviorHints": { "notWebReady": true }
+    },
+    {
+      "name": "Torrent",
+      "infoHash": "0000000000000000000000000000000000000000"
+    },
+    {
+      "name": "External",
+      "externalUrl": "https://example.com/watch"
+    },
+    {
+      "name": "YouTube",
+      "ytId": "dQw4w9WgXcQ"
+    },
+    {
+      "name": "Headers",
+      "url": "https://media.example/synthetic/headers.m3u8",
+      "behaviorHints": {
+        "proxyHeaders": { "request": { "X-Synthetic": "fixture" } }
+      }
+    }
+  ]
+}

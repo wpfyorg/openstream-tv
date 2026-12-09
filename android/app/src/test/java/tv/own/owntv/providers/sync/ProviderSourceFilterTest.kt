@@ -46,6 +46,15 @@ class ProviderSourceFilterTest {
     )
 
     @Test
+    fun `new provider projection adopts the pending source selection only`() {
+        assertTrue(shouldAdoptProviderDefault(SOURCE_SWITCH_PENDING_ID, 42L, emptySet()))
+        assertTrue(shouldAdoptProviderDefault(7L, 42L, setOf(7L)))
+        assertFalse(shouldAdoptProviderDefault(-1L, 42L, emptySet()))
+        assertFalse(shouldAdoptProviderDefault(12L, 42L, emptySet()))
+        assertFalse(shouldAdoptProviderDefault(42L, 42L, setOf(42L)))
+    }
+
+    @Test
     fun `only the active provider projection is visible while retained rows stay in Room`() = runBlocking {
         val manager = ProviderSessionManager(
             FakeRepository(

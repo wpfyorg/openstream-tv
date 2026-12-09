@@ -1,0 +1,14 @@
+{
+  "metas": [
+    {
+      "id": "synth:movie:one",
+      "type": "movie",
+      "name": "Synthetic Film",
+      "poster": "https://addon.example/assets/film.png",
+      "posterShape": "poster",
+      "releaseInfo": "2024",
+      "genres": ["Drama"],
+      "description": "A synthetic film used only by offline tests."
+    }
+  ]
+}

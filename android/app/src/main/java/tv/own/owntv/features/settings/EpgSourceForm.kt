@@ -42,6 +42,7 @@ internal fun EpgSourceForm(
     onSave: (name: String, url: String, userAgent: String?, autoRefresh: EpgRefresh, useLogos: Boolean) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    onActivatePreset: ((tv.own.owntv.features.addons.AddonGuidePreset, String, EpgRefresh) -> Unit)? = null,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var url by remember { mutableStateOf(initial?.url ?: "") }
@@ -49,13 +50,16 @@ internal fun EpgSourceForm(
     var autoRefresh by remember { mutableStateOf(initialAutoRefresh) }
     var useLogos by remember { mutableStateOf(initialUseLogos) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    var showPresets by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf<tv.own.owntv.features.addons.AddonGuidePreset?>(null) }
+    val presetFocus = remember { FocusRequester() }
     var showAutoRefreshPicker by remember { mutableStateOf(false) }
     var showManualDays by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { firstFocus.requestFocus() } }
     // Both pickers open from rows further down the form; closing one returns focus to its row.
     val scrollState = rememberScrollState()
-    val dialogFocus = rememberDialogFocusRestore(showPlaylistPicker || showAutoRefreshPicker, scrollState)
+    val dialogFocus = rememberDialogFocusRestore(showPlaylistPicker || showAutoRefreshPicker || showPresets, scrollState)
     val autoRefreshRowFocus = remember { FocusRequester() }
     val fillFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
@@ -68,7 +72,14 @@ internal fun EpgSourceForm(
     val submitLabel = stringResource(if (initial == null) R.string.settings_epg_sources_add_sync else R.string.settings_epg_sources_save_sync)
     val submitButton: @Composable () -> Unit = {
         if (url.isNotBlank()) {
-            StageActionColumn(listOf(StageAction(OwnTVIcon.DOWNLOADS, submitLabel, { onSave(name, url, ua, autoRefresh, useLogos) })), back = null, first = submitFocus)
+            StageActionColumn(listOf(StageAction(OwnTVIcon.DOWNLOADS, submitLabel, {
+                val chosen = preset
+                if (chosen != null && onActivatePreset != null && url == chosen.url.toString()) {
+                    onActivatePreset(chosen, name.ifBlank { chosen.name }, autoRefresh)
+                } else {
+                    onSave(name, url, ua, autoRefresh, useLogos)
+                }
+            })), back = null, first = submitFocus)
         }
     }
     val toSubmit = Modifier.focusProperties { right = submitFocus }
@@ -85,6 +96,19 @@ internal fun EpgSourceForm(
         rowsFocus = firstFocus,
         settingsRoot = false,
     ) {
+        if (onActivatePreset != null) {
+            val label = stringResource(R.string.ost_epg_presets_title)
+            val help = stringResource(R.string.ost_epg_presets_notice)
+            StageSettingRow(
+                icon = OwnTVIcon.EPG,
+                title = label,
+                desc = preset?.name ?: help,
+                value = SettingValue.Opens(null),
+                onClick = { dialogFocus.value = presetFocus; showPresets = true },
+                modifier = Modifier.focusRequester(presetFocus).then(toSubmit),
+                help = SettingHelp(label, help, hints = keys(ok to stringResource(R.string.settings_key_open), back to parent), extra = submitButton),
+            )
+        }
         val nameLabel = stringResource(R.string.settings_epg_sources_name)
         StageFieldRow(
             OwnTVIcon.PENCIL, nameLabel, name, { name = it },
@@ -93,7 +117,7 @@ internal fun EpgSourceForm(
         )
         val urlLabel = stringResource(R.string.settings_epg_sources_url)
         StageFieldRow(
-            OwnTVIcon.PENCIL, urlLabel, url, { url = it },
+            OwnTVIcon.PENCIL, urlLabel, url, { url = it; preset = null },
             help = SettingHelp(urlLabel, fieldHelp, extra = submitButton),
             placeholder = stringResource(R.string.settings_epg_sources_url_hint), keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
             backLabel = parent, submitHint = submitHint, modifier = toSubmit,
@@ -109,12 +133,14 @@ internal fun EpgSourceForm(
             modifier = Modifier.focusRequester(fillFocus).then(toSubmit),
             help = SettingHelp(fillTitle, fillLine, hints = keys(ok to stringResource(R.string.settings_key_open), back to parent), extra = submitButton),
         )
-        val uaLabel = stringResource(R.string.settings_epg_sources_user_agent)
-        StageFieldRow(
-            OwnTVIcon.PENCIL, uaLabel, ua, { ua = it },
-            help = SettingHelp(uaLabel, fieldHelp, extra = submitButton),
-            placeholder = stringResource(R.string.settings_epg_sources_user_agent_hint), backLabel = parent, submitHint = submitHint, modifier = toSubmit,
-        )
+        if (preset == null) {
+            val uaLabel = stringResource(R.string.settings_epg_sources_user_agent)
+            StageFieldRow(
+                OwnTVIcon.PENCIL, uaLabel, ua, { ua = it },
+                help = SettingHelp(uaLabel, fieldHelp, extra = submitButton),
+                placeholder = stringResource(R.string.settings_epg_sources_user_agent_hint), backLabel = parent, submitHint = submitHint, modifier = toSubmit,
+            )
+        }
         val refreshTitle = stringResource(R.string.settings_epg_sources_auto_refresh_title)
         StageSettingRow(
             icon = OwnTVIcon.REFRESH,
@@ -128,27 +154,44 @@ internal fun EpgSourceForm(
                 hints = keys(ok to stringResource(R.string.settings_key_change), back to parent), extra = submitButton,
             ),
         )
-        // Per-feed logo override: this guide's <icon src> replaces the playlist's channel logos.
-        val logosTitle = stringResource(R.string.settings_epg_sources_use_logos)
-        StageSettingRow(
-            icon = OwnTVIcon.LIVE_TV,
-            title = logosTitle,
-            desc = stringResource(R.string.settings_line_epg_logos),
-            value = SettingValue.Switch(useLogos),
-            onClick = { useLogos = !useLogos },
-            modifier = toSubmit,
-            help = SettingHelp(
-                logosTitle, stringResource(R.string.settings_epg_sources_logos_description),
-                hints = keys(ok to stringResource(R.string.settings_key_switch), back to parent), extra = submitButton,
-            ),
-        )
+        // Presets opt into programmes only, not the guide publisher's artwork.
+        if (preset == null) {
+            val logosTitle = stringResource(R.string.settings_epg_sources_use_logos)
+            StageSettingRow(
+                icon = OwnTVIcon.LIVE_TV,
+                title = logosTitle,
+                desc = stringResource(R.string.settings_line_epg_logos),
+                value = SettingValue.Switch(useLogos),
+                onClick = { useLogos = !useLogos },
+                modifier = toSubmit,
+                help = SettingHelp(
+                    logosTitle, stringResource(R.string.settings_epg_sources_logos_description),
+                    hints = keys(ok to stringResource(R.string.settings_key_switch), back to parent), extra = submitButton,
+                ),
+            )
+        }
     }
 
+    if (showPresets) {
+        tv.own.owntv.features.addons.AddonGuidePresets(
+            onSelect = { choice ->
+                preset = choice
+                name = choice.name
+                url = choice.url.toString()
+                ua = ""
+                useLogos = false
+                autoRefresh = EpgRefresh.OFF
+                showPresets = false
+            },
+            onDismiss = { showPresets = false },
+        )
+    }
     if (showPlaylistPicker) {
         PlaylistEpgPicker(
             load = loadPlaylistOptions,
             onPick = { opt ->
                 showPlaylistPicker = false
+                preset = null
                 if (tv.own.owntv.core.repository.EpgRepository.stalkerSourceIdOf(opt.url) != null) {
                     // Nothing to fill in: a portal guide is fetched through the playlist's own session,
                     // so showing the user an internal marker in a URL box would be worse than useless.

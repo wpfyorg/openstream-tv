@@ -95,11 +95,12 @@ internal fun openingIndex(list: List<EpgProgrammeEntity>, wantedStartMs: Long?, 
 internal enum class PageAction { WATCH, WATCH_FROM_START, RECORD, RECORD_SERIES, RECORD_FROM_CATCHUP, REMIND }
 
 /** The buttons an open programme shows, by where it sits; ones the channel cannot do are dimmed, not hidden. */
-internal fun pageActions(time: ProgrammeTime): List<PageAction> = when (time) {
-    ProgrammeTime.PAST -> listOf(PageAction.WATCH_FROM_START, PageAction.RECORD_FROM_CATCHUP)
-    ProgrammeTime.NOW -> listOf(PageAction.WATCH, PageAction.WATCH_FROM_START, PageAction.RECORD, PageAction.RECORD_SERIES)
-    ProgrammeTime.LATER -> listOf(PageAction.REMIND, PageAction.RECORD, PageAction.RECORD_SERIES)
-}
+internal fun pageActions(time: ProgrammeTime, addon: Boolean = false): List<PageAction> =
+    if (addon) listOf(PageAction.WATCH) else when (time) {
+        ProgrammeTime.PAST -> listOf(PageAction.WATCH_FROM_START, PageAction.RECORD_FROM_CATCHUP)
+        ProgrammeTime.NOW -> listOf(PageAction.WATCH, PageAction.WATCH_FROM_START, PageAction.RECORD, PageAction.RECORD_SERIES)
+        ProgrammeTime.LATER -> listOf(PageAction.REMIND, PageAction.RECORD, PageAction.RECORD_SERIES)
+    }
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
 
@@ -113,6 +114,8 @@ private const val NEWEST_DAY = 1
  * archive), so a day listed here is a day the channel can play.
  */
 internal fun oldestDay(channel: ChannelEntity): Int {
+    // Add-on rows keep no past guide and have no archive: today is the oldest day that is honest.
+    if (channel.isAddonGuideRow()) return 0
     if (!channel.catchup) return -1
     val windowSec = (channel.catchupDays.takeIf { it > 0 } ?: DEFAULT_CATCHUP_DAYS).coerceAtMost(MAX_CATCHUP_DAYS) * 24 * 3600
     return -(CatchupJumps.selectableDays(windowSec) - 1)
@@ -345,7 +348,7 @@ internal fun ProgrammeDayPage(
 @Composable
 private fun PageHeader(channel: ChannelEntity) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.mpx)) {
-        LivePlate(channel.displayLogoUrl, 84.mpx, 60.mpx)
+        LivePlate(channel.displayLogoUrl, 84.mpx, 60.mpx, addonArtwork = channel.isAddonGuideRow())
         Column(Modifier.weight(1f)) {
             Text(
                 listOfNotNull(channel.number?.toString(), ProviderTags.parse(channel.name).name).joinToString(" · "),
@@ -443,12 +446,13 @@ private fun OpenProgramme(
     val a = stageAccent
     val formatTime = rememberSystemTimeFormatter()
     val time = programmeTime(p, now)
+    val addon = channel.isAddonGuideRow()
     val actions = guideProgrammeActions(
         vm, channel, p, now,
         onWatch = onWatch, onPlayFromStart = onPlayFromStart,
         onPickEpg = {}, onEpgOffset = {}, autoMatch = false,
     )
-    val buttons = pageActions(time).map { kind ->
+    val buttons = pageActions(time, addon).map { kind ->
         when (kind) {
             PageAction.WATCH -> Triple(stringResource(R.string.content_epg_watch_channel), true, actions.onWatchChannel)
             PageAction.WATCH_FROM_START -> Triple(stringResource(R.string.content_epg_watch_start), actions.onWatchFromStart != null, { actions.onWatchFromStart?.invoke(); Unit })
@@ -461,7 +465,7 @@ private fun OpenProgramme(
             )
         }
     }
-    val checked = pageActions(time).map { (it == PageAction.REMIND && actions.reminderSet) || (it == PageAction.RECORD_SERIES && actions.seriesActive) }
+    val checked = pageActions(time, addon).map { (it == PageAction.REMIND && actions.reminderSet) || (it == PageAction.RECORD_SERIES && actions.seriesActive) }
     // Read at the moment OK is pressed: after Record the same button stops, and must not record twice.
     val latest = androidx.compose.runtime.rememberUpdatedState(buttons)
     LaunchedEffect(buttons.size) {

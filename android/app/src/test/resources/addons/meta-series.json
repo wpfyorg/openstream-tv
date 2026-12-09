@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "synth:series:one",
+    "type": "series",
+    "name": "Synthetic Series",
+    "description": "A synthetic series used only by offline tests.",
+    "releaseInfo": "2024-2025",
+    "videos": [
+      {
+        "id": "synth:series:one:1:1",
+        "title": "First Episode",
+        "season": 1,
+        "episode": 1,
+        "released": "2024-02-01T00:00:00.000Z",
+        "overview": "A synthetic episode."
+      },
+      {
+        "id": "synth:series:one:1:2",
+        "title": "Second Episode",
+        "season": 1,
+        "episode": 2
+      }
+    ]
+  }
+}
