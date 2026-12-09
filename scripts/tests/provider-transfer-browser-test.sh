@@ -8,6 +8,7 @@
 #   committed  the proxy returns the provider import and logout durability warnings
 #   drop       the proxy lets the server commit, then drops the response (outcome unknown)
 #   navigated  Settings remounts during an import; the committed warning survives
+#   retry      a new preview or file clears the previous import refusal
 #
 # Requires cargo-built target/debug/ost, node, python3, and Google Chrome. Override with OST_BIN,
 # CHROME, and KEEP=1 to keep the temporary directory for inspection.
@@ -183,7 +184,7 @@ CP=$(freeport)
 PIDS="$PIDS $!"
 wait_for "http://127.0.0.1:$CP/json/version"
 
-for MODE in success committed drop navigated; do
+for MODE in success committed drop navigated retry; do
   DST="$TMP/$MODE"
   mkdir -p "$DST"
   write_store "$DST/store_v4.toml" destination

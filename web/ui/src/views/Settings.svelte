@@ -239,6 +239,8 @@
   }
 
   async function chooseImportFile(event) {
+    if (transferBusy) return;
+    clearProviderImport();
     transferGeneration.invalidate();
     const token = transferGeneration.begin();
     transferError = "";
@@ -265,6 +267,8 @@
   }
 
   async function previewImport() {
+    if (transferBusy) return;
+    clearProviderImport();
     transferError = "";
     transferMessage = "";
     const problem = passphraseProblem(transferPassphrase);

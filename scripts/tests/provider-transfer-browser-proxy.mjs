@@ -6,10 +6,20 @@ import http from "node:http";
 const targetPort = Number(process.env.TARGET_PORT);
 const proxyPort = Number(process.env.PROXY_PORT);
 const mode = process.env.MODE || "pass";
+let importRefusalsLeft = mode === "retry" ? 2 : 0;
 
 const server = http.createServer((req, res) => {
   const isImport = req.url?.includes("/api/provider-login-transfer/import");
   const isExtrasLogout = req.method === "POST" && req.url === "/api/extras/logout";
+  if (isImport && importRefusalsLeft > 0) {
+    importRefusalsLeft--;
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(409, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify({ message: "Synthetic import refusal." }));
+    });
+    return;
+  }
   const upstream = http.request(
     {
       host: "127.0.0.1",
