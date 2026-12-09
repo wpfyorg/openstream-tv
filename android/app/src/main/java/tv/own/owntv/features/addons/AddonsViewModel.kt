@@ -822,7 +822,7 @@ internal class AddonsViewModel(
                 val previous = if (append) localCatalog else emptyList()
                 val merged = (previous + admitted).distinctBy { it.type to it.id }
                     .take(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
-                val stalled = append && items.isNotEmpty() && merged.size == previous.size
+                val stalled = append && admitted.isNotEmpty() && merged.size == previous.size
                 localCatalog = merged
                 val needsWindow = merged.size > AddonLimits.MAX_CATALOG_ITEMS
                 val window = if (needsWindow) AddonCatalogWindow(
