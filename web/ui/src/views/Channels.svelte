@@ -1,7 +1,10 @@
 <script>
   import { onMount } from "svelte";
-  import { api, invalidateChannels, loadChannels, looksLikeUnlockCode } from "../lib/api.js";
+  import { api, channelView, invalidateChannels, loadChannels, looksLikeUnlockCode } from "../lib/api.js";
   import { latestOnly } from "../lib/latest.js";
+
+  let { ordinaryJio = false } = $props();
+  let availability = $state(channelView.get());
 
   const saved = (() => {
     try {
@@ -108,18 +111,27 @@
     );
   });
 
-  onMount(async () => {
+  async function loadView() {
     const isLatest = loads.start();
+    loading = true;
+    error = "";
     try {
       const list = await loadChannels();
       if (isLatest()) channels = list;
     } catch (err) {
       if (isLatest()) error = err.message;
     } finally {
-      // An unlock refresh that started meanwhile owns the loading state.
       if (isLatest()) loading = false;
     }
-  });
+  }
+
+  function changeView(event) {
+    channelView.set(event.currentTarget.value);
+    availability = channelView.get();
+    loadView();
+  }
+
+  onMount(() => { loadView(); });
 
   // The server exposes one provider at a time; when another tab, the Android
   // app or Settings switches it, replace the cached list instead of showing
@@ -130,19 +142,7 @@
       // flight from before the switch; drop it too so only one fetch runs and
       // it cannot write the previous provider's channels.
       invalidateChannels();
-      const isLatest = loads.start();
-      loadChannels()
-        .then((list) => {
-          if (!isLatest()) return;
-          channels = list;
-          error = "";
-          loading = false;
-        })
-        .catch((err) => {
-          if (!isLatest()) return;
-          error = err.message;
-          loading = false;
-        });
+      loadView();
     };
     window.addEventListener("openstream:provider-changed", reload);
     return () => window.removeEventListener("openstream:provider-changed", reload);
@@ -173,6 +173,12 @@
 
 <section class="filters" aria-label="Filters">
   <input class="input search" type="search" placeholder="Search channels" bind:value={query} aria-label="Search channels" />
+  {#if ordinaryJio}
+    <select class="input" value={availability} onchange={changeView} aria-label="JioTV account channel list">
+      <option value="available">Available to watch</option>
+      <option value="all">All channels</option>
+    </select>
+  {/if}
   <select class="input" bind:value={category} aria-label="Category">
     <option value="">All categories</option>
     {#each categories as c}<option>{c}</option>{/each}
@@ -185,11 +191,15 @@
   <label class="toggle"><input type="checkbox" bind:checked={showUnplayable} /> Show unavailable</label>
 </section>
 
-{#if loading}
-  <p class="muted">Loading channels…</p>
-{:else if error}
-  <p class="error">Couldn't load channels: {error}</p>
-{:else}
+<div role="status">
+  {#if loading}
+    <p class="muted">{ordinaryJio && availability === "available" ? "Checking JioTV channel availability…" : "Loading channels…"}</p>
+  {/if}
+</div>
+
+{#if !loading && error}
+  <p class="error" role="alert">Couldn't load channels: {error}</p>
+{:else if !loading}
   {#if nonePlayable}
     <p class="availability-note">
       Nothing in this catalogue is currently available to play. Showing the channels so the catalogue stays visible.

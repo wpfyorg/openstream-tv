@@ -214,12 +214,18 @@ struct ActivePlansResponse {
 struct ActiveSubscriptionPlan {
     #[serde(default)]
     isactive: Option<bool>,
+    #[serde(default)]
+    subscriptionstart: Option<u64>,
+    #[serde(default)]
+    subscriptionend: Option<u64>,
     #[serde(rename = "packageDetail", default)]
     package_detail: ActiveSubscriptionPack,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct ActiveSubscriptionPack {
+    #[serde(default)]
+    channels: Vec<PlanChannel>,
     #[serde(default)]
     providers: Vec<PlanProvider>,
 }
@@ -244,7 +250,21 @@ struct PlanProvider {
     provider_name: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+struct PlanChannel {
+    #[serde(default, deserialize_with = "id_from_int_or_string")]
+    id: String,
+}
+
 impl ActivePlansResponse {
+    fn channel_ids(&self, now: u64) -> HashSet<String> {
+        self.package_info.iter().filter(|p| {
+            p.isactive != Some(false) && matches!((p.subscriptionstart,p.subscriptionend),
+                (Some(start),Some(end)) if start > 0 && start <= now && now < end && end < 10_000_000_000)
+        }).flat_map(|p| p.package_detail.channels.iter()).filter(|c| crate::availability::valid_id(&c.id))
+        .map(|c| c.id.clone()).collect()
+    }
+
     fn summary(&self) -> TvPlanSummary {
         let any_explicitly_active = self
             .package_info
@@ -472,12 +492,18 @@ fn append_hdnea(u: &str, hdnea: &str) -> String {
     format!("{u}{sep}hdnea={}", urlencoding::encode(hdnea))
 }
 
+type PlanCacheEntry = (u64, Option<std::sync::Arc<ActivePlansResponse>>, Instant);
+
 pub struct Television {
     pub creds: RwLock<Option<Credentials>>,
     pub client: reqwest::Client,
     pub device_id: String,
     channels_cache: RwLock<Option<(ChannelsResponse, Instant)>>,
-    plan_summary_cache: RwLock<Option<(TvPlanSummary, Instant)>>,
+    plan_summary_cache: RwLock<Option<PlanCacheEntry>>,
+    login_epoch: std::sync::atomic::AtomicU64,
+    plan_lock: tokio::sync::Mutex<()>,
+    plans_endpoint: Option<String>,
+    pub availability_write: std::sync::Mutex<()>,
     /// Serialises token refreshes so concurrent requests share one.
     pub refresh_lock: tokio::sync::Mutex<()>,
 }
@@ -495,6 +521,10 @@ impl Television {
             device_id,
             channels_cache: RwLock::new(None),
             plan_summary_cache: RwLock::new(None),
+            login_epoch: Default::default(),
+            plan_lock: Default::default(),
+            plans_endpoint: (!cfg!(test)).then(|| ACTIVE_PLANS_API_URL.to_owned()),
+            availability_write: Default::default(),
             refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -505,12 +535,16 @@ impl Television {
 
     pub fn set_credentials(&self, c: Credentials) {
         *self.creds.write().unwrap() = Some(c);
+        self.login_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         *self.channels_cache.write().unwrap() = None;
         *self.plan_summary_cache.write().unwrap() = None;
     }
 
     pub fn clear_credentials(&self) {
         *self.creds.write().unwrap() = None;
+        self.login_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         *self.channels_cache.write().unwrap() = None;
         *self.plan_summary_cache.write().unwrap() = None;
     }
@@ -577,33 +611,71 @@ impl Television {
         Ok(resp.json::<ChannelsResponse>().await?)
     }
 
-    /// Returns a sanitized summary of the account plans API. This proves
-    /// whether account-level plan data exists, but intentionally does not
-    /// claim that its provider/plan IDs authorize any particular linear TV
-    /// channel: no verified mapping to Channel::package_ids exists yet.
+    /// Share a bounded snapshot between status and catalogue readers. Evaluate package windows
+    /// at read time, so a cached package stops granting channels at its exact end second.
     pub async fn plan_summary(&self) -> Option<TvPlanSummary> {
-        if !self.logged_in() {
-            return None;
-        }
-        if let Some((summary, fetched_at)) = self.plan_summary_cache.read().unwrap().as_ref() {
-            if fetched_at.elapsed() < PLAN_SUMMARY_CACHE_TTL {
-                return Some(summary.clone());
-            }
-        }
-        let summary = self.plan_summary_from(ACTIVE_PLANS_API_URL).await.ok()?;
-        *self.plan_summary_cache.write().unwrap() = Some((summary.clone(), Instant::now()));
-        Some(summary)
+        Some(self.plans().await?.summary())
     }
 
-    async fn plan_summary_from(&self, url: &str) -> anyhow::Result<TvPlanSummary> {
-        let creds = self
-            .creds
+    pub async fn current_plan_channels(&self) -> HashSet<String> {
+        self.plans()
+            .await
+            .map(|p| p.channel_ids(crate::availability::now()))
+            .unwrap_or_default()
+    }
+
+    pub fn availability_scope(&self) -> String {
+        self.creds
             .read()
             .unwrap()
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("not logged in"))?;
-        let mut req = self
-            .client
+            .as_ref()
+            .map(Credentials::learned_account)
+            .unwrap_or_default()
+    }
+
+    async fn plans(&self) -> Option<std::sync::Arc<ActivePlansResponse>> {
+        let _guard = self.plan_lock.lock().await;
+        let epoch = self.login_epoch.load(std::sync::atomic::Ordering::Acquire);
+        let creds = self.creds.read().unwrap().clone()?;
+        let scope = creds.learned_account();
+        if scope.is_empty() {
+            return None;
+        }
+        if let Some((owner, plan, at)) = self.plan_summary_cache.read().unwrap().as_ref() {
+            if epoch == *owner
+                && at.elapsed()
+                    < if plan.is_some() {
+                        PLAN_SUMMARY_CACHE_TTL
+                    } else {
+                        Duration::from_secs(30)
+                    }
+            {
+                return plan.clone();
+            }
+        }
+        // Unit tests supply their endpoint explicitly; catalogue fixtures never contact Jio.
+        let plan = self
+            .plans_from(self.plans_endpoint.as_deref()?, &creds)
+            .await
+            .ok()
+            .map(std::sync::Arc::new);
+        let mut cache = self.plan_summary_cache.write().unwrap();
+        if self.login_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch {
+            return None;
+        }
+        *cache = Some((epoch, plan.clone(), Instant::now()));
+        plan
+    }
+
+    async fn plans_from(
+        &self,
+        url: &str,
+        creds: &Credentials,
+    ) -> anyhow::Result<ActivePlansResponse> {
+        let client = crate::http_client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        let mut req = client
             .get(url)
             .header(reqwest::header::USER_AGENT, "okhttp/4.12.0")
             .header(reqwest::header::ACCEPT, "application/json")
@@ -624,7 +696,7 @@ impl Television {
             .error_for_status()?
             .json::<ActivePlansResponse>()
             .await?;
-        Ok(response.summary())
+        Ok(response)
     }
 
     /// The form headers `Television::New` builds in the Go version, sent on
@@ -1070,6 +1142,7 @@ pub fn select_best_live_mpd_url(live: &LiveUrlOutput, quality: &str) -> String {
 /// `internal/handlers/handlers.go`: same `#EXTINF` attributes, same
 /// `/live/...` and `/live/mpd/...` URL shapes, same KODIPROP block for DRM
 /// channels.
+#[derive(Default)]
 pub struct PlaylistOptions<'a> {
     pub host_url: &'a str,
     pub quality: &'a str,
@@ -1077,6 +1150,7 @@ pub struct PlaylistOptions<'a> {
     pub languages: &'a str,
     pub skip_genres: &'a str,
     pub sub_filter: &'a str,
+    pub all_channels: bool,
 }
 
 pub fn generate_m3u_playlist(
@@ -1091,10 +1165,15 @@ pub fn generate_m3u_playlist(
     out.push_str(opts.host_url);
     out.push_str("/epg.xml.gz");
     let langs = parse_language_filter(opts.languages);
-    if !langs.is_empty() {
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("l", &langs.join(","))
-            .finish();
+    if !langs.is_empty() || opts.all_channels {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        if !langs.is_empty() {
+            pairs.append_pair("l", &langs.join(","));
+        }
+        if opts.all_channels {
+            pairs.append_pair("availability", "all");
+        }
+        let query = pairs.finish();
         out.push('?');
         out.push_str(&query);
     }
@@ -1483,11 +1562,64 @@ mod tests {
             ..Default::default()
         });
         let summary = tv
-            .plan_summary_from(&format!("{}/plans", server.uri()))
+            .plans_from(
+                &format!("{}/plans", server.uri()),
+                &Credentials {
+                    access_token: "redacted-access".into(),
+                    unique_id: "redacted-unique".into(),
+                    ..Default::default()
+                },
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .summary();
         assert_eq!(summary.active_plan_count, 1);
         assert_eq!(summary.provider_count, 2);
+    }
+
+    #[test]
+    fn plan_channel_grants_use_current_windows_not_price_or_service_id() {
+        let plans: ActivePlansResponse = serde_json::from_value(serde_json::json!({"PackageInfo":[
+            {"subscriptionstart": 10,"subscriptionend":20,"packageDetail":{"price":0,"channels":[{"id":"101","serviceId":"800"},{"id":102}]}},
+            {"subscriptionstart": 1,"subscriptionend":11,"isactive":false,"packageDetail":{"channels":[{"id":"300"}]}},
+            {"subscriptionstart": 20,"subscriptionend":30,"packageDetail":{"channels":[{"id":"103"}]}},
+            {"subscriptionstart": 1000000000000u64,"subscriptionend":2000000000000u64,"packageDetail":{"channels":[{"id":"999"}]}}
+        ]})).unwrap();
+        assert_eq!(
+            plans.channel_ids(10),
+            HashSet::from(["101".into(), "102".into()])
+        );
+        assert_eq!(plans.channel_ids(20), HashSet::from(["103".into()]));
+        assert!(plans.channel_ids(30).is_empty());
+    }
+
+    #[tokio::test]
+    async fn plan_snapshot_is_shared_and_discarded_on_account_change() {
+        use wiremock::{
+            matchers::{header, method},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let server = MockServer::start().await;
+        let now = crate::availability::now();
+        for (who, id) in [("fixture-a", 1), ("fixture-b", 2)] {
+            Mock::given(method("GET")).and(header("uniqueId", who))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "PackageInfo":[{"subscriptionstart":now-5,"subscriptionend":now+600,"packageDetail":{"channels":[{"id":id}]}}]
+                }))).expect(1).mount(&server).await;
+        }
+        let mut tv = Television::new(reqwest::Client::new());
+        tv.plans_endpoint = Some(format!("{}/plans", server.uri()));
+        for (who, id) in [("fixture-a", "1"), ("fixture-b", "2")] {
+            tv.set_credentials(Credentials {
+                unique_id: who.into(),
+                ..Default::default()
+            });
+            let (plan, ids) = tokio::join!(tv.plan_summary(), tv.current_plan_channels());
+            assert_eq!(plan.unwrap().active_plan_count, 1);
+            assert_eq!(ids, HashSet::from([id.into()]));
+        }
+        tv.clear_credentials();
+        assert!(tv.current_plan_channels().await.is_empty());
     }
 
     #[test]
@@ -1503,6 +1635,7 @@ mod tests {
     fn playlist_contains_extinf_and_live_url() {
         let channels = vec![channel("154", "Star Plus", 5, 1)];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://localhost:5001",
             quality: "",
             split_category: "",
@@ -1520,6 +1653,7 @@ mod tests {
     fn drm_channel_gets_mpd_and_kodiprops() {
         let channels = vec![channel("999", "DRM Ch", 5, 1)];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://h",
             quality: "",
             split_category: "",
@@ -1536,6 +1670,7 @@ mod tests {
     fn clear_dash_channel_gets_mpd_without_a_license() {
         let channels = vec![channel("fw_7", "Clear DASH", 5, 1)];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://h",
             quality: "",
             split_category: "",
@@ -1556,6 +1691,7 @@ mod tests {
             channel("2", "English Ch", 5, 6),
         ];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://h",
             quality: "",
             split_category: "",
@@ -1578,6 +1714,7 @@ mod tests {
         premium.business_type = "premium".into();
         let channels = vec![premium, channel("2", "Free Ch", 5, 1)];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://h",
             quality: "",
             split_category: "",
@@ -1594,6 +1731,7 @@ mod tests {
     fn not_playable_channels_are_skipped() {
         let channels = vec![channel("1", "A", 5, 1)];
         let opts = PlaylistOptions {
+            all_channels: false,
             host_url: "http://h",
             quality: "",
             split_category: "",

@@ -580,7 +580,8 @@ async fn channels_or_playlist(
     https: Option<axum::Extension<crate::tls::Https>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let channels = match state.effective_channels().await {
+    let all = q.get("availability").is_some_and(|v| v == "all");
+    let channels = match state.visible_channels(all).await {
         Ok(l) => l,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
@@ -617,6 +618,7 @@ async fn channels_or_playlist(
         languages: q.get("l").unwrap_or(&empty),
         skip_genres: q.get("sg").unwrap_or(&empty),
         sub_filter: q.get("sub").unwrap_or(&empty),
+        all_channels: all,
     };
     let m3u = crate::television::generate_m3u_playlist(
         &channels,

@@ -325,8 +325,14 @@ struct ApiChannel {
     playable: bool,
 }
 
-pub async fn channels(State(state): State<SharedState>) -> Response {
-    let all = match state.effective_channels().await {
+pub async fn channels(
+    State(state): State<SharedState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let all = match state
+        .visible_channels(q.get("availability").is_some_and(|v| v == "all"))
+        .await
+    {
         Ok(l) => l,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -2229,7 +2235,7 @@ mod tests {
             },
         ]);
 
-        let response = channels(State(s)).await;
+        let response = channels(State(s), Query(Default::default())).await;
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let channels = json["channels"].as_array().unwrap();

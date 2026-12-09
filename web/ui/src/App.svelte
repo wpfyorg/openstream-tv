@@ -243,9 +243,9 @@
         {#if route.name === "home"}
           <Home />
         {:else if route.name === "channels"}
-          <Channels />
+          <Channels ordinaryJio={activeProduct === "tv" && providerConnected} />
         {:else if route.name === "guide"}
-          <Guide />
+          <Guide ordinaryJio={activeProduct === "tv" && providerConnected} />
         {:else if route.name === "watch"}
           <Watch id={route.param} />
         {:else if route.name === "ott"}

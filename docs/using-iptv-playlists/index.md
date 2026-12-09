@@ -18,6 +18,12 @@ For IPTV devices on your LAN, start the server with `ost serve --host 0.0.0.0`. 
 
 **Expected result:** the app imports the channels from the playlist and, when enabled and available, matches schedule data from the XMLTV guide. Provider availability and IPTV app support affect playback and programme matching.
 
+## Choose the ordinary JioTV account view
+
+In **Channels**, select **Available to watch** or **All channels**. The browser remembers the view; Settings copies playlist and guide links for that choice. For an existing IPTV subscription, append `?availability=all` (or `&availability=all` after another parameter) to request the complete catalogue. The playlist includes a matching guide link. Without this parameter, both use Available to watch.
+
+Available combines IDs in the signed-in account's current packages with channels recently issued a live playback URL. A channel-specific playback API refusal is temporarily hidden. If there is no positive evidence, unknown channels stay visible. An empty base-package list, a premium label or a missing schedule does not establish a denial. To try an unconfirmed channel, select All. No automatic channel probes are made; JioTV still decides each playback request.
+
 ## Filter by channel language
 
 Append `?l=Hindi,Tamil` to the copied **EPG** URL to include only Hindi and Tamil channels and their schedules. Add `Unspecified` to include channels whose provider supplies no language. Language names are case-insensitive. Omit `l` for the full guide.

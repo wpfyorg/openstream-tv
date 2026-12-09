@@ -1,4 +1,5 @@
 // Small fetch wrapper for the OpenStream TV API.
+import { channelVisibility } from "./channelAvailability.js";
 import { signsOutOn401 } from "./authPolicy.js";
 
 export class ApiError extends Error {
@@ -34,13 +35,19 @@ export async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
+export const channelView = channelVisibility(() => localStorage);
 let channelsPromise = null;
+let channelsPath = "";
 
-// Channels are fetched once per page load.
+// Coalesce concurrent loads, not completed account-dependent results.
 export function loadChannels(force = false) {
-  if (force || !channelsPromise) {
-    channelsPromise = api("/api/channels").then((d) => d.channels);
-    channelsPromise.catch(() => (channelsPromise = null));
+  const path = channelView.path();
+  if (force || !channelsPromise || channelsPath !== path) {
+    channelsPath = path;
+    const pending = api(path).then((d) => d.channels).finally(() => {
+      if (channelsPromise === pending) channelsPromise = null;
+    });
+    channelsPromise = pending;
   }
   return channelsPromise;
 }

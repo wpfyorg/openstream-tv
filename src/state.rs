@@ -452,8 +452,44 @@ impl AppState {
 
     /// The one catalogue exposed to UI, playlists and channel lookups.
     /// Local custom channels remain available regardless of provider mode.
-    pub async fn effective_channels(&self) -> anyhow::Result<Vec<crate::television::Channel>> {
+    pub async fn account_view(&self, all: bool) -> crate::availability::Visibility {
+        let mut view = crate::availability::Visibility::default();
+        if !all && self.active_product() == ActiveProduct::Tv {
+            let scope = self.tv.availability_scope();
+            if !scope.is_empty() {
+                view.listed = self.tv.current_plan_channels().await;
+                crate::availability::Evidence::apply(
+                    &self.store,
+                    &scope,
+                    crate::availability::now(),
+                    &mut view,
+                );
+            }
+        }
+        view
+    }
+
+    pub async fn visible_upstream_channels(
+        &self,
+        all: bool,
+    ) -> anyhow::Result<Vec<crate::television::Channel>> {
+        let epoch = self.context_epoch();
+        let ordinary = self.active_product() == ActiveProduct::Tv;
+        let scope = self.tv.availability_scope();
         let mut channels = self.effective_upstream_channels().await?;
+        self.account_view(all).await.retain(&mut channels);
+        anyhow::ensure!(
+            epoch == self.context_epoch() && (!ordinary || scope == self.tv.availability_scope()),
+            "active catalogue changed; retry"
+        );
+        Ok(channels)
+    }
+
+    pub async fn visible_channels(
+        &self,
+        all: bool,
+    ) -> anyhow::Result<Vec<crate::television::Channel>> {
+        let mut channels = self.visible_upstream_channels(all).await?;
         channels.extend(self.custom_channels.all());
         Ok(channels)
     }
@@ -1087,7 +1123,7 @@ mod tests {
             )));
         assert_eq!(s.active_product(), ActiveProduct::TataPlay);
 
-        let channels = s.effective_channels().await.unwrap();
+        let channels = s.visible_channels(false).await.unwrap();
         assert_eq!(channels.len(), 1);
         let id = &channels[0].id;
         assert!(s.is_playable(id));

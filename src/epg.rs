@@ -692,6 +692,8 @@ fn filter_xmltv_gzip(
 pub struct EpgQuery {
     #[serde(default)]
     l: String,
+    #[serde(default)]
+    availability: String,
 }
 
 fn epg_not_ready() -> Response {
@@ -708,18 +710,9 @@ pub async fn epg_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<EpgQuery>,
 ) -> Response {
-    let permit = if parse_language_filter(&query.l).is_empty() {
-        None
-    } else {
-        Some(
-            FILTER_JOBS
-                .acquire()
-                .await
-                .expect("EPG filter semaphore is never closed"),
-        )
-    };
+    let all = query.availability == "all";
 
-    let (mut file, fingerprint, epoch) = {
+    let (fingerprint, epoch) = {
         let _guard = state.epg_state.context_guard();
         let Some(fingerprint) = state.epg_state.current_fingerprint() else {
             return (
@@ -728,20 +721,46 @@ pub async fn epg_handler(
             )
                 .into_response();
         };
+        if !cache_matches(&cache_path(&state), &fingerprint) {
+            return epg_not_ready();
+        }
+        (fingerprint, state.context_epoch())
+    };
+
+    let view = state.account_view(all).await;
+    let need_filter = !view.listed.is_empty()
+        || !view.refused.is_empty()
+        || !parse_language_filter(&query.l).is_empty();
+    // Only open the guide after acquiring the filter slot. Requests queued behind
+    // the semaphore must not each hold a file descriptor.
+    let permit = if need_filter {
+        Some(
+            FILTER_JOBS
+                .acquire()
+                .await
+                .expect("EPG filter semaphore is never closed"),
+        )
+    } else {
+        None
+    };
+    let mut file = {
+        let _guard = state.epg_state.context_guard();
         let path = cache_path(&state);
-        if !cache_matches(&path, &fingerprint) {
+        if state.context_epoch() != epoch
+            || !state.epg_state.matches_context(&fingerprint)
+            || !cache_matches(&path, &fingerprint)
+        {
             return epg_not_ready();
         }
         let Ok(file) = File::open(path) else {
             return epg_not_ready();
         };
-        (file, fingerprint, state.context_epoch())
+        file
     };
-
     let bytes = if let Some(permit) = permit {
         // The playlist reads this catalogue too. Language changes can take
         // effect while the cached schedule still covers the same channels.
-        let Ok(Ok(channels)) = tokio::time::timeout(
+        let Ok(Ok(mut channels)) = tokio::time::timeout(
             crate::http_client::METADATA_TIMEOUT,
             state.effective_upstream_channels(),
         )
@@ -749,6 +768,7 @@ pub async fn epg_handler(
         else {
             return epg_not_ready();
         };
+        view.retain(&mut channels);
         match tokio::task::spawn_blocking(move || {
             let _permit = permit;
             filter_xmltv_gzip(file, &channels, &query.l)
@@ -1392,7 +1412,7 @@ mod tests {
     }
 
     async fn channel_ids(state: Arc<AppState>) -> Vec<String> {
-        let response = crate::api::channels(State(state)).await;
+        let response = crate::api::channels(State(state), Query(Default::default())).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -1672,6 +1692,35 @@ mod tests {
         assert_eq!(previous_language, format!("{XMLTV_HEADER}<tv></tv>"));
 
         assert_eq!(response_bytes(route("").await.unwrap()).await, bytes);
+
+        // The same derived evidence drives the API, playlist and both XMLTV row types.
+        crate::availability::Evidence::record(
+            &state.store,
+            &state.tv.availability_scope(),
+            "2",
+            true,
+            crate::availability::now(),
+        );
+        assert_eq!(channel_ids(state.clone()).await, vec!["2"]);
+        assert!(
+            state.channel_allowed("3").await,
+            "All channels must still be tunable"
+        );
+        for (query, all) in [("", false), ("availability=all", true)] {
+            let playlist = get(format!("/k/{key}/channels?type=m3u&{query}"))
+                .await
+                .unwrap();
+            let m3u = String::from_utf8(response_bytes(playlist).await).unwrap();
+            assert!(m3u.contains(r#"tvg-id="2""#));
+            assert_eq!(m3u.contains(r#"tvg-id="3""#), all);
+            assert_eq!(
+                m3u.lines().next().unwrap().contains("availability=all"),
+                all
+            );
+            let xml = guide_xml(route(&format!("?{query}")).await.unwrap()).await;
+            assert!(xml.contains(r#"<channel id="2""#));
+            assert_eq!(xml.contains(r#"<programme channel="3""#), all);
+        }
         state.invalidate_context();
         assert_eq!(
             route("?l=Hindi").await.unwrap().status(),

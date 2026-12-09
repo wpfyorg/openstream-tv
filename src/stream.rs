@@ -365,7 +365,40 @@ pub(crate) async fn fetch_live(
         return state.extras.live(&content_id, &state.store).await;
     }
     crate::token_refresh::ensure_fresh(state).await;
-    state.tv.live(channel_id).await
+    let epoch = state.context_epoch();
+    let scope = state.tv.availability_scope();
+    let result = state.tv.live(channel_id).await;
+    if !scope.is_empty() && state.context_epoch() == epoch && state.tv.availability_scope() == scope
+    {
+        let evidence = match &result {
+            Ok(r) if r.code == 403 => Some(false),
+            Ok(r)
+                if matches!(r.code, 0 | 200)
+                    && (!television::select_best_live_hls_url(r, "auto").is_empty()
+                        || television::has_dash(r)) =>
+            {
+                Some(true)
+            }
+            Err(e)
+                if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
+                    == Some(reqwest::StatusCode::FORBIDDEN) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        if let Some(issued) = evidence {
+            let _guard = state.tv.availability_write.lock().unwrap();
+            crate::availability::Evidence::record(
+                &state.store,
+                &scope,
+                channel_id,
+                issued,
+                crate::availability::now(),
+            );
+        }
+    }
+    result
 }
 
 /// The recovery-path refetch used by `render_m3u8_handler`/
@@ -1702,7 +1735,10 @@ async fn build_render_key_request(
     if let Some(t) = hdnea {
         req = req.header(header::COOKIE, format!("__hdnea__={t}"));
     }
-    if let Some(content_id) = state.extras.route(channel_id, state.tv.logged_in(), is_custom) {
+    if let Some(content_id) = state
+        .extras
+        .route(channel_id, state.tv.logged_in(), is_custom)
+    {
         for (k, v) in state.extras.key_headers(&content_id) {
             req = req.header(k, v);
         }
@@ -1761,16 +1797,11 @@ pub async fn render_key_handler(
     }
     let is_custom = state.custom_channels.contains(&channel_id);
 
-    let mut resp = build_render_key_request(
-        &state,
-        &decoded,
-        hdnea.as_deref(),
-        &channel_id,
-        is_custom,
-    )
-    .await
-    .send()
-    .await;
+    let mut resp =
+        build_render_key_request(&state, &decoded, hdnea.as_deref(), &channel_id, is_custom)
+            .await
+            .send()
+            .await;
     let upstream_403 = matches!(&resp, Ok(r) if matches!(r.status().as_u16(), 401 | 403));
     if upstream_403
         && provider_media_headers(&state, &channel_id).await.is_none()

@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { loadChannels } from "../lib/api.js";
+  import { channelView, loadChannels } from "../lib/api.js";
   import { invalidateGuides, loadGuides } from "../lib/epg.js";
   import {
     channelLanguage,
@@ -12,6 +12,8 @@
     UNSPECIFIED,
   } from "../lib/guide.js";
   import Icon from "../lib/Icon.svelte";
+
+  let { ordinaryJio = false } = $props();
 
   // Rows render in pages and guides are fetched per row, only once the row is
   // near the viewport. 248 channels must never mean 248 EPG requests on load.
@@ -197,17 +199,21 @@
   {/if}
 </div>
 
-{#if loading}
-  <p class="muted">Loading guide…</p>
-{:else if error}
+<div role="status">
+  {#if loading}
+    <p class="muted">{ordinaryJio && channelView.get() === "available" ? "Preparing the guide for your JioTV channel list…" : "Loading guide…"}</p>
+  {/if}
+</div>
+
+{#if !loading && error}
   <p class="error" role="alert">Couldn't load the guide: {error}</p>
-{:else if !playable.length}
+{:else if !loading && !playable.length}
   <div class="empty">
     <p class="muted">No playable channels for the active provider. Check <a href="#/settings">Settings</a>.</p>
   </div>
-{:else if !shown.length}
+{:else if !loading && !shown.length}
   <p class="muted">No channels in the selected languages.</p>
-{:else}
+{:else if !loading}
   <ul class="rows">
     {#each windowed as c (c.id)}
       {@const program = programAt(guides[c.id]?.guide, now)}
