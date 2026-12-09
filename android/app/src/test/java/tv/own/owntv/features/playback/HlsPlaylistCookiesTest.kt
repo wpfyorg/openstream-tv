@@ -44,6 +44,7 @@ class HlsPlaylistCookiesTest {
             }.build()
 
         fun invalidate() = cookies.invalidate()
+        fun logical(requested: okhttp3.HttpUrl, wire: okhttp3.HttpUrl) = cookies.logicalHttpUrlFor(requested, wire)
 
         fun load(url: String): Pair<Int, String?> = client.newCall(Request.Builder().url(url).build()).execute().use {
             it.code to it.header("Location")
@@ -63,6 +64,17 @@ class HlsPlaylistCookiesTest {
         val url = f.requests[1].url
         assertEquals("/live/variant.m3u8", url.encodedPath)
         assertEquals("quality=high&keep=yes", url.encodedQuery)
+    }
+
+    @Test
+    fun `a verified replacement preserves the logical playlist query for Media3 parsing`() {
+        val f = Fixture { _, attempt -> if (attempt == 1) Reply(403, rotation) else Reply() }
+        f.load(selected)
+        val wire = f.requests.last().url
+        assertEquals("quality=high&keep=yes", wire.encodedQuery)
+        assertEquals(selected.toHttpUrl(), f.logical(selected.toHttpUrl(), wire))
+        assertNull(f.logical(wire, wire))
+        assertNull(f.logical(selected.replace("=original", "=other").toHttpUrl(), wire))
     }
 
     @Test

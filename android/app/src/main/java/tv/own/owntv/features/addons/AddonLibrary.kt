@@ -2,6 +2,8 @@ package tv.own.owntv.features.addons
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,6 +23,8 @@ internal class AddonLibrary(
 
     private val mutex = Mutex()
     private var entries: MutableList<AddonEntry>? = null
+    private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes = _changes.asSharedFlow()
 
     suspend fun load(): List<AddonEntry> = withContext(io) {
         mutex.withLock {
@@ -74,6 +78,7 @@ internal class AddonLibrary(
             }
             persistLocked(updated)
             entries = updated
+            _changes.tryEmit(Unit)
             updated.first { it.manifest.id == manifest.id || it.url == entry.url }
         }
     }
@@ -95,6 +100,7 @@ internal class AddonLibrary(
             val updated = list.toMutableList().also { it[index] = it[index].copy(manifest = manifest) }
             persistLocked(updated)
             entries = updated
+            _changes.tryEmit(Unit)
             updated[index]
         }
     }
@@ -107,6 +113,7 @@ internal class AddonLibrary(
             val updated = list.filterIndexed { i, _ -> i != index }.toMutableList()
             persistLocked(updated)
             entries = updated
+            _changes.tryEmit(Unit)
         }
     }
 

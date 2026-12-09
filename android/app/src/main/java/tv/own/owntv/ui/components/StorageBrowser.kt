@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.tv.material3.Text
 import tv.own.owntv.R
@@ -57,6 +59,15 @@ private fun canonicalPath(file: File): String =
 private fun withinRoot(path: String, root: String): Boolean {
     val prefix = root.trimEnd(File.separatorChar) + File.separator
     return path == root || path.startsWith(prefix)
+}
+
+/** Fail closed when a caller explicitly limits the browser to supplied roots. */
+internal fun isWithinStorageRoots(file: File, roots: List<File>): Boolean {
+    val path = runCatching { file.canonicalPath }.getOrNull() ?: return false
+    return roots.any { root ->
+        val rootPath = runCatching { root.canonicalPath }.getOrNull() ?: return@any false
+        withinRoot(path, rootPath)
+    }
 }
 
 /**
@@ -151,11 +162,26 @@ private fun StorageBrowserContent(
     var hasAccess by remember { mutableStateOf(StorageAccess.hasStorageAccess(context)) }
     var refresh by remember { mutableIntStateOf(0) }
     val firstFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    fun runIfInScope(file: File, action: () -> Unit) {
+        if (rootsOverride == null) {
+            action()
+        } else {
+            scope.launch {
+                if (withContext(Dispatchers.IO) { isWithinStorageRoots(file, rootFiles) }) action()
+            }
+        }
+    }
 
     fun goBack(dir: File) {
-        current = when (val target = storageBackTarget(dir, rootFiles)) {
-            StorageBackTarget.Roots -> null
-            is StorageBackTarget.Parent -> target.directory
+        scope.launch {
+            val target = withContext(Dispatchers.IO) { storageBackTarget(dir, rootFiles) }
+            if (current != dir) return@launch
+            current = when (target) {
+                StorageBackTarget.Roots -> null
+                is StorageBackTarget.Parent -> target.directory
+            }
         }
     }
 
@@ -203,10 +229,12 @@ private fun StorageBrowserContent(
                 value = Listing.EMPTY
                 value = withContext(Dispatchers.IO) {
                     val children = runCatching { dir?.listFiles()?.toList() }.getOrNull().orEmpty()
+                    val restricted = rootsOverride != null
+                    val inScope = { file: File -> !restricted || isWithinStorageRoots(file, rootFiles) }
                     Listing(
-                        folders = children.filter { it.isDirectory }.sortedBy { it.name.lowercase() },
+                        folders = children.filter { it.isDirectory && inScope(it) }.sortedBy { it.name.lowercase() },
                         files = if (mode == BrowseMode.FILE) {
-                            children.filter { it.isFile && (fileExtensions == null || it.extension.lowercase() in fileExtensions) }
+                            children.filter { it.isFile && inScope(it) && (fileExtensions == null || it.extension.lowercase() in fileExtensions) }
                                 .sortedBy { it.name.lowercase() }
                         } else emptyList(),
                     )
@@ -214,6 +242,9 @@ private fun StorageBrowserContent(
             }
             val folders = listing.folders
             val files = listing.files
+            val backTarget by produceState<StorageBackTarget>(StorageBackTarget.Roots, dir, rootFiles) {
+                value = withContext(Dispatchers.IO) { dir?.let { storageBackTarget(it, rootFiles) } ?: StorageBackTarget.Roots }
+            }
 
             // Above the list, not below it. Below, the only way down to it was through every folder
             // in the listing — about thirty presses in a full directory, for the one action the user
@@ -221,7 +252,7 @@ private fun StorageBrowserContent(
             // matter how long the listing is, and the list still opens focused so navigating first
             // costs nothing.
             if (mode == BrowseMode.FOLDER && current != null) {
-                tv.own.owntv.ui.stage.StageButton(stringResource(R.string.setup_use_folder), onClick = { current?.let(onPick) }, icon = OwnTVIcon.CHECK, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.fillMaxWidth().padding(bottom = 10.mpx))
+                tv.own.owntv.ui.stage.StageButton(stringResource(R.string.setup_use_folder), onClick = { current?.let { runIfInScope(it) { onPick(it) } } }, icon = OwnTVIcon.CHECK, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.fillMaxWidth().padding(bottom = 10.mpx))
             }
 
             // Cap the list to the screen (minus dialog chrome) so the footer buttons stay reachable.
@@ -236,7 +267,9 @@ private fun StorageBrowserContent(
                     }
                     itemsIndexed(roots) { i, root ->
                         val m = if (i == 0 && (hasAccess || !allowAccessSettings)) Modifier.focusRequester(firstFocus) else Modifier
-                        BrowserRow(OwnTVIcon.DOWNLOADS, root.displayLabel(), m) { current = root.file }
+                        BrowserRow(OwnTVIcon.DOWNLOADS, root.displayLabel(), m) {
+                            runIfInScope(root.file) { current = root.file }
+                        }
                     }
                     if (roots.isEmpty() && !allowAccessSettings && emptyMessage != null) {
                         item {
@@ -249,10 +282,18 @@ private fun StorageBrowserContent(
                         }
                     }
                 } else {
-                    val atRoot = storageBackTarget(dir, rootFiles) is StorageBackTarget.Roots
+                    val atRoot = backTarget is StorageBackTarget.Roots
                     item { BrowserRow(OwnTVIcon.BACK, stringResource(if (atRoot) R.string.common_back else R.string.setup_from_current_folder), Modifier.focusRequester(firstFocus)) { goBack(dir) } }
-                    itemsIndexed(folders) { _, f -> BrowserRow(OwnTVIcon.DOWNLOADS, f.name) { current = f } }
-                    itemsIndexed(files) { _, f -> BrowserRow(OwnTVIcon.PLAYLIST, f.name) { onPick(f) } }
+                    itemsIndexed(folders) { _, f ->
+                        BrowserRow(OwnTVIcon.DOWNLOADS, f.name) {
+                            runIfInScope(f) { current = f }
+                        }
+                    }
+                    itemsIndexed(files) { _, f ->
+                        BrowserRow(OwnTVIcon.PLAYLIST, f.name) {
+                            runIfInScope(f) { onPick(f) }
+                        }
+                    }
                 }
             }
 

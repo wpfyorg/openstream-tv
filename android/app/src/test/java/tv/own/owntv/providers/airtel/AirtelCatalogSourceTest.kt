@@ -2,6 +2,7 @@ package tv.own.owntv.providers.airtel
 
 import java.io.IOException
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -160,20 +161,28 @@ class AirtelCatalogSourceTest {
         assertEquals(1_700_003_600_000L, programmes[1].startMillis)
         assertNull(programmes[1].description)
 
-        val request = provider.requests.single()
-        assertEquals("/app/v3/content/epg", request.url.encodedPath)
-        // Airtel's guide day is an India calendar day: IST midnight to the next IST midnight,
-        // matching the Rust `web_epg` window and the other India sources. Computed for the day, not
-        // from the device's zone, so a device outside IST still requests the same window.
-        assertEquals(
-            day.atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli().toString(),
-            request.url.queryParameter("startTime"),
-        )
-        assertEquals(
-            day.plusDays(1).atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli().toString(),
-            request.url.queryParameter("endTime"),
-        )
-        assertEquals("MOBILITY", request.url.queryParameter("appId"))
+        val windows = airtelGuideWindows(day, ZoneId.systemDefault())
+        assertEquals(windows.size, provider.requests.size)
+        provider.requests.zip(windows).forEach { (request, window) ->
+            assertEquals("/app/v3/content/epg", request.url.encodedPath)
+            assertEquals(window.first.toString(), request.url.queryParameter("startTime"))
+            assertEquals(window.second.toString(), request.url.queryParameter("endTime"))
+            assertEquals("MOBILITY", request.url.queryParameter("appId"))
+        }
+    }
+
+    @Test
+    fun `device-local guide date spans every overlapping IST window`() {
+        val day = LocalDate.of(2026, 12, 4)
+        val zone = ZoneId.of("America/Los_Angeles")
+        val windows = airtelGuideWindows(day, zone)
+        assertEquals(2, windows.size)
+        val localStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val localEnd = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals(localStart, windows.first().first)
+        assertEquals(localEnd, windows.last().second)
+        assertEquals(airtelGuideDayStartMillis(day.plusDays(1)), windows.first().second)
+        assertEquals(airtelGuideDayStartMillis(day.plusDays(1)), windows.last().first)
     }
 
     @Test

@@ -414,6 +414,7 @@ fun EpgScreen(
     // A source switch closes provider-only overlays: they must not keep acting on a channel from
     // the source that is no longer on screen. Entering the add-ons also drops a provider search.
     LaunchedEffect(state.addonScope) {
+        selected = null
         menuFor = null
         detailsFor = null
         channelMenuFor = null
@@ -927,7 +928,7 @@ fun EpgScreen(
             onDismiss = { matchingChannel = null },
         )
     }
-    if (review.isNotEmpty()) {
+    if (!state.addonScope && review.isNotEmpty()) {
         val includeLogos by vm.includeGuideLogos.collectAsStateWithLifecycle()
         val settingsVm: tv.own.owntv.features.settings.SettingsViewModel = koinViewModel()
         val chNavEnabled by settingsVm.chNavEnabled.collectAsStateWithLifecycle()

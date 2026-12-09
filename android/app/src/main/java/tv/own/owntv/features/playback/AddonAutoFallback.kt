@@ -19,7 +19,8 @@ internal class AddonAutoFallback(
     private val resolveNext: suspend () -> AddonStream?,
     private val automatic: Boolean,
 ) {
-    private val seen = HashSet<String>()
+    private data class RequestIdentity(val url: String, val userAgent: String?, val referer: String?)
+    private val seen = HashSet<RequestIdentity>()
     private var attempts = 0
 
     suspend fun first(): AddonStream? = next()
@@ -33,8 +34,13 @@ internal class AddonAutoFallback(
         while (attempts < MAX_ATTEMPTS) {
             val candidate = resolveNext() ?: return null
             attempts++
-            val url = candidate.url?.toString() ?: continue
-            if (candidate.playable && seen.add(url)) return candidate
+            val url = candidate.url ?: continue
+            val identity = RequestIdentity(
+                url = url.toString(),
+                userAgent = candidate.mediaHeaders.userAgent,
+                referer = candidate.mediaHeaders.referer?.toString(),
+            )
+            if (candidate.playable && seen.add(identity)) return candidate
         }
         return null
     }

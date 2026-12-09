@@ -541,13 +541,35 @@ async fn decrypt_in_background(
     run_kdf(move || decrypt_document(&file, &passphrase)).await
 }
 
-fn provider_is_signed_in(state: &AppState, provider: TransferProvider) -> bool {
+fn credential_keys(provider: TransferProvider) -> &'static [&'static str] {
     match provider {
-        TransferProvider::JioTv => crate::login::load(&state.store).is_some(),
-        TransferProvider::JioTvPlus => {
-            crate::extras::Credentials::load_read_only(&state.store).is_some()
-        }
+        TransferProvider::JioTv => &[
+            "ssoToken",
+            "crm",
+            "uniqueId",
+            "accessToken",
+            "refreshToken",
+            "jiotv_credentials",
+        ],
+        TransferProvider::JioTvPlus => &[
+            crate::extras::STORE_KEY_CREDENTIALS,
+            crate::extras::STORE_KEY_CREDENTIALS_OLD,
+        ],
     }
+}
+
+/// A partial or legacy record can occupy the slot without being a usable login.
+pub(crate) fn provider_has_saved_login(state: &AppState, provider: TransferProvider) -> bool {
+    state
+        .store
+        .get_many(credential_keys(provider))
+        .into_iter()
+        .flatten()
+        .any(|value| !value.is_empty())
+}
+
+pub(crate) fn export_available(state: &AppState, provider: TransferProvider, now: u64) -> bool {
+    build_export_document(state, &BTreeSet::from([provider]), now).is_ok()
 }
 
 fn preview_body(state: &AppState, document: &TransferDocument, now: u64) -> serde_json::Value {
@@ -556,7 +578,7 @@ fn preview_body(state: &AppState, document: &TransferDocument, now: u64) -> serd
         .iter()
         .map(|session| {
             let expired = session.is_expired_at(now);
-            let replaces_existing = provider_is_signed_in(state, session.provider);
+            let replaces_existing = provider_has_saved_login(state, session.provider);
             let provider_disabled =
                 session.provider == TransferProvider::JioTvPlus && !state.extras.enabled();
             json!({
@@ -649,12 +671,21 @@ pub(crate) fn apply_document(
     document: &TransferDocument,
     selected: &BTreeSet<TransferProvider>,
 ) -> Result<Vec<TransferProvider>, TransferError> {
+    apply_document_with_clock(state, document, selected, now_epoch_millis_checked)
+}
+
+fn apply_document_with_clock(
+    state: &Arc<AppState>,
+    document: &TransferDocument,
+    selected: &BTreeSet<TransferProvider>,
+    clock: impl Fn() -> Result<u64, TransferError>,
+) -> Result<Vec<TransferProvider>, TransferError> {
     if selected.is_empty() {
         return Err(TransferError::NoSessions);
     }
     // Imports are serialized with each other and with normal login/logout/refresh by the
     // provider lock the handler holds. The caller must hold it.
-    let now = now_epoch_millis_checked()?;
+    let now = clock()?;
     let active_before = state.active_product();
     let mut pairs: Zeroizing<Vec<(String, String)>> = Zeroizing::new(Vec::new());
     let mut absent_keys: Vec<&str> = Vec::new();
@@ -670,7 +701,7 @@ pub(crate) fn apply_document(
             return Err(TransferError::ExpiredSession);
         }
         session.validate_complete()?;
-        if provider_is_signed_in(state, *provider) {
+        if provider_has_saved_login(state, *provider) {
             return Err(TransferError::ExistingSession);
         }
         if *provider == TransferProvider::JioTvPlus && !state.extras.enabled() {
@@ -682,9 +713,9 @@ pub(crate) fn apply_document(
         let session = document
             .session(*provider)
             .ok_or(TransferError::InvalidSession)?;
+        absent_keys.extend_from_slice(credential_keys(*provider));
         match provider {
             TransferProvider::JioTv => {
-                absent_keys.extend(["ssoToken", "crm", "uniqueId", "accessToken", "refreshToken"]);
                 pairs.extend([
                     (
                         "ssoToken".to_string(),
@@ -716,7 +747,6 @@ pub(crate) fn apply_document(
                 ]);
             }
             TransferProvider::JioTvPlus => {
-                absent_keys.push(crate::extras::STORE_KEY_CREDENTIALS);
                 let credentials = crate::extras::Credentials {
                     number: session.value("number").unwrap_or_default().to_string(),
                     sso_token: session.value("ssoToken").unwrap_or_default().to_string(),
@@ -746,28 +776,28 @@ pub(crate) fn apply_document(
         .collect();
     // The absence check, expiry recheck and write are one store transaction: a non-transfer login
     // or refresh that landed after the preview makes this a conflict instead of being overwritten.
+    let mut clock_failure = None;
     let write = state
         .store
-        .set_many_if_absent_while(
-            &absent_keys,
-            &pair_refs,
-            || match now_epoch_millis_checked() {
-                Ok(now) => selected.iter().all(|provider| {
-                    document
-                        .session(*provider)
-                        .map(|session| !session.is_expired_at(now))
-                        .unwrap_or(false)
-                }),
-                Err(_) => false,
-            },
-        );
+        .set_many_if_absent_while(&absent_keys, &pair_refs, || match clock() {
+            Ok(now) => selected.iter().all(|provider| {
+                document
+                    .session(*provider)
+                    .map(|session| !session.is_expired_at(now))
+                    .unwrap_or(false)
+            }),
+            Err(error) => {
+                clock_failure = Some(error);
+                false
+            }
+        });
     match write {
         Ok(crate::store::ConditionalWrite::Written) => {}
         Ok(crate::store::ConditionalWrite::Conflict) => {
             return Err(TransferError::ExistingSession);
         }
         Ok(crate::store::ConditionalWrite::ConditionFailed) => {
-            return Err(TransferError::ExpiredSession);
+            return Err(clock_failure.unwrap_or(TransferError::ExpiredSession));
         }
         Err(error) if error.committed() => {
             // The rename already published the new snapshot; adopt it before reporting that only
@@ -1469,9 +1499,12 @@ mod tests {
         incomplete.refresh_token.clear();
         crate::login::save(&state.store, &incomplete, crate::login::TOUCH_ALL).unwrap();
 
-        assert!(!crate::login_transfer::jiotv_credentials_complete(
-            &incomplete
+        assert!(!export_available(
+            &state,
+            TransferProvider::JioTv,
+            now_epoch_millis()
         ));
+        assert!(provider_has_saved_login(&state, TransferProvider::JioTv));
         let error = build_export_document(
             &state,
             &BTreeSet::from([TransferProvider::JioTv]),
@@ -1479,6 +1512,64 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, TransferError::NonPortableSession));
+    }
+
+    #[test]
+    fn preview_and_import_both_refuse_a_partially_occupied_slot() {
+        let state = test_state(true);
+        let now = now_epoch_millis();
+        let document = TransferDocument::new(
+            now / 1000,
+            vec![jiotv_transfer_session(&jiotv_credentials(), now).unwrap()],
+        )
+        .unwrap();
+        state
+            .store
+            .set("refreshToken", "existing-test-value")
+            .unwrap();
+        assert_eq!(
+            preview_body(&state, &document, now)["sessions"][0]["replacesExisting"],
+            true
+        );
+        let result = apply_document(
+            &state,
+            &document,
+            &BTreeSet::from([TransferProvider::JioTv]),
+        );
+        assert!(matches!(result, Err(TransferError::ExistingSession)));
+        assert_eq!(
+            state.store.get_opt("refreshToken").as_deref(),
+            Some("existing-test-value")
+        );
+    }
+
+    #[test]
+    fn clock_failure_inside_import_does_not_report_expiry_or_write() {
+        let state = test_state(true);
+        let now = now_epoch_millis();
+        let document = TransferDocument::new(
+            now / 1000,
+            vec![jiotv_transfer_session(&jiotv_credentials(), now).unwrap()],
+        )
+        .unwrap();
+        let calls = std::cell::Cell::new(0);
+        let result = apply_document_with_clock(
+            &state,
+            &document,
+            &BTreeSet::from([TransferProvider::JioTv]),
+            || {
+                let count = calls.get();
+                calls.set(count + 1);
+                if count == 0 {
+                    Ok(now)
+                } else {
+                    Err(TransferError::Clock)
+                }
+            },
+        );
+        assert_eq!(calls.get(), 2);
+        assert!(matches!(result, Err(TransferError::Clock)));
+        assert!(!provider_has_saved_login(&state, TransferProvider::JioTv));
     }
 
     #[test]
@@ -1498,7 +1589,10 @@ mod tests {
             .is_none());
 
         // Discovery, preview/import conflict detection and export see the legacy record read-only.
-        assert!(provider_is_signed_in(&state, TransferProvider::JioTvPlus));
+        assert!(provider_has_saved_login(
+            &state,
+            TransferProvider::JioTvPlus
+        ));
         let document = build_export_document(
             &state,
             &BTreeSet::from([TransferProvider::JioTvPlus]),
@@ -1523,7 +1617,10 @@ mod tests {
             ])
             .unwrap();
         assert!(crate::extras::Credentials::load_read_only(&state.store).is_none());
-        assert!(!provider_is_signed_in(&state, TransferProvider::JioTvPlus));
+        assert!(!provider_has_saved_login(
+            &state,
+            TransferProvider::JioTvPlus
+        ));
     }
 
     #[test]

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -419,6 +420,7 @@ class LiveViewModel internal constructor(
     internal val addonFilters = _addonFilters.asStateFlow()
     private var addonProfileForFilters: Long? = null
     private var addonActivation: Job? = null
+    private var preserveAddonPlaybackOnInvalidation = false
 
     private fun loadAddonFilters(profile: Long?) {
         if (addonProfileForFilters == profile) return
@@ -477,7 +479,8 @@ class LiveViewModel internal constructor(
             if (addonPlaylist.value == null) return
             addonPlaylist.value = null
             invalidateAddonGuide()
-            stopNativeTune()
+            if (!preserveAddonPlaybackOnInvalidation) stopNativeTune()
+            preserveAddonPlaybackOnInvalidation = false
             stopPreview()
             // Back on the provider profile's rail: the remembered scope goes through the same
             // folder/topic invariant as a pick, so a folder remembered under a topic cannot restore
@@ -3108,6 +3111,20 @@ class LiveViewModel internal constructor(
             sourceSelection.addonProfileId.collect { profile -> applyAddonSelection(profile) }
         }
         viewModelScope.launch {
+            addonPlaylists.libraryChanges.collect {
+                val selected = sourceSelection.addonProfileId.value ?: return@collect
+                val current = addonPlaylist.value ?: return@collect
+                if (current.snapshot.profileId != selected || !addonPlaylists.isCurrent(current.snapshot)) {
+                    // Revalidate the shared authority against the installed library. A stale cache
+                    // is not projected under the old add-on label; closing it must not interrupt a
+                    // valid stream that was already tuned from the prior projection.
+                    preserveAddonPlaybackOnInvalidation = true
+                    sourceSelection.refreshAddonAvailability()
+                    if (sourceSelection.addonProfileId.value != null) preserveAddonPlaybackOnInvalidation = false
+                }
+            }
+        }
+        viewModelScope.launch {
             ctx.map { it.profileId }.distinctUntilChanged().flatMapLatest { id ->
                 if (id < 0) flowOf(null) else profileDao.observeById(id)
             }.collect { profile ->
@@ -3117,23 +3134,27 @@ class LiveViewModel internal constructor(
                 sourceSelection.refreshAddonAvailability()
             }
         }
+        // Reconcile the newest playlist and channel-data release as one pair. collectLatest
+        // cancels an obsolete projection; identity/revision checks after the suspend read prevent
+        // a stale completion from publishing after either input or the selected profile changes.
         viewModelScope.launch {
-            addonPlaylists.published.filterNotNull().collect { fresh ->
-                if (addonPlaylists.activeAdultProfileId() != fresh.profileId) return@collect
-                sourceSelection.refreshAddonAvailability()
-                val current = addonPlaylist.value ?: return@collect
-                if (current.snapshot.profileId != fresh.profileId || current.snapshot.updatedAtMs >= fresh.updatedAtMs) return@collect
-                val updated = addonPlaylists.project(fresh) ?: return@collect
-                if (addonPlaylist.value === current) publishAddonProjection(updated)
-            }
-        }
-        viewModelScope.launch {
-            addonPlaylists.channelData.data.collect { data ->
-                val current = addonPlaylist.value ?: return@collect
-                if (current.dataRelease == data.release) return@collect
-                val updated = addonPlaylists.project(current.snapshot) ?: return@collect
-                if (addonPlaylist.value === current) publishAddonProjection(updated)
-            }
+            combine(addonPlaylists.published, addonPlaylists.channelData.data) { snapshot, data -> snapshot to data }
+                .collectLatest { (snapshot, data) ->
+                    snapshot ?: return@collectLatest
+                    val profile = sourceSelection.addonProfileId.value ?: return@collectLatest
+                    if (snapshot.profileId != profile || addonPlaylists.activeAdultProfileId() != profile) return@collectLatest
+                    sourceSelection.refreshAddonAvailability()
+                    val updated = addonPlaylists.project(snapshot) ?: return@collectLatest
+                    if (sourceSelection.addonProfileId.value != profile ||
+                        addonPlaylists.published.value !== snapshot ||
+                        addonPlaylists.channelData.data.value.release != data.release ||
+                        updated.dataRelease != data.release
+                    ) return@collectLatest
+                    val current = addonPlaylist.value
+                    if (current == null || current.snapshot.profileId != profile ||
+                        current.snapshot.updatedAtMs < snapshot.updatedAtMs || current.dataRelease != data.release
+                    ) publishAddonProjection(updated)
+                }
         }
         viewModelScope.launch {
             addonPlaylists.guides.changes.collect {

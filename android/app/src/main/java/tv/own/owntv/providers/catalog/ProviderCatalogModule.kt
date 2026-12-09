@@ -33,12 +33,11 @@ internal val providerCatalogModule = module {
     single { IptvOrgSnapshotStore.forApp(androidContext()) }
     single { IptvOrgFeed(snapshotStore = get()) }
     single<IptvOrgCatalog> { get<IptvOrgFeed>() }
-    // Optional country metadata for the Live TV strip's country pill. Its own bounded reader; a
-    // failed read never touches the feed's snapshot (see IptvOrgCountries).
+    // Live's country picker reads independently of the persisted feed snapshot.
     single { IptvOrgCountries() }
     single { JioTvAvailabilityStore.forApp(androidContext()) }
     single { JioTvPlanReader(get(), get()) }
-    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get(), planReader = get()) }
+    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.FASTWAY)) { FastwayCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.AIRTEL_XSTREAM)) { AirtelCatalogSource(get()) }

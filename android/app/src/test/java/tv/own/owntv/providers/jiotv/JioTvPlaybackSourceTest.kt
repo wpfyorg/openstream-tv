@@ -14,6 +14,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -323,6 +324,19 @@ class JioTvPlaybackSourceTest {
     fun `malformed DASH license falls through to a valid HLS rendition`() = runBlocking {
         provider.reply(200, """{"code":200,"isDRM":true,"bitrates":{"auto":"https://hls.invalid/live.m3u8"},"mpd":{"auto":"https://cdn.invalid/live.mpd","key":"not a URL"}}""")
         assertEquals(PlaybackProtocol.HLS, source.resolve(session(), "154").protocol)
+    }
+
+    @Test
+    fun `protected DASH without a license falls back to the separate encrypted HLS rendition`() = runBlocking {
+        provider.reply(
+            200,
+            """{"code":200,"isDRM":true,"bitrates":{"auto":"https://hls.invalid/live.m3u8"},"mpd":{"auto":"https://cdn.invalid/live.mpd"}}""",
+        )
+
+        val playback = source.resolve(session(), "154")
+        assertEquals(PlaybackProtocol.HLS, playback.protocol)
+        assertNotNull(playback.key)
+        assertNull(playback.drm)
     }
 
     @Test

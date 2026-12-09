@@ -2,6 +2,7 @@ package tv.own.owntv.features.playback
 
 import okhttp3.Cookie
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -17,13 +18,15 @@ internal class HlsPlaylistCookies(
 ) {
     private class Observed(val cookie: Cookie, val at: Long)
     // Avoid a data class: an OkHttp request tag must not render the cookie or URL via toString().
-    private class Replacement(val target: HttpUrl, val cookie: Cookie)
+    private class Replacement(val target: HttpUrl, val logical: HttpUrl, val cookie: Cookie)
     private val cache = LinkedHashMap<HttpUrl, Observed>()
+    private val verifiedLogicalUris = LinkedHashMap<HttpUrl, HttpUrl>()
     private var invalidated = false
 
     fun invalidate() = synchronized(cache) {
         invalidated = true
         cache.clear()
+        verifiedLogicalUris.clear()
     }
 
     /** Install as an application interceptor: one retry is allowed only when the reply sent a new cookie. */
@@ -55,6 +58,14 @@ internal class HlsPlaylistCookies(
             .filter { it.isNotEmpty() && it.substringBefore('=').trim() !in COOKIE_PARAMETERS }
         val header = (others + "$NAME=${replacement.cookie.value}").joinToString("; ")
         val response = chain.proceed(request.newBuilder().header("Cookie", header).build())
+        if (response.code in 200..299 && response.priorResponse == null &&
+            response.request.url == replacement.target
+        ) synchronized(cache) {
+            if (!invalidated) {
+                verifiedLogicalUris[replacement.target] = replacement.logical
+                while (verifiedLogicalUris.size > MAX_PLAYLISTS) verifiedLogicalUris.remove(verifiedLogicalUris.keys.first())
+            }
+        }
         // Do not follow redirects with the replacement cookie. The unmodified path retains
         // the media client's normal redirect handling.
         if (response.code in 300..399) response.newBuilder().removeHeader("Location").build() else response
@@ -64,7 +75,20 @@ internal class HlsPlaylistCookies(
         val target = request.url.newBuilder().apply {
             COOKIE_PARAMETERS.forEach { removeAllQueryParameters(it) }
         }.build()
-        return request.newBuilder().url(target).tag(Replacement::class.java, Replacement(target, cookie)).build()
+        return request.newBuilder().url(target)
+            .tag(Replacement::class.java, Replacement(target, request.url, cookie)).build()
+    }
+
+    /** Only restore the logical query of this exact load, not another load of the same wire URL. */
+    fun logicalHttpUrlFor(requested: HttpUrl, wire: HttpUrl): HttpUrl? {
+        val logical = synchronized(cache) { if (invalidated) null else verifiedLogicalUris[wire] } ?: return null
+        return logical.takeIf { it == requested && matchesRoute(it) && matchesRoute(wire) && identity(it) == wire }
+    }
+
+    fun logicalUriFor(requestedUri: android.net.Uri, wireUri: android.net.Uri): android.net.Uri? {
+        val requested = requestedUri.toString().toHttpUrlOrNull() ?: return null
+        val wire = wireUri.toString().toHttpUrlOrNull() ?: return null
+        return logicalHttpUrlFor(requested, wire)?.let { android.net.Uri.parse(it.toString()) }
     }
 
     private fun observe(identity: HttpUrl, attempted: HttpUrl, response: Response): Cookie? {

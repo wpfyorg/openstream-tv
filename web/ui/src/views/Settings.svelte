@@ -91,12 +91,16 @@
   }
 
   async function loadAuthInfo() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
     try {
-      authInfo = await api("/api/auth/state");
+      authInfo = await api("/api/auth/state", { signal: controller.signal });
       authInfoFailed = false;
     } catch {
       authInfo = null;
       authInfoFailed = true;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -198,7 +202,7 @@
       transferError = problem;
       return;
     }
-    const providers = Object.keys(transferProviders).filter((id) => transferProviders[id]);
+    const providers = Object.keys(transferProviders).filter((id) => transferProviders[id] && transferAvailable[id]);
     if (providers.length === 0) {
       transferError = "Choose at least one provider.";
       return;
@@ -420,6 +424,8 @@
       await api(`/api/${which}/logout`, { method: "POST" });
       await loginChanged();
     } catch (err) {
+      // The on-disk replacement is visible even if its directory sync failed.
+      if (err.committed) await loginChanged();
       error = err.message;
     }
   }
@@ -502,6 +508,9 @@
       {:else}
         <p class="muted">Log in with a JioTV mobile number.</p>
         <JioTVLogin ondone={loginChanged} />
+        {#if status.jiotv.savedLogin && !status.logoutDisabled}
+          <button class="btn" onclick={() => logout("jiotv")}>Clear saved login</button>
+        {/if}
       {/if}
     </section>
 
@@ -520,6 +529,9 @@
           {:else}
             <p class="muted">Use the JioFiber or AirFiber mobile number.</p>
             <ExtrasLogin ondone={loginChanged} />
+            {#if status.extras.savedLogin && !status.logoutDisabled}
+              <button class="btn" onclick={() => logout("extras")}>Disconnect</button>
+            {/if}
           {/if}
         </section>
       {/if}

@@ -334,8 +334,10 @@ class ProviderLoginTransferFormatTest {
 
     @Test
     fun `an actual server export can be decrypted when supplied by the QA harness`() {
-        val filePath = System.getenv("OST_E2E_SERVER_EXPORT") ?: return
-        val pass = System.getenv("OST_E2E_SERVER_PASSPHRASE") ?: return
+        val filePath = System.getenv("OST_E2E_SERVER_EXPORT")
+        val pass = System.getenv("OST_E2E_SERVER_PASSPHRASE")
+        assertEquals("configure both optional server-export variables or neither", filePath == null, pass == null)
+        if (filePath == null || pass == null) return
         val decoded = ProviderLoginTransferCrypto.decrypt(
             File(filePath).readBytes(),
             pass.toCharArray(),

@@ -47,7 +47,7 @@ class AddonGuideTimelineTest {
                 windowEnd = windowEnd,
                 now = now,
                 loadPlaylist = { playlist },
-                loadSchedules = { _, wanted, _, _ ->
+                loadSchedules = { _, wanted, _, _, _ ->
                     scheduleReads++
                     candidates = wanted
                     mapOf(
@@ -82,7 +82,7 @@ class AddonGuideTimelineTest {
                 now = now,
                 loadPlaylist = { playlist },
                 // The importer may have matched IDs but published nothing in this window.
-                loadSchedules = { _, _, _, _ -> emptyMap() },
+                loadSchedules = { _, _, _, _, _ -> emptyMap() },
             ),
         )
         assertEquals(2, timeline.channels.size)
@@ -95,7 +95,7 @@ class AddonGuideTimelineTest {
         val playlist = playlist(row("Star east"), row("Other"), row("Star HD", mapOf("preset" to "Exact.HD")), row("Star west"))
         val hd = playlist.channels[2]
         val timeline = checkNotNull(loadAddonGuideTimeline(14L, " star ", windowStart, windowEnd, now,
-            loadPlaylist = { playlist }, loadSchedules = { _, _, _, _ ->
+            loadPlaylist = { playlist }, loadSchedules = { _, _, _, _, _ ->
                 mapOf(hd.id to listOf(AddonGuideProgramme("Exact.HD", now - MIN, now + MIN, "Airing")))
             }))
         assertEquals(listOf("Star HD", "Star east", "Star west"), timeline.channels.map { it.name })
@@ -124,9 +124,9 @@ class AddonGuideTimelineTest {
                 windowEnd = windowEnd,
                 now = now,
                 loadPlaylist = { playlist },
-                loadSchedules = { _, candidates, scheduleNow, nextWindow ->
+                loadSchedules = { _, candidates, scheduleNow, nextWindow, windowStart ->
                     val stored = checkNotNull(restarted.read(key, "authorization", hash))
-                    addonSchedulesFor(candidates, listOf(key.preset), mapOf(key.preset to stored), scheduleNow, nextWindow)
+                    addonSchedulesFor(candidates, listOf(key.preset), mapOf(key.preset to stored), scheduleNow, nextWindow, windowStart)
                 },
             ),
         )
@@ -167,12 +167,26 @@ class AddonGuideTimelineTest {
                 now = now,
                 maxChannels = 2,
                 loadPlaylist = { playlist },
-                loadSchedules = { _, _, _, _ -> loads++; emptyMap() },
+                loadSchedules = { _, _, _, _, _ -> loads++; emptyMap() },
             ),
         )
         assertEquals(listOf("Alpha one", "Alpha two"), timeline.channels.map { it.name })
         // No bound rows carry a guide binding here, so the reader is not asked at all.
         assertEquals(0, loads)
+    }
+
+    @Test fun `guide reader retains programmes that ended inside the requested lookback`() {
+        val playlist = playlist(row("Guided", mapOf("preset-a" to "Exact.Guided")))
+        val channel = playlist.channels.single()
+        val generation = AddonGuideGeneration(
+            "authorization", guideBindingHash(setOf("Exact.Guided")), now,
+            listOf(AddonGuideProgramme("Exact.Guided", now - 90 * MIN, now - 30 * MIN, "Recently ended")),
+        )
+        val rows = addonSchedulesFor(
+            mapOf(channel.id to mapOf("preset-a" to "Exact.Guided")), listOf("preset-a"),
+            mapOf("preset-a" to generation), now, windowEnd - now, windowStart,
+        )
+        assertEquals(listOf("Recently ended"), rows[channel.id]?.map { it.title })
     }
 
     @Test fun `programme mapping clips the window and rejects invalid intervals`() {
@@ -203,7 +217,7 @@ class AddonGuideTimelineTest {
             windowEnd = windowEnd,
             now = now,
             loadPlaylist = { playlist },
-            loadSchedules = { _, _, _, _ ->
+            loadSchedules = { _, _, _, _, _ ->
                 mapOf(playlist.channels[0].id to listOf(AddonGuideProgramme("c", now - MIN, now + MIN, title)))
             },
         )

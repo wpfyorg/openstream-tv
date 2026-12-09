@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.flow.collect
@@ -80,7 +82,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, onOpe
     var activeAdultProfile by remember { mutableStateOf(false) }
     LaunchedEffect(profileSettings, profileDao) {
         profileSettings.activeProfileId.collect { id ->
-            val profile = if (id >= 0) profileDao.observeById(id).first() else null
+            val profile = if (id >= 0L) profileDao.observeById(id).first() else null
             activeAdultProfile = tv.own.owntv.features.setup.shouldShowPairedPhonePlaylistInput(id, profile?.isKids != false)
         }
     }
@@ -102,6 +104,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, onOpe
     var showAdd by remember { mutableStateOf(false) }
     var addMode by remember { mutableStateOf<AddMode?>(null) }
     var typeM3uFromPairedPhone by remember { mutableStateOf(false) }
+    // Native account management is separate from manual playlists and add-on setup.
     var showProviders by remember { mutableStateOf(false) }
     var showAddons by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SourceEntity?>(null) }

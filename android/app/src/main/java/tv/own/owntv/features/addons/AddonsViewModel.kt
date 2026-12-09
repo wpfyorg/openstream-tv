@@ -81,10 +81,14 @@ internal data class AddonsUiState(
     val catalogSearch: String = "",
     val catalogSkip: Int = 0,
     val catalogPageSize: Int = 0,
+    /** Remote paging status is independent from the bounded local presentation window. */
+    val catalogRemoteHasMore: Boolean = false,
     val catalogLoading: Boolean = false,
     val catalogFailure: AddonFailure? = null,
     val detail: AddonMeta? = null,
     val detailPreview: AddonMetaPreview? = null,
+    /** Exact type used by stream resolution after combining preview and metadata rules. */
+    val detailEffectiveType: String? = null,
     val detailLoading: Boolean = false,
     val detailFailure: AddonFailure? = null,
     val videos: List<AddonVideo> = emptyList(),
@@ -530,6 +534,7 @@ internal class AddonsViewModel(
                 catalogWindow = null,
                 catalogSkip = 0,
                 catalogPageSize = 0,
+                catalogRemoteHasMore = false,
                 catalogLoading = ready,
                 catalogFailure = null,
             )
@@ -554,9 +559,9 @@ internal class AddonsViewModel(
         val route = state.route as? AddonRoute.Items ?: return false
         val entry = entry(route.addonId) ?: return false
         val catalog = catalogOf(entry, route) ?: return false
-        if (!catalog.supportsSkip || state.catalogLoading || state.catalogWindow != null) return false
+        if (!catalog.supportsSkip || state.catalogLoading || !state.catalogRemoteHasMore) return false
         if (state.catalogPageSize <= 0) return false
-        if (state.catalogItems.size >= AddonLimits.MAX_LOADED_ITEMS) return false
+        if (localCatalog.size >= AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) return false
         // Advance by what the add-on actually returned, not by an assumed 100-item page: a server
         // with smaller pages would otherwise skip items on every request.
         val skip = state.catalogSkip + state.catalogPageSize
@@ -587,6 +592,7 @@ internal class AddonsViewModel(
                 ),
                 detail = null,
                 detailPreview = preview,
+                detailEffectiveType = null,
                 detailLoading = true,
                 detailFailure = null,
                 videos = emptyList(),
@@ -609,10 +615,10 @@ internal class AddonsViewModel(
             }
             ensureActive()
             val videos = if (isTvBrowser) emptyList() else meta?.videos.orEmpty()
-            _state.update {
-                it.copy(detail = meta, detailLoading = false, videos = videos, detailFailure = detailFailure)
-            }
             val type = if (browseSection != null) preview.type else meta?.type ?: preview.type
+            _state.update {
+                it.copy(detail = meta, detailEffectiveType = type, detailLoading = false, videos = videos, detailFailure = detailFailure)
+            }
             val defaultVideo = meta?.behaviorHints?.defaultVideoId
                 ?.let { wanted -> videos.firstOrNull { it.id == wanted } }
             // Movies and live channels play by the item id (a tv stream always uses the channel id).
@@ -736,6 +742,7 @@ internal class AddonsViewModel(
                         ),
                         detail = null,
                         detailPreview = null,
+                        detailEffectiveType = null,
                         videos = emptyList(),
                         selectedVideo = null,
                         streams = emptyList(),
@@ -812,32 +819,30 @@ internal class AddonsViewModel(
                 val items = source.fetchCatalog(entry, catalog, search, skip, genre)
                 ensureActive()
                 val admitted = if (browseSection == null) items else items.filter { browseSection.acceptsItem(catalog.type, it.type) }
-                if (items.size > AddonLimits.MAX_CATALOG_ITEMS) {
-                    // Some Bridge catalogues send every row. Keep this bounded HTTP response in
-                    // memory and expose one window, without refetching it for each remote click.
-                    val snapshot = (if (append) _state.value.catalogItems + admitted else admitted)
-                        .distinctBy { it.type to it.id }.take(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
-                    localCatalog = snapshot
-                    val window = AddonCatalogWindow(0, snapshot.size)
-                    _state.update {
-                        it.copy(catalogItems = snapshot.take(window.end), catalogWindow = window,
-                            catalogPageSize = 0, catalogLoading = false, catalogFailure = null)
-                    }
-                } else {
-                    _state.update {
-                        val current = it.catalogItems
-                        val merged = (if (append) current + admitted else admitted)
-                            .distinctBy { item -> item.type to item.id }.take(AddonLimits.MAX_LOADED_ITEMS)
-                        it.copy(
-                            catalogItems = merged,
-                            catalogSkip = skip ?: 0,
-                            // Filtered pages still advance by the raw page length. Stop if a
-                            // non-empty admitted page consists only of duplicates (ignored skip).
-                            catalogPageSize = if (append && admitted.isNotEmpty() && merged.size == current.size) 0 else items.size,
-                            catalogLoading = false,
-                            catalogFailure = null,
-                        )
-                    }
+                val previous = if (append) localCatalog else emptyList()
+                val merged = (previous + admitted).distinctBy { it.type to it.id }
+                    .take(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
+                val stalled = append && items.isNotEmpty() && merged.size == previous.size
+                localCatalog = merged
+                val needsWindow = merged.size > AddonLimits.MAX_CATALOG_ITEMS
+                val window = if (needsWindow) AddonCatalogWindow(
+                    _state.value.catalogWindow?.start?.coerceAtMost((merged.size - 1).coerceAtLeast(0)) ?: 0,
+                    merged.size,
+                ) else null
+                _state.update {
+                    it.copy(
+                        catalogItems = if (window == null) merged.take(AddonLimits.MAX_LOADED_ITEMS)
+                            else merged.subList(window.start, window.end).toList(),
+                        catalogWindow = window,
+                        catalogSkip = skip ?: 0,
+                        // Keep the raw offset increment even if section filtering hides every row.
+                        // Empty or repeated pages stop remote paging; windowing is local-only.
+                        catalogPageSize = items.size,
+                        catalogRemoteHasMore = items.isNotEmpty() && !stalled &&
+                            merged.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS,
+                        catalogLoading = false,
+                        catalogFailure = null,
+                    )
                 }
             } catch (e: AddonException) {
                 ensureActive()

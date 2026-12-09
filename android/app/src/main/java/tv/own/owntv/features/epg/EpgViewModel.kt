@@ -1348,13 +1348,13 @@ class EpgViewModel internal constructor(
                     loadPlaylist = { profile ->
                         addonPlaylists.load(profile)?.let { addonPlaylists.project(it) }
                     },
-                    loadSchedules = { playlist, candidates, scheduleNow, nextWindowMs ->
+                    loadSchedules = { playlist, candidates, scheduleNow, nextWindowMs, scheduleWindowStart ->
                         val data = addonPlaylists.channelData.load()
                         // A metadata release and the projection must agree; a mismatched pair would
                         // bind the wrong preset ids to rows.
                         if (data.release != playlist.dataRelease) emptyMap()
                         else addonPlaylists.guides.schedules(
-                            data, playlist.snapshot.profileId, candidates, scheduleNow, nextWindowMs,
+                            data, playlist.snapshot.profileId, candidates, scheduleNow, nextWindowMs, scheduleWindowStart,
                         )
                     },
                 )

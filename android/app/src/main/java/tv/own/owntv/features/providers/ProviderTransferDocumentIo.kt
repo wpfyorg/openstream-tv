@@ -3,7 +3,6 @@ package tv.own.owntv.features.providers
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -12,12 +11,13 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -119,7 +119,7 @@ internal class DocumentIoLimiter(
  * close watchdog so a provider whose `close()` blocks cannot block the caller. Both orders are
  * safe: attaching after a cancel closes that descriptor immediately.
  */
-internal class DocumentIoRequest(private val closeScheduler: ScheduledExecutorService) {
+internal class DocumentIoRequest(private val closeScheduler: ExecutorService) {
 
     private val cancelled = AtomicBoolean(false)
     private val attached = ConcurrentLinkedQueue<Closeable>()
@@ -166,7 +166,7 @@ internal class DocumentIoRequest(private val closeScheduler: ScheduledExecutorSe
  */
 internal class DocumentIoRunner(
     private val workers: ExecutorService,
-    private val closeScheduler: ScheduledExecutorService,
+    private val closeScheduler: ExecutorService,
     val limiter: DocumentIoLimiter = DocumentIoLimiter(),
 ) {
 
@@ -265,9 +265,13 @@ internal object ProviderTransferDocumentIo {
     const val CLOSE_GRACE_MILLIS = 3_000L
 
     private val runner = DocumentIoRunner(
-        workers = Executors.newCachedThreadPool(daemonThreads(ProviderTransferDocumentIo::class)),
-        // A provider whose close() blocks must not block the caller, so closes get their own thread.
-        closeScheduler = Executors.newSingleThreadScheduledExecutor(
+        // The limiter admits at most two reads plus one write, so workers need no task backlog.
+        workers = boundedExecutor(MAX_LIVE_OPERATIONS, 0, daemonThreads(ProviderTransferDocumentIo::class)),
+        // A close can block too. Keep cleanup on its own bounded pool sized to the live-operation
+        // ceiling; its queue is finite and cannot grow with repeated user cancellations.
+        closeScheduler = boundedExecutor(
+            MAX_LIVE_OPERATIONS,
+            MAX_LIVE_OPERATIONS,
             daemonThreads(DocumentIoRequest::class),
         ),
         limiter = DocumentIoLimiter(),
@@ -293,12 +297,13 @@ internal object ProviderTransferDocumentIo {
             READ_DEADLINE_MILLIS,
             CLOSE_GRACE_MILLIS,
         ) {
-            val read = openDocumentInput(context.contentResolver, uri, request).use { stream ->
-                readStreamBounded(stream, maxBytes)
-            }
-            // The display name is a second provider query; keep it under the same bound.
-            val name = if (read is ImportRead.Bytes) documentDisplayName(context, uri) else null
-            DocumentImportRead(read, name)
+            val read = readAndClosePreservingTooLarge(
+                openDocumentInput(context.contentResolver, uri, request),
+                maxBytes,
+            )
+            // A second provider query may block independently of the bounded descriptor read. Do
+            // not query DISPLAY_NAME; the caller can use a generic label or URI path fallback.
+            DocumentImportRead(read, null)
         }
         return when (outcome) {
             is DocumentIoOutcome.Done -> outcome.value
@@ -314,6 +319,7 @@ internal object ProviderTransferDocumentIo {
         file: File,
         maxBytes: Int,
         request: DocumentIoRequest = request(),
+        allowedRoots: List<File>? = null,
     ): ImportRead {
         val outcome = runner.run(
             DocumentIoKind.READ,
@@ -321,12 +327,20 @@ internal object ProviderTransferDocumentIo {
             READ_DEADLINE_MILLIS,
             CLOSE_GRACE_MILLIS,
         ) {
+            if (allowedRoots != null && !tv.own.owntv.ui.components.isWithinStorageRoots(file, allowedRoots)) {
+                return@run ImportRead.Unreadable
+            }
             if (!file.isFile || !file.canRead()) return@run ImportRead.Unreadable
             if (file.length() > maxBytes.toLong()) return@run ImportRead.TooLarge
+            // Recheck containment at the local open boundary to catch a changed symlink after the
+            // picker listing was built. This executes on the bounded IO worker, not the UI thread.
+            if (allowedRoots != null && !tv.own.owntv.ui.components.isWithinStorageRoots(file, allowedRoots)) {
+                return@run ImportRead.Unreadable
+            }
             val stream = FileInputStream(file)
             request.attach(stream)
             if (request.isCancelled()) throw InterruptedIOException()
-            stream.use { readStreamBounded(it, maxBytes) }
+            readAndClosePreservingTooLarge(stream, maxBytes)
         }
         return when (outcome) {
             is DocumentIoOutcome.Done -> outcome.value
@@ -362,20 +376,6 @@ internal object ProviderTransferDocumentIo {
         return outcome is DocumentIoOutcome.Done && outcome.value
     }
 
-    private fun documentDisplayName(context: Context, uri: Uri): String? = try {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
-    } catch (_: RuntimeException) {
-        null
-    }
-
     /**
      * Opens the picked document. Android's stream wrappers own the provider descriptor
      * (`ParcelFileDescriptor.AutoCloseInputStream` and friends), so closing the stream from the
@@ -405,8 +405,30 @@ internal object ProviderTransferDocumentIo {
     }
 
     /** Named so a stalled document operation is identifiable in a thread dump or bug report. */
+    private fun boundedExecutor(threads: Int, queueCapacity: Int, threadFactory: ThreadFactory): ExecutorService =
+        ThreadPoolExecutor(
+            threads,
+            threads,
+            0L,
+            TimeUnit.MILLISECONDS,
+            if (queueCapacity == 0) java.util.concurrent.SynchronousQueue() else ArrayBlockingQueue(queueCapacity),
+            threadFactory,
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+
     private fun daemonThreads(owner: KClass<*>): ThreadFactory = ThreadFactory { runnable ->
         Thread(runnable, owner.java.simpleName).apply { isDaemon = true }
+    }
+}
+
+/** Preserve the size refusal if close itself fails; successful reads still require a clean close. */
+internal fun readAndClosePreservingTooLarge(stream: InputStream, maxBytes: Int): ImportRead {
+    val result = readStreamBounded(stream, maxBytes)
+    return try {
+        stream.close()
+        result
+    } catch (error: Exception) {
+        if (result is ImportRead.TooLarge) result else throw error
     }
 }
 
@@ -437,3 +459,4 @@ internal fun writeStreamBounded(stream: OutputStream, bytes: ByteArray) {
 }
 
 private const val READ_CHUNK_BYTES = 8 * 1024
+private const val MAX_LIVE_OPERATIONS = DocumentIoLimiter.MAX_LIVE_READS + DocumentIoLimiter.MAX_LIVE_WRITES

@@ -45,6 +45,7 @@
     <!-- Stremio-compatible add-ons. The app-owned strings stay English until the core catalogue
          carries a translation; every user-visible word is a resource, never a literal. -->
     <string name="ost_addons_title">Add-ons</string>
+    <string name="ost_addons_adult_only">Add-ons are available only in an adult profile.</string>
     <string name="ost_addons_summary">Browse catalogs and direct HTTP(S) streams from Stremio-compatible add-ons you add yourself.</string>
     <string name="ost_addons_library_title">Installed add-ons</string>
     <string name="ost_addons_library_empty_title">No add-ons installed</string>

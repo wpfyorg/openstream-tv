@@ -76,6 +76,27 @@ class AddonPlaylistCacheTest {
         assertFalse(snapshot.appliesTo(listOf(entry.copy(manifest = entry.manifest.copy(version = "2.1.0")))))
     }
 
+    @Test fun `selected projection rejects stale bindings after removing or editing one of multiple installs`() {
+        val other = entry.copy(
+            url = "https://addon.example/u/other/manifest.json",
+            manifest = entry.manifest.copy(id = "org.openstream.synthetic.other"),
+            addedAtEpochMillis = 13,
+        )
+        val installed = listOf(entry, other)
+        val selectedSnapshot = snapshot.copy(installBindings = addonPlaylistBindings(installed))
+        fun projectionFor(profileId: Long, current: List<AddonEntry>) =
+            selectedSnapshot.takeIf { it.profileId == profileId && it.appliesTo(current) }
+                ?.let { AddonLivePlaylist.project(it, current) }
+        assertTrue(selectedSnapshot.appliesTo(installed))
+        assertEquals(1, projectionFor(7, installed)?.channels?.size)
+
+        val afterRemove = listOf(entry)
+        val afterEdit = listOf(entry, other.copy(url = "https://addon.example/u/edited/manifest.json"))
+        assertNull(projectionFor(7, afterRemove))
+        assertNull(projectionFor(7, afterEdit))
+        assertNull(projectionFor(8, installed))
+    }
+
     @Test fun `moved or tampered ciphertext never produces a different profile playlist`() {
         val directory = temporary.newFolder()
         val cache = AddonPlaylistCache(directory, cipher)

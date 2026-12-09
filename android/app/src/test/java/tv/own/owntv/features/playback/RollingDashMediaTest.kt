@@ -43,6 +43,16 @@ class RollingDashMediaTest {
         reload(unissued); assertEquals(unissued, seen.last().url.toString())
     }
 
+    @Test fun `MPD query credentials are preserved without a conflicting cookie credential`() {
+        val rolling = RollingDashMedia(initial)
+        val request = req("https://cdn.invalid/live/master.mpd?hdnea=query-token")
+        assertEquals("https://cdn.invalid/live/master.mpd?hdnea=query-token", rolling.authorize(request).url.toString())
+        assertNull(rolling.authorize(request).header("Cookie"))
+        val consistent = initial.copy(headers = mapOf("Cookie" to "__hdnea__=query-token"))
+        assertTrue(rolling.update(consistent))
+        assertEquals("__hdnea__=query-token", rolling.authorize(request).header("Cookie"))
+    }
+
     @Test fun `a rejected refresh request does not consume the refresh interval`() {
         var now = 0L
         val rolling = RollingDashMedia(initial) { now }

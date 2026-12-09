@@ -201,19 +201,26 @@ pub async fn status(State(state): State<SharedState>) -> Response {
         }
     };
     let epg_path = format!("{}epg.xml.gz", playlist.trim_end_matches("playlist.m3u"));
+    use crate::api_transfer::{export_available, provider_has_saved_login};
+    use crate::login_transfer::{now_epoch_millis_checked, TransferProvider};
+
     let tv_plan = state.tv.plan_summary().await;
+    let now = now_epoch_millis_checked().ok();
     let mut body = json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "jiotv": {"loggedIn": state.tv.logged_in()},
-        "extras": {"enabled": state.extras.enabled(), "connected": state.extras.connected()},
+        "jiotv": {
+            "loggedIn": state.tv.logged_in(),
+            "savedLogin": provider_has_saved_login(&state, TransferProvider::JioTv),
+        },
+        "extras": {
+            "enabled": state.extras.enabled(),
+            "connected": state.extras.connected(),
+            "savedLogin": provider_has_saved_login(&state, TransferProvider::JioTvPlus),
+        },
         "providerTransfer": {
-            "jiotv": crate::login::load(&state.store)
-                .map(|credentials| crate::login_transfer::jiotv_credentials_complete(&credentials))
-                .unwrap_or(false),
+            "jiotv": now.is_some_and(|now| export_available(&state, TransferProvider::JioTv, now)),
             "jiotv_plus": state.extras.enabled()
-                && crate::extras::Credentials::load_read_only(&state.store)
-                    .map(|credentials| crate::login_transfer::jiotv_plus_credentials_complete(&credentials))
-                    .unwrap_or(false),
+                && now.is_some_and(|now| export_available(&state, TransferProvider::JioTvPlus, now)),
         },
         "fastway": {"enabled": state.fastway.enabled(), "connected": state.fastway.connected()},
         "catalogue": {
@@ -493,16 +500,27 @@ pub async fn jiotv_logout(State(state): State<SharedState>) -> Response {
         // a confirmed logout when a restart might still restore the file.
         Err(e) if e.committed() => {
             clear_jiotv_runtime(&state);
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("the JioTV login was cleared but not made durable: {e}"),
-            )
+            tracing::warn!("JioTV logout durability could not be confirmed: {e}");
+            logout_not_durable("JioTV")
         }
         Err(e) => err(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("cannot clear the saved JioTV login: {e}"),
         ),
     }
+}
+
+fn logout_not_durable(provider: &str) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({
+            "status": false,
+            "committed": true,
+            "durable": false,
+            "message": format!("The {provider} login was cleared, but the server could not confirm the change will survive a restart."),
+        })),
+    )
+        .into_response()
 }
 
 fn clear_jiotv_runtime(state: &std::sync::Arc<AppState>) {
@@ -574,34 +592,23 @@ pub async fn extras_verify_otp(
     if !state.extras.enabled() {
         return err(StatusCode::BAD_REQUEST, "extras is not enabled");
     }
-    let _provider_guard = crate::provider_lock::acquire().await;
     let before = state.extras.credentials_marker();
-    // Rotate the moment verified credentials replace the old account's, not when
-    // the token exchange that follows finishes: for that whole network wait the
-    // client holds the new account's partial credentials, and the old epoch
-    // would keep serving the previous account's URLs and caches. A rejected OTP
-    // never installs anything, so it neither calls this nor rotates, and does
-    // not cut off existing viewers.
+    // Keep the old session usable during upstream verification/exchange. The state commits the
+    // candidate atomically only after reacquiring the provider lock and validating its snapshot.
     let installed = std::sync::atomic::AtomicBool::new(false);
     let result = state
         .extras
-        .verify_otp(&body.number, &body.otp, &state.store, || {
+        .verify_otp(&body.number, &body.otp, &state.store, |exchanged| {
             installed.store(true, std::sync::atomic::Ordering::SeqCst);
-            state.invalidate_context()
+            state.invalidate_context();
+            if exchanged {
+                if let Err(e) = state.set_active_product(crate::state::ActiveProduct::Extras) {
+                    tracing::warn!("cannot save the active provider: {e}");
+                }
+            }
         })
         .await;
-    // Rotate again once the exchange has finished and the final credentials are
-    // in place. This also covers an OTP that verified but failed its exchange
-    // (it already swapped the account), and discards anything resolved while the
-    // exchange was in flight (the Extras and VOD caches are guarded by a
-    // generation, and URL-minting handlers re-check the epoch).
-    // Always finish the cleanup if the install hook ran, even when the final
-    // credentials equal the previous ones (a re-verify of the same account).
-    if matches!(&result, Ok(true)) {
-        if let Err(e) = state.set_active_product(crate::state::ActiveProduct::Extras) {
-            tracing::warn!("cannot save the active provider: {e}");
-        }
-    }
+    // Rotate once more after a completed login so cached URLs resolved before commit are discarded.
     if installed.load(std::sync::atomic::Ordering::SeqCst)
         || state.extras.credentials_marker() != before
     {
@@ -633,10 +640,8 @@ pub async fn extras_logout(State(state): State<SharedState>) -> Response {
         Err(e) if e.committed() => {
             state.invalidate_context();
             crate::epg::trigger_regeneration(&state);
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("the JioTV+ login was cleared but not made durable: {e}"),
-            )
+            tracing::warn!("JioTV+ logout durability could not be confirmed: {e}");
+            logout_not_durable("JioTV+")
         }
         Err(e) => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1968,26 +1973,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn otp_that_verifies_but_fails_its_exchange_still_rotates_the_context() {
-        // The verification installed the new account's SSO credentials before
-        // the exchange failed, so the previous account's artifacts are stale.
+    async fn verified_otp_with_failed_exchange_does_not_publish_a_partial_login() {
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 500, 0).await;
         let before = s.secure.current_epoch();
+        let previous = s.extras.credentials_marker();
+        let previous_saved = s.store.get_opt(crate::extras::STORE_KEY_CREDENTIALS);
         let resp = verify(&s).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         let json = response_json(resp).await;
-        assert_eq!(json["status"], false);
-        assert!(s.secure.current_epoch() > before, "context was not rotated");
-        assert!(
-            !s.extras.connected(),
-            "no auth token after a failed exchange"
+        assert!(json["message"]
+            .as_str()
+            .unwrap()
+            .contains("accepted the code"));
+        assert_eq!(s.secure.current_epoch(), before);
+        assert_eq!(s.extras.credentials_marker(), previous);
+        assert_eq!(
+            s.store.get_opt(crate::extras::STORE_KEY_CREDENTIALS),
+            previous_saved
         );
     }
 
     #[tokio::test]
-    async fn context_rotates_when_otp_credentials_are_installed_not_after_the_exchange() {
-        // The token exchange is slow; for its whole duration the client holds
-        // the new account's partial credentials, so the old epoch must already
-        // be gone.
+    async fn slow_otp_exchange_does_not_hold_provider_writer_lock() {
+        // The OTP/token exchange is slow, but its network work must not monopolize provider
+        // transitions. Credentials and context change only when the candidate can be committed.
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
         let before = s.secure.current_epoch();
         let task = tokio::spawn({
@@ -1999,12 +2008,78 @@ mod tests {
             !task.is_finished(),
             "the exchange should still be in flight"
         );
-        assert!(
-            s.secure.current_epoch() > before,
-            "context was not rotated while the exchange was in flight"
+        assert_eq!(
+            s.secure.current_epoch(),
+            before,
+            "uncommitted credentials rotated context"
         );
+        let writer = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            crate::provider_lock::acquire(),
+        )
+        .await
+        .expect("slow OTP blocked an unrelated provider transition");
+        drop(writer);
         let resp = task.await.unwrap();
         assert_eq!(response_json(resp).await["status"], true);
+        assert!(s.secure.current_epoch() > before);
+    }
+
+    #[tokio::test]
+    async fn concurrent_otp_verification_is_bounded() {
+        let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 500).await;
+        let task = tokio::spawn({
+            let s = s.clone();
+            async move { verify(&s).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let competing = verify(&s).await;
+        assert_eq!(competing.status(), StatusCode::BAD_REQUEST);
+        let first = task.await.unwrap();
+        assert_eq!(response_json(first).await["status"], true);
+    }
+
+    #[tokio::test]
+    async fn stale_otp_result_cannot_overwrite_a_newer_imported_login() {
+        let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
+        let task = tokio::spawn({
+            let s = s.clone();
+            async move { verify(&s).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let newer = crate::extras::Credentials {
+            number: "1234567890".into(),
+            sso_token: "newer-import-session".into(),
+            auth_token: "newer-import-auth".into(),
+            ..Default::default()
+        };
+        let _provider_guard = crate::provider_lock::acquire().await;
+        newer.save(&s.store).unwrap();
+        s.extras.init(&s.http, &s.store);
+        drop(_provider_guard);
+        let response = task.await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(s.extras.credentials_marker().unwrap().0, newer.number);
+        assert_eq!(
+            crate::extras::Credentials::load_read_only(&s.store).unwrap(),
+            newer
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_otp_result_cannot_resurrect_a_logged_out_session() {
+        let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
+        let task = tokio::spawn({
+            let s = s.clone();
+            async move { verify(&s).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let logout = extras_logout(State(s.clone())).await;
+        assert_eq!(response_json(logout).await["status"], true);
+        let response = task.await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!s.extras.connected());
+        assert!(crate::extras::Credentials::load_read_only(&s.store).is_none());
     }
 
     #[tokio::test]
@@ -2465,10 +2540,10 @@ mod tests {
         assert!(!s.tv.logged_in());
         assert!(crate::login::load(&s.store).is_none());
         let body = response_json(response).await;
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("not made durable"));
+        assert_eq!(body["committed"], true);
+        assert_eq!(body["durable"], false);
+        let retry = jiotv_logout(State(s.clone())).await;
+        assert_eq!(retry.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[tokio::test]
@@ -2519,10 +2594,10 @@ mod tests {
         assert!(!s.extras.connected());
         assert!(crate::extras::Credentials::load(&s.store).is_none());
         let body = response_json(response).await;
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("not made durable"));
+        assert_eq!(body["committed"], true);
+        assert_eq!(body["durable"], false);
+        let retry = extras_logout(State(s.clone())).await;
+        assert_eq!(retry.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[tokio::test]

@@ -183,6 +183,33 @@ class ProviderLoginTransferServiceTest {
     }
 
     @Test
+    fun `expiry is rechecked under the manager lock immediately before the atomic write`() = runBlocking {
+        val source = manager()
+        source.storeSession(jiotvSession(), makeActive = true)
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+        val destination = manager()
+        var calls = 0
+        val crossingExpiry = ProviderLoginTransferService(destination, installationIds()) {
+            if (calls++ == 0) now else now + 3_600_000L
+        }
+        try {
+            crossingExpiry.import(exported, passphrase, setOf(ProviderId.JIOTV))
+            fail("expected expiry at the locked write boundary")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.EXPIRED_SESSION, error.failure)
+        }
+        assertNull(destination.session(ProviderId.JIOTV))
+
+        try {
+            ProviderLoginTransferService(manager(), installationIds()) { -1L }
+                .import(exported, passphrase, setOf(ProviderId.JIOTV))
+            fail("pre-epoch clock must be rejected")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.INVALID_CLOCK, error.failure)
+        }
+    }
+
+    @Test
     fun `a mixed bundle previews expired entries disabled and imports the valid sibling`() = runBlocking {
         val valid = TransferSession(
             TransferProvider.JIOTV,

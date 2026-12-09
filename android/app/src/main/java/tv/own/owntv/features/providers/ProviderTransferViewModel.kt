@@ -424,10 +424,17 @@ internal fun reconciledExportSelection(
 internal object ExportWriteGate {
     private val inFlight = AtomicBoolean(false)
 
-    fun isInFlight(): Boolean = inFlight.get() || ProviderTransferDocumentIo.hasLiveWrite()
+    fun isInFlight(limiter: DocumentIoLimiter? = null): Boolean {
+        val liveWrites = limiter?.live(DocumentIoKind.WRITE)
+            ?: (if (ProviderTransferDocumentIo.hasLiveWrite()) 1 else 0)
+        return inFlight.get() || liveWrites > 0
+    }
 
-    fun tryStart(): Boolean =
-        !ProviderTransferDocumentIo.hasLiveWrite() && inFlight.compareAndSet(false, true)
+    fun tryStart(limiter: DocumentIoLimiter? = null): Boolean {
+        val liveWrites = limiter?.live(DocumentIoKind.WRITE)
+            ?: (if (ProviderTransferDocumentIo.hasLiveWrite()) 1 else 0)
+        return liveWrites == 0 && inFlight.compareAndSet(false, true)
+    }
 
     fun finish() {
         inFlight.set(false)

@@ -10,6 +10,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipException
 import javax.xml.XMLConstants
@@ -136,6 +137,14 @@ internal class AddonGuideImporter(
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
+        // OkHttp may follow a Retry-After response even with connection retries disabled. A
+        // request-scoped network-interceptor counter rejects every second wire attempt.
+        .addNetworkInterceptor { chain ->
+            val attempts = chain.request().tag(AtomicInteger::class.java)
+                ?: throw IOException("Missing guide request budget")
+            if (attempts.incrementAndGet() > 1) throw IOException("Guide request limit reached")
+            chain.proceed(chain.request())
+        }
         .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
@@ -151,6 +160,7 @@ internal class AddonGuideImporter(
                 .get()
                 .header("Accept-Encoding", "gzip")
                 .cacheControl(CacheControl.FORCE_NETWORK)
+                .tag(AtomicInteger::class.java, AtomicInteger())
                 .build(),
         )
         // Keep the continuation pending while both downloading and parsing. Cancellation then
