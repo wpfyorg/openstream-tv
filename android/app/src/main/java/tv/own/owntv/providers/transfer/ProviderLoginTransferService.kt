@@ -1,0 +1,187 @@
+package tv.own.owntv.providers.transfer
+
+import tv.own.owntv.providers.ProviderAccount
+import tv.own.owntv.providers.ProviderCredentials
+import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderInstallationIds
+import tv.own.owntv.providers.ProviderSession
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.ProviderSessionMutation
+import tv.own.owntv.providers.jiotvplus.JioTvPlusDevice
+
+/** One session the current installation can offer for export. Never carries a credential. */
+data class TransferExportCandidate(
+    val provider: ProviderId,
+    val expiresAtEpochMillis: Long?,
+)
+
+/** A decrypted file's credential-free preview. */
+data class TransferPreviewCandidate(
+    val provider: ProviderId,
+    val expiresAtEpochMillis: Long?,
+    val replacesExisting: Boolean,
+    val expired: Boolean,
+)
+
+data class TransferPreview(
+    val candidates: List<TransferPreviewCandidate>,
+)
+
+/**
+ * Maps between the shared encrypted transfer format and the Android session boundary.
+ *
+ * Export strips installation identity (`deviceId`, `deviceAndroidId`, device model) because it
+ * belongs to the exporting app installation. Import binds each portable token set to *this*
+ * installation's identity, then commits all selected sessions in one manager write. The provider
+ * still decides whether it accepts the transferred tokens; a rejection follows the existing
+ * playback/refresh failure path and requires a real sign-in.
+ */
+class ProviderLoginTransferService(
+    private val manager: ProviderSessionManager,
+    private val installationIds: ProviderInstallationIds,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
+    suspend fun exportCandidates(): List<TransferExportCandidate> {
+        val candidates = mutableListOf<TransferExportCandidate>()
+        for (provider in SUPPORTED_PROVIDERS) {
+            val session = manager.session(provider) ?: continue
+            if (session.isExpiredAt(clock())) continue
+            if (transferSession(session) == null) continue
+            candidates += TransferExportCandidate(provider, session.expiresAtEpochMillis)
+        }
+        return candidates
+    }
+
+    suspend fun export(selected: Set<ProviderId>, passphrase: CharArray): ByteArray {
+        if (selected.any { it !in SUPPORTED_PROVIDERS }) {
+            throw TransferException(TransferFailure.UNSUPPORTED_PROVIDER)
+        }
+        val providers = selected.toSet()
+        if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
+        val sessions = mutableListOf<TransferSession>()
+        for (provider in SUPPORTED_PROVIDERS) {
+            if (provider !in providers) continue
+            val session = manager.session(provider)
+                ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+            if (session.isExpiredAt(clock())) throw TransferException(TransferFailure.EXPIRED_SESSION)
+            sessions += transferSession(session)
+                ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+        }
+        val document = TransferDocument(clock() / 1000L, sessions)
+        return ProviderLoginTransferCrypto.encrypt(document, passphrase)
+    }
+
+    suspend fun preview(file: ByteArray, passphrase: CharArray): TransferPreview {
+        val document = ProviderLoginTransferCrypto.decrypt(file, passphrase)
+        val now = clock()
+        val candidates = document.sessions.map { session ->
+            val provider = androidProvider(session.provider)
+            TransferPreviewCandidate(
+                provider = provider,
+                expiresAtEpochMillis = session.expiresAtEpochMillis,
+                replacesExisting = manager.session(provider) != null,
+                expired = session.isExpiredAt(now),
+            )
+        }
+        return TransferPreview(candidates)
+    }
+
+    suspend fun import(
+        file: ByteArray,
+        passphrase: CharArray,
+        selected: Set<ProviderId>,
+    ): ProviderSessionMutation {
+        val document = ProviderLoginTransferCrypto.decrypt(file, passphrase)
+        if (selected.any { it !in SUPPORTED_PROVIDERS }) {
+            throw TransferException(TransferFailure.UNSUPPORTED_PROVIDER)
+        }
+        val providers = selected.toSet()
+        if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
+        val now = clock()
+        val sessions = mutableListOf<ProviderSession>()
+        for (provider in SUPPORTED_PROVIDERS) {
+            if (provider !in providers) continue
+            val transfer = document.session(transferProvider(provider))
+                ?: throw TransferException(TransferFailure.INVALID_SESSION)
+            if (transfer.isExpiredAt(now)) throw TransferException(TransferFailure.EXPIRED_SESSION)
+            transfer.requireComplete()
+            if (manager.session(provider) != null) {
+                throw TransferException(TransferFailure.EXISTING_SESSION)
+            }
+            sessions += localSession(transfer, now)
+        }
+        return manager.importSessions(sessions)
+    }
+
+    private fun transferSession(session: ProviderSession): TransferSession? = try {
+        val provider = transferProvider(session.provider)
+        val credentials = when (provider) {
+            TransferProvider.JIOTV -> session.credentials.asMap().filterKeys {
+                it in TransferProvider.JIOTV.credentialKeys
+            }
+            TransferProvider.JIOTV_PLUS -> session.credentials.asMap().filterKeys {
+                it in TransferProvider.JIOTV_PLUS.credentialKeys
+            }
+        }
+        TransferSession(
+            provider = provider,
+            issuedAtEpochMillis = session.issuedAtEpochMillis,
+            expiresAtEpochMillis = session.expiresAtEpochMillis,
+            credentials = credentials,
+        ).also { it.requireComplete() }
+    } catch (_: TransferException) {
+        null
+    }
+
+    private fun localSession(transfer: TransferSession, now: Long): ProviderSession {
+        val provider = androidProvider(transfer.provider)
+        val credentials = when (transfer.provider) {
+            TransferProvider.JIOTV -> buildMap {
+                putAll(transfer.credentials.filterKeys { it in TransferProvider.JIOTV.credentialKeys })
+                // Bind the transferred account tokens to this installation's own identity. Never
+                // copy the exporting device's id or the OS/Keystore material behind it.
+                put("deviceId", installationIds.jioTvDeviceId())
+            }
+            TransferProvider.JIOTV_PLUS -> {
+                val device = JioTvPlusDevice(androidId = installationIds.jioTvPlusAndroidId())
+                buildMap {
+                    putAll(
+                        transfer.credentials.filterKeys {
+                            it in TransferProvider.JIOTV_PLUS.credentialKeys
+                        },
+                    )
+                    put("deviceAndroidId", device.androidId)
+                    put("deviceModel", device.model)
+                    put("deviceManufacturer", device.manufacturer)
+                    put("deviceOsVersion", device.osVersion)
+                }
+            }
+        }
+        val accountId = when (transfer.provider) {
+            TransferProvider.JIOTV -> transfer.value("crm")
+            TransferProvider.JIOTV_PLUS -> transfer.value("subscriberId")
+        }
+        return ProviderSession(
+            provider = provider,
+            credentials = ProviderCredentials.of(credentials),
+            account = accountId?.takeIf { it.isNotBlank() }?.let { ProviderAccount(it) },
+            issuedAtEpochMillis = transfer.issuedAtEpochMillis.coerceAtMost(now),
+            expiresAtEpochMillis = transfer.expiresAtEpochMillis,
+        )
+    }
+
+    private fun transferProvider(provider: ProviderId): TransferProvider = when (provider) {
+        ProviderId.JIOTV -> TransferProvider.JIOTV
+        ProviderId.JIOTV_PLUS -> TransferProvider.JIOTV_PLUS
+        else -> throw TransferException(TransferFailure.UNSUPPORTED_PROVIDER)
+    }
+
+    private fun androidProvider(provider: TransferProvider): ProviderId = when (provider) {
+        TransferProvider.JIOTV -> ProviderId.JIOTV
+        TransferProvider.JIOTV_PLUS -> ProviderId.JIOTV_PLUS
+    }
+
+    companion object {
+        val SUPPORTED_PROVIDERS = listOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS)
+    }
+}

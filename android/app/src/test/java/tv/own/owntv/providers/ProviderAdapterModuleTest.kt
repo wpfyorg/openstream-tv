@@ -32,12 +32,49 @@ class ProviderAdapterModuleTest {
                 .toFile(),
         )
 
+    private fun idsModule(ids: ProviderInstallationIds = ids()) = module { single { ids } }
+
+    private fun jioTvDeviceId(adapter: ProviderAdapter): String {
+        val field = JioTvAdapter::class.java.getDeclaredField("deviceId")
+        field.isAccessible = true
+        return field.get(adapter) as String
+    }
+
+    private fun jioTvPlusAndroidId(adapter: ProviderAdapter): String {
+        val field = JioTvPlusAdapter::class.java.getDeclaredField("device")
+        field.isAccessible = true
+        return (field.get(adapter) as tv.own.owntv.providers.jiotvplus.JioTvPlusDevice).androidId
+    }
+
+    @Test
+    fun `adapters resolve the one installation identity singleton`() {
+        val ids = ids()
+        val koin = koinApplication {
+            modules(
+                module { single { OkHttpClient() } },
+                idsModule(ids),
+                providerAdapterModule(),
+            )
+        }.koin
+
+        assertSame(ids, koin.get<ProviderInstallationIds>())
+        assertEquals(
+            ids.jioTvDeviceId(),
+            jioTvDeviceId(koin.get<ProviderAdapter>(named(ProviderId.JIOTV))),
+        )
+        assertEquals(
+            ids.jioTvPlusAndroidId(),
+            jioTvPlusAndroidId(koin.get<ProviderAdapter>(named(ProviderId.JIOTV_PLUS))),
+        )
+    }
+
     @Test
     fun `getAll resolves each compiled adapter exactly once`() {
         val koin = koinApplication {
             modules(
                 module { single { OkHttpClient() } },
-                providerAdapterModule(ids()),
+                idsModule(),
+                providerAdapterModule(),
             )
         }.koin
 
@@ -57,7 +94,8 @@ class ProviderAdapterModuleTest {
         val koin = koinApplication {
             modules(
                 module { single { OkHttpClient() } },
-                providerAdapterModule(ids()),
+                idsModule(),
+                providerAdapterModule(),
             )
         }.koin
 

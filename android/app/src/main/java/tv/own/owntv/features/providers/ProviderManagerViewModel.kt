@@ -413,7 +413,9 @@ class ProviderManagerViewModel(
                 // Neither call opens a pending login, so these cannot occur; if one ever did, it
                 // still must not be dressed up as a completed change.
                 ProviderSessionMutationFailure.STALE_LOGIN,
-                ProviderSessionMutationFailure.ACCOUNT_MISMATCH -> null
+                ProviderSessionMutationFailure.ACCOUNT_MISMATCH,
+                ProviderSessionMutationFailure.INVALID_SESSION,
+                ProviderSessionMutationFailure.EXISTING_SESSION -> null
             }
         }
         _state.update { it.copy(mutationNotice = notice) }
@@ -526,6 +528,10 @@ class ProviderManagerViewModel(
                             LoginFailure.Persistence(result.writeFailure ?: SessionWriteFailure.IO_ERROR),
                         ),
                     )
+                ProviderSessionMutationFailure.INVALID_SESSION ->
+                    setLogin(LoginState.Failed(provider, LoginFailure.Expired))
+                ProviderSessionMutationFailure.EXISTING_SESSION ->
+                    setLogin(LoginState.Failed(provider, LoginFailure.Expired))
             }
         }
     }

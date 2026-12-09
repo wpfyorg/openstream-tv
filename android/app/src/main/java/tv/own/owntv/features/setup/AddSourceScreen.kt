@@ -105,6 +105,8 @@ fun AddSourceScreen(
     // back on [remotePayload], already merged with what is stored, and fills this form.
     onEditFromPhone: (() -> Unit)? = null,
     // Stalker portal. Null = the Stalker option is hidden (e.g. the setup wizard).
+    /** Start as M3U and focus its URL field for the platform's paired-device keyboard. */
+    typeM3uFromPairedPhone: Boolean = false,
     onStartStalker: ((
         name: String,
         portalUrl: String,
@@ -127,9 +129,10 @@ fun AddSourceScreen(
     val editing = initial != null
     var kind by remember {
         mutableStateOf(
-            when (initial?.type) {
-                SourceType.M3U -> SourceKind.M3U
-                SourceType.STALKER -> SourceKind.STALKER
+            when {
+                typeM3uFromPairedPhone && initial == null -> SourceKind.M3U
+                initial?.type == SourceType.M3U -> SourceKind.M3U
+                initial?.type == SourceType.STALKER -> SourceKind.STALKER
                 else -> SourceKind.XTREAM
             },
         )
@@ -477,6 +480,7 @@ fun AddSourceScreen(
         keyboardType: KeyboardType = KeyboardType.Text,
         about: String? = null,
         modifier: Modifier = Modifier,
+        autoEdit: Boolean = false,
     ) = StageFieldRow(
         icon = OwnTVIcon.PENCIL,
         label = label,
@@ -489,6 +493,7 @@ fun AddSourceScreen(
         backLabel = parent,
         submitHint = submitHint,
         modifier = modifier.then(toSubmit),
+        autoEdit = autoEdit,
     )
 
     Box(modifier.fillMaxSize()) {
@@ -550,6 +555,11 @@ fun AddSourceScreen(
                     stringResource(R.string.setup_playlist_url_local_file), m3uUrl, { m3uUrl = it },
                     placeholder = stringResource(R.string.setup_playlist_example), keyboardType = KeyboardType.Uri,
                     about = stringResource(R.string.settings_help_playlist_url),
+                    autoEdit = typeM3uFromPairedPhone && !editing,
+                )
+                field(
+                    stringResource(R.string.ost_playlist_epg_url_optional), epgUrl, { epgUrl = it },
+                    keyboardType = KeyboardType.Uri,
                 )
                 val picked = remember(m3uUrl) { if (m3uUrl.startsWith("/")) java.io.File(m3uUrl).name else null }
                 val fileTitle = stringResource(R.string.settings_choose_local_file)

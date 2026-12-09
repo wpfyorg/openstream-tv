@@ -1,0 +1,385 @@
+package tv.own.owntv.providers.transfer
+
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import tv.own.owntv.providers.ProviderCredentials
+import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderInstallationIds
+import tv.own.owntv.providers.ProviderSession
+import tv.own.owntv.providers.ProviderSessionManager
+import tv.own.owntv.providers.ProviderSessionMutation
+import tv.own.owntv.providers.ProviderSessionCodec
+import tv.own.owntv.providers.ProviderSessionRead
+import tv.own.owntv.providers.ProviderSessionRepository
+import tv.own.owntv.providers.ProviderSessionSnapshot
+import tv.own.owntv.providers.ProviderSessionWrite
+import tv.own.owntv.providers.SessionWriteFailure
+import tv.own.owntv.providers.catalog.CatalogHttp
+import tv.own.owntv.providers.jiotv.JioTvPlaybackSource
+import tv.own.owntv.providers.jiotvplus.JioTvPlusDevice
+import tv.own.owntv.providers.jiotvplus.JioTvPlusPlaybackSource
+import tv.own.owntv.providers.playback.PlaybackFailure
+import tv.own.owntv.providers.playback.PlaybackResolutionException
+
+class ProviderLoginTransferServiceTest {
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    private val now = 1_700_000_000_000L
+    private val passphrase = "correct horse battery staple 2026".toCharArray()
+
+    private class FakeRepository : ProviderSessionRepository {
+        var stored: ProviderSessionSnapshot? = null
+        var failWrite: SessionWriteFailure? = null
+
+        override fun read(): ProviderSessionRead =
+            stored?.let { ProviderSessionRead.Loaded(it) } ?: ProviderSessionRead.Empty
+
+        override fun write(snapshot: ProviderSessionSnapshot): ProviderSessionWrite {
+            failWrite?.let { return ProviderSessionWrite.Failed(it) }
+            stored = ProviderSessionCodec.decode(ProviderSessionCodec.encode(snapshot))
+            return ProviderSessionWrite.Written
+        }
+    }
+
+    private fun jiotvSession(deviceId: String = "source-device"): ProviderSession = ProviderSession(
+        provider = ProviderId.JIOTV,
+        credentials = ProviderCredentials.of(
+            mapOf(
+                "accessToken" to "synthetic-access-token",
+                "refreshToken" to "synthetic-refresh-token",
+                "ssoToken" to "synthetic-sso-token",
+                "crm" to "1000000001",
+                "uniqueId" to "synthetic-unique-id",
+                "deviceId" to deviceId,
+                "lastTokenRefreshTime" to "999999999",
+            ),
+        ),
+        issuedAtEpochMillis = now - 60_000,
+        expiresAtEpochMillis = now + 3_600_000,
+    )
+
+    private fun jiotvPlusSession(androidId: String = "source-plus-device"): ProviderSession = ProviderSession(
+        provider = ProviderId.JIOTV_PLUS,
+        credentials = ProviderCredentials.of(
+            mapOf(
+                "authToken" to "synthetic-plus-auth",
+                "number" to "919000000000",
+                "refreshToken" to "synthetic-plus-refresh",
+                "ssoToken" to "synthetic-plus-sso",
+                "subscriberId" to "synthetic-plus-sub",
+                "unique" to "synthetic-plus-unique",
+                "userId" to "synthetic-plus-user",
+                "deviceAndroidId" to androidId,
+                "deviceModel" to "AFTKA",
+            ),
+        ),
+        issuedAtEpochMillis = now - 60_000,
+        expiresAtEpochMillis = now + 3_600_000,
+    )
+
+    private fun manager(repository: FakeRepository = FakeRepository()): ProviderSessionManager =
+        ProviderSessionManager(repository, Dispatchers.Unconfined)
+
+    private fun installationIds(): ProviderInstallationIds =
+        ProviderInstallationIds(File(temporaryFolder.newFolder(), "provider_installation_ids.txt"))
+
+    private fun service(
+        manager: ProviderSessionManager,
+        ids: ProviderInstallationIds = installationIds(),
+    ) = ProviderLoginTransferService(manager, ids, clock = { now })
+
+    @Test
+    fun `export strips installation identity and import binds the destination identity`() = runBlocking {
+        val repository = FakeRepository()
+        val source = manager(repository)
+        source.storeSession(jiotvSession(), makeActive = true)
+        source.storeSession(jiotvPlusSession())
+        val exported = service(source).export(
+            setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS),
+            passphrase,
+        )
+
+        val decoded = ProviderLoginTransferCrypto.decrypt(exported, passphrase)
+        for (session in decoded.sessions) {
+            assertNull(session.value("deviceId"))
+            assertNull(session.value("deviceAndroidId"))
+            assertNull(session.value("deviceModel"))
+            assertNull(session.value("lastTokenRefreshTime"))
+        }
+
+        val destinationRepository = FakeRepository()
+        val destination = manager(destinationRepository)
+        val ids = installationIds()
+        val result = service(destination, ids).import(
+            exported,
+            passphrase,
+            setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS),
+        )
+        assertTrue(result is ProviderSessionMutation.Applied)
+
+        val imported = requireNotNull(destination.session(ProviderId.JIOTV))
+        assertEquals(ids.jioTvDeviceId(), imported.credentials.value("deviceId"))
+        assertFalse(imported.credentials.value("deviceId") == "source-device")
+        assertEquals("synthetic-access-token", imported.credentials.value("accessToken"))
+        assertEquals("1000000001", imported.account?.id)
+
+        val importedPlus = requireNotNull(destination.session(ProviderId.JIOTV_PLUS))
+        assertEquals(ids.jioTvPlusAndroidId(), importedPlus.credentials.value("deviceAndroidId"))
+        assertFalse(importedPlus.credentials.value("deviceAndroidId") == "source-plus-device")
+        assertEquals("AFTKA", importedPlus.credentials.value("deviceModel"))
+        assertEquals("synthetic-plus-auth", importedPlus.credentials.value("authToken"))
+    }
+
+    @Test
+    fun `preview marks existing logins and import never overwrites or changes active`() = runBlocking {
+        val source = manager()
+        source.storeSession(jiotvSession(), makeActive = true)
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+
+        val destination = manager()
+        destination.storeSession(jiotvPlusSession(), makeActive = true)
+        val destinationService = service(destination)
+
+        val preview = destinationService.preview(exported.copyOf(), passphrase)
+        assertEquals(1, preview.candidates.size)
+        assertFalse(preview.candidates.single().replacesExisting)
+        assertFalse(preview.candidates.single().expired)
+
+        // With no JioTV session on the destination, the import succeeds and the active JioTV+
+        // provider is unchanged.
+        val first = destinationService.import(exported.copyOf(), passphrase, setOf(ProviderId.JIOTV))
+        assertTrue(first is ProviderSessionMutation.Applied)
+        assertEquals(ProviderId.JIOTV_PLUS, destination.activeProvider())
+        assertEquals(ProviderId.JIOTV_PLUS, destination.state.value.activeProvider)
+        val imported = requireNotNull(destination.session(ProviderId.JIOTV))
+        assertEquals("synthetic-access-token", imported.credentials.value("accessToken"))
+
+        // A second import is refused rather than overwriting the working session.
+        try {
+            destinationService.import(exported.copyOf(), passphrase, setOf(ProviderId.JIOTV))
+            fail("expected an existing-session refusal")
+        } catch (e: TransferException) {
+            assertEquals(TransferFailure.EXISTING_SESSION, e.failure)
+        }
+        assertEquals(imported, destination.session(ProviderId.JIOTV))
+        assertTrue(destinationService.preview(exported.copyOf(), passphrase).candidates.single().replacesExisting)
+    }
+
+    @Test
+    fun `a mixed bundle previews expired entries disabled and imports the valid sibling`() = runBlocking {
+        val valid = TransferSession(
+            TransferProvider.JIOTV,
+            now - 60_000,
+            now + 3_600_000,
+            jiotvSession().credentials.asMap().filterKeys {
+                it in TransferProvider.JIOTV.credentialKeys
+            },
+        )
+        val expired = TransferSession(
+            TransferProvider.JIOTV_PLUS,
+            0,
+            1,
+            mapOf(
+                "authToken" to "expired-auth",
+                "number" to "919000000000",
+                "refreshToken" to "expired-refresh",
+                "ssoToken" to "expired-sso",
+                "subscriberId" to "expired-sub",
+                "unique" to "expired-unique",
+                "userId" to "expired-user",
+            ),
+        )
+        val document = TransferDocument(now / 1000, listOf(valid, expired))
+        val file = ProviderLoginTransferCrypto.encrypt(document, passphrase)
+
+        val destination = manager()
+        val destinationService = service(destination)
+        val preview = destinationService.preview(file, passphrase)
+        val plus = preview.candidates.first { it.provider == ProviderId.JIOTV_PLUS }
+        assertTrue(plus.expired)
+        val tv = preview.candidates.first { it.provider == ProviderId.JIOTV }
+        assertFalse(tv.expired)
+
+        val applied = destinationService.import(file, passphrase, setOf(ProviderId.JIOTV))
+        assertTrue(applied is ProviderSessionMutation.Applied)
+        try {
+            destinationService.import(file, passphrase, setOf(ProviderId.JIOTV_PLUS))
+            fail("expected the expired entry to be refused")
+        } catch (e: TransferException) {
+            assertEquals(TransferFailure.EXPIRED_SESSION, e.failure)
+        }
+    }
+
+    @Test
+    fun `an import write failure leaves the destination sessions untouched`() = runBlocking {
+        val source = manager()
+        source.storeSession(jiotvSession(), makeActive = true)
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+
+        val repository = FakeRepository()
+        val destination = manager(repository)
+        destination.storeSession(jiotvPlusSession(), makeActive = true)
+        val before = repository.stored
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+
+        val result = service(destination).import(exported, passphrase, setOf(ProviderId.JIOTV))
+
+        assertTrue(result is ProviderSessionMutation.Rejected)
+        assertNull(destination.session(ProviderId.JIOTV))
+        assertEquals(before, repository.stored)
+    }
+
+    @Test
+    fun `a wrong passphrase and an incomplete provider are refused`() = runBlocking {
+        val source = manager()
+        val incomplete = jiotvSession().copy(
+            credentials = ProviderCredentials.of(
+                mapOf(
+                    "accessToken" to "only",
+                    "deviceId" to "source-device",
+                ),
+            ),
+        )
+        source.storeSession(incomplete, makeActive = true)
+        try {
+            service(source).export(setOf(ProviderId.JIOTV), passphrase)
+            fail("expected a non-portable session")
+        } catch (e: TransferException) {
+            assertEquals(TransferFailure.NON_PORTABLE_SESSION, e.failure)
+        }
+
+        val valid = manager()
+        valid.storeSession(jiotvSession(), makeActive = true)
+        val exported = service(valid).export(setOf(ProviderId.JIOTV), passphrase)
+        try {
+            service(manager()).preview(exported, "another long passphrase".toCharArray())
+            fail("expected a wrong passphrase failure")
+        } catch (e: TransferException) {
+            assertEquals(TransferFailure.DECRYPT_FAILED, e.failure)
+        }
+    }
+
+    @Test
+    fun `an imported session reaches playback and a provider rejection still requires sign in`() = runBlocking {
+        val source = manager()
+        source.storeSession(jiotvSession(), makeActive = true)
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+
+        val destination = manager()
+        service(destination).import(exported, passphrase, setOf(ProviderId.JIOTV))
+        val imported = requireNotNull(destination.session(ProviderId.JIOTV))
+
+        // The playback source reads the imported session exactly as the manager stored it. A
+        // provider 401 is surfaced as UNAUTHORIZED; nothing in the import path turns that into a
+        // working session.
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(401)
+                .message("synthetic rejection")
+                .body("{}".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val playback = JioTvPlaybackSource(CatalogHttp(client), clock = { now })
+        try {
+            playback.resolve(imported, "154")
+            fail("expected the provider rejection to require sign-in")
+        } catch (e: PlaybackResolutionException) {
+            assertEquals(PlaybackFailure.UNAUTHORIZED, e.reason)
+        }
+    }
+
+    @Test
+    fun `an imported JioTV plus session restores with destination identity and reaches playback`() = runBlocking {
+        val sourceManager = manager()
+        sourceManager.storeSession(jiotvPlusSession(), makeActive = true)
+        val encrypted = service(sourceManager).export(setOf(ProviderId.JIOTV_PLUS), passphrase)
+
+        val destinationRepository = FakeRepository()
+        val destinationManager = manager(destinationRepository)
+        val ids = installationIds()
+        val imported = service(destinationManager, ids).import(
+            encrypted,
+            passphrase,
+            setOf(ProviderId.JIOTV_PLUS),
+        )
+        assertTrue(imported is ProviderSessionMutation.Applied)
+
+        // Playback must consume the same destination-bound identity after the persisted snapshot
+        // has been decoded into a fresh manager, not just the in-memory import result.
+        val restoredManager = manager(destinationRepository)
+        restoredManager.restore()
+        val restored = requireNotNull(restoredManager.session(ProviderId.JIOTV_PLUS))
+        val localDevice = JioTvPlusDevice(androidId = ids.jioTvPlusAndroidId())
+        // This is the device profile a normal local JioTV+ sign-in persists alongside its verified
+        // provider credentials; imported and locally signed-in sessions must present the same shape.
+        val localSignedInFixture = jiotvPlusSession(localDevice.androidId).let { local ->
+            local.copy(
+                credentials = ProviderCredentials.of(
+                    local.credentials.asMap() + mapOf(
+                        "deviceModel" to localDevice.model,
+                        "deviceManufacturer" to localDevice.manufacturer,
+                        "deviceOsVersion" to localDevice.osVersion,
+                    ),
+                ),
+            )
+        }
+        assertEquals(localDevice.androidId, restored.credentials.value("deviceAndroidId"))
+        assertEquals(localDevice.model, restored.credentials.value("deviceModel"))
+        assertEquals(localDevice.manufacturer, restored.credentials.value("deviceManufacturer"))
+        assertEquals(localDevice.osVersion, restored.credentials.value("deviceOsVersion"))
+        assertFalse(restored.credentials.value("deviceAndroidId") == "source-plus-device")
+        for (key in listOf("deviceAndroidId", "deviceModel", "deviceManufacturer", "deviceOsVersion")) {
+            assertEquals(localSignedInFixture.credentials.value(key), restored.credentials.value(key))
+        }
+
+        var request: Request? = null
+        var requestBody = ""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val sent = chain.request()
+            request = sent
+            val buffer = okio.Buffer()
+            sent.body?.writeTo(buffer)
+            requestBody = buffer.readUtf8()
+            Response.Builder()
+                .request(sent)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("synthetic")
+                .body(
+                    """{"code":200,"data":{"m3u8":{"auto":"https://cdn.invalid/live.m3u8"},"mpd":{}}}"""
+                        .toResponseBody("application/json".toMediaType()),
+                )
+                .build()
+        }.build()
+        val playback = JioTvPlusPlaybackSource(CatalogHttp(client), clock = { now })
+        val resolved = playback.resolve(restored, "ex_101")
+
+        assertEquals("https://api-jiotvplus.media.jio.com", request?.url?.scheme + "://" + request?.url?.host)
+        assertEquals("/playback/v2/101", request?.url?.encodedPath)
+        assertEquals(localDevice.androidId, request?.header("deviceId"))
+        assertEquals(localDevice.androidId, org.json.JSONObject(requestBody).getString("serialNo"))
+        assertEquals(localDevice.model, org.json.JSONObject(requestBody).getString("model"))
+        assertEquals(localDevice.manufacturer, org.json.JSONObject(requestBody).getString("manufacturer"))
+        assertEquals(localDevice.osVersion, org.json.JSONObject(requestBody).getString("osVersion"))
+        assertEquals("https://cdn.invalid/live.m3u8", resolved.manifestUrl.toString())
+    }
+}

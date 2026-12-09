@@ -1,0 +1,300 @@
+package tv.own.owntv.features.providers
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Offline fixtures for the document IO boundary. A document provider is simulated by a stream that
+ * parks in `read`/`write` and only leaves when its descriptor is closed (or when the test releases
+ * it), so no Android framework, no provider, and no device is involved.
+ */
+class ProviderTransferDocumentIoTest {
+
+    @Test
+    fun `a stalled document read is answered at the deadline and its descriptor is closed`() {
+        val limiter = DocumentIoLimiter()
+        val runner = runner(limiter)
+        val stream = StallingInputStream()
+        val request = runner.request()
+        try {
+            val outcome = runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) {
+                // The production opener registers every provider stream on the request.
+                request.attach(stream)
+                readStreamBounded(stream, 1_024)
+            }
+
+            assertEquals(DocumentIoOutcome.TimedOut, outcome)
+            assertTrue("the provider descriptor must be closed", awaitTrue { stream.closeCalls.get() >= 1 })
+            assertTrue(awaitTrue { stream.readsStarted.get() >= 1 })
+            assertTrue(request.isCancelled())
+            assertTrue("the permit follows the worker", awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
+        } finally {
+            stream.release()
+            runner.shutdown()
+        }
+    }
+
+    @Test
+    fun `a provider that ignores the descriptor close keeps its read permit`() {
+        // A single-permit limiter shows the accounting: the stalled worker is the only allowed read.
+        val limiter = DocumentIoLimiter(maxLiveReads = 1)
+        val runner = runner(limiter)
+        // close() is a no-op for this provider: only the test can release the worker.
+        val stream = StallingInputStream(closeUnblocks = false)
+        val request = runner.request()
+        try {
+            val outcome = runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) {
+                request.attach(stream)
+                readStreamBounded(stream, 1_024)
+            }
+
+            assertEquals(DocumentIoOutcome.TimedOut, outcome)
+            assertTrue(awaitTrue { stream.closeCalls.get() >= 1 })
+            // No early release: the stalled worker still owns the provider, so a second read is
+            // refused instead of accumulating threads and open streams.
+            assertEquals(1, limiter.live(DocumentIoKind.READ))
+            assertFalse(limiter.tryAcquire(DocumentIoKind.READ))
+
+            stream.release()
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
+            assertTrue(limiter.tryAcquire(DocumentIoKind.READ))
+            limiter.release(DocumentIoKind.READ)
+        } finally {
+            stream.release()
+            runner.shutdown()
+        }
+    }
+
+    @Test
+    fun `cancelling a request closes the descriptor before the deadline`() {
+        val limiter = DocumentIoLimiter()
+        val runner = runner(limiter)
+        val stream = StallingInputStream()
+        val request = runner.request()
+        val result = CompletableFuture<DocumentIoOutcome<ImportRead>>()
+        try {
+            val worker = thread(name = "stalled-document-read") {
+                result.complete(
+                    runner.run(DocumentIoKind.READ, request, LONG_DEADLINE, GRACE) {
+                        request.attach(stream)
+                        readStreamBounded(stream, 1_024)
+                    },
+                )
+            }
+            assertTrue(awaitTrue { stream.readsStarted.get() >= 1 })
+
+            val startedAt = System.nanoTime()
+            request.cancel()
+
+            assertTrue(awaitTrue { stream.closeCalls.get() >= 1 })
+            assertEquals(DocumentIoOutcome.Cancelled, result.get(5, TimeUnit.SECONDS))
+            val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000
+            assertTrue("cancellation must not wait for the deadline: ${elapsedMillis}ms", elapsedMillis < 3_000)
+            worker.join(5_000)
+            assertFalse(worker.isAlive)
+        } finally {
+            stream.release()
+            runner.shutdown()
+        }
+    }
+
+    @Test
+    fun `a stream that keeps delivering past the cap is rejected, not buffered`() {
+        val endless = object : InputStream() {
+            override fun read(): Int = 7
+            override fun read(destination: ByteArray, offset: Int, length: Int): Int {
+                destination.fill(7, offset, offset + length)
+                return length
+            }
+        }
+
+        assertEquals(ImportRead.TooLarge, readStreamBounded(endless, 1_024))
+    }
+
+    @Test
+    fun `a stream that ends at the cap is accepted`() {
+        val exact = ByteArray(64) { it.toByte() }
+        val read = readStreamBounded(exact.inputStream(), exact.size)
+        assertTrue(read is ImportRead.Bytes)
+        assertEquals(exact.size, (read as ImportRead.Bytes).bytes.size)
+    }
+
+    @Test
+    fun `a stalled destination write is reported as a failure and frees the write permit`() {
+        val limiter = DocumentIoLimiter()
+        val runner = runner(limiter)
+        val sink = StallingOutputStream()
+        val request = runner.request()
+        try {
+            val outcome = runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
+                request.attach(sink)
+                writeStreamBounded(sink, ByteArray(8))
+                true
+            }
+
+            // A destination that never returns is never reported as saved.
+            assertEquals(DocumentIoOutcome.TimedOut, outcome)
+            assertTrue(awaitTrue { sink.closeCalls.get() >= 1 })
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.WRITE) == 0 })
+
+            // The next export to a healthy destination is accepted again.
+            assertEquals(
+                DocumentIoOutcome.Done(true),
+                runner.run(DocumentIoKind.WRITE, runner.request(), LONG_DEADLINE, GRACE) {
+                    writeStreamBounded(ByteArrayOutputStream(), ByteArray(8))
+                    true
+                },
+            )
+        } finally {
+            sink.release()
+            runner.shutdown()
+        }
+    }
+
+    @Test
+    fun `only one write may be live and the read ceiling is released by its worker`() {
+        val limiter = DocumentIoLimiter(maxLiveReads = 2)
+
+        assertTrue(limiter.tryAcquire(DocumentIoKind.WRITE))
+        assertFalse("a second destination write must be refused", limiter.tryAcquire(DocumentIoKind.WRITE))
+        limiter.release(DocumentIoKind.WRITE)
+        assertTrue(limiter.tryAcquire(DocumentIoKind.WRITE))
+        limiter.release(DocumentIoKind.WRITE)
+
+        assertTrue(limiter.tryAcquire(DocumentIoKind.READ))
+        assertTrue(limiter.tryAcquire(DocumentIoKind.READ))
+        assertFalse("the read ceiling must be bounded", limiter.tryAcquire(DocumentIoKind.READ))
+        assertEquals(2, limiter.live(DocumentIoKind.READ))
+        limiter.release(DocumentIoKind.READ)
+        assertTrue(limiter.tryAcquire(DocumentIoKind.READ))
+        limiter.release(DocumentIoKind.READ)
+        limiter.release(DocumentIoKind.READ)
+    }
+
+    @Test
+    fun `the export gate stays closed until a stalled write worker really stops`() {
+        val limiter = DocumentIoLimiter()
+        val runner = runner(limiter)
+        val sink = StallingOutputStream(closeUnblocks = false)
+        val request = runner.request()
+        ExportWriteGate.finish()
+        assertTrue(ExportWriteGate.tryStart())
+        try {
+            val outcome = runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
+                request.attach(sink)
+                writeStreamBounded(sink, ByteArray(8))
+                true
+            }
+            assertEquals(DocumentIoOutcome.TimedOut, outcome)
+            // The caller must not release the gate on a UI timeout while the write may be running.
+            assertTrue(ExportWriteGate.isInFlight())
+            assertFalse(ExportWriteGate.tryStart())
+        } finally {
+            sink.release()
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.WRITE) == 0 })
+            // The view model releases the gate from the write job's completion.
+            ExportWriteGate.finish()
+        }
+        assertFalse(ExportWriteGate.isInFlight())
+    }
+
+    private fun runner(limiter: DocumentIoLimiter): DocumentIoRunner = DocumentIoRunner(
+        workers = Executors.newCachedThreadPool(daemonThreads("document-io-test")),
+        closeScheduler = Executors.newSingleThreadScheduledExecutor(daemonThreads("document-close-test")),
+        limiter = limiter,
+    )
+
+    private fun daemonThreads(name: String): ThreadFactory = ThreadFactory { runnable ->
+        Thread(runnable, name).apply { isDaemon = true }
+    }
+
+    private fun awaitTrue(timeoutMillis: Long = 3_000, condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(5)
+        }
+        return condition()
+    }
+
+    private companion object {
+        const val DEADLINE = 100L
+        const val GRACE = 300L
+        const val LONG_DEADLINE = 30_000L
+    }
+}
+
+/**
+ * A document provider input that never returns from `read` on its own. Closing the descriptor is
+ * what unblocks it; a provider that ignores that close is simulated with `closeUnblocks = false`,
+ * where only [release] (or the runner's shutdown interrupt) lets the worker leave.
+ */
+private class StallingInputStream(private val closeUnblocks: Boolean = true) : InputStream() {
+
+    private val closed = CountDownLatch(1)
+    private val released = CountDownLatch(1)
+
+    val closeCalls = AtomicInteger(0)
+    val readsStarted = AtomicInteger(0)
+
+    override fun read(): Int = throw IOException("single byte reads are not used")
+
+    override fun read(destination: ByteArray, offset: Int, length: Int): Int {
+        readsStarted.incrementAndGet()
+        while (true) {
+            if (closeUnblocks && closed.await(5, TimeUnit.MILLISECONDS)) break
+            if (released.await(5, TimeUnit.MILLISECONDS)) break
+        }
+        throw IOException("document provider closed while reading")
+    }
+
+    override fun close() {
+        closeCalls.incrementAndGet()
+        closed.countDown()
+    }
+
+    fun release() {
+        released.countDown()
+    }
+}
+
+/** The same stalled provider on the save side: `write` does not return until it is closed. */
+private class StallingOutputStream(private val closeUnblocks: Boolean = true) : OutputStream() {
+
+    private val closed = CountDownLatch(1)
+    private val released = CountDownLatch(1)
+
+    val closeCalls = AtomicInteger(0)
+
+    override fun write(byte: Int) = throw IOException("single byte writes are not used")
+
+    override fun write(source: ByteArray, offset: Int, length: Int) {
+        while (true) {
+            if (closeUnblocks && closed.await(5, TimeUnit.MILLISECONDS)) break
+            if (released.await(5, TimeUnit.MILLISECONDS)) break
+        }
+        throw IOException("document destination closed while writing")
+    }
+
+    override fun close() {
+        closeCalls.incrementAndGet()
+        closed.countDown()
+    }
+
+    fun release() {
+        released.countDown()
+    }
+}
