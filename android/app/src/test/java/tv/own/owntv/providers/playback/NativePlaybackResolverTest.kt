@@ -50,6 +50,7 @@ class NativePlaybackResolverTest {
         override val provider: ProviderId,
         private val onResolve: suspend (ProviderSession, String) -> NativePlayback,
         private val onRefresh: suspend (ProviderSession) -> ProviderSession? = { null },
+        private val onRefreshDue: (suspend (ProviderSession) -> ProviderSession?)? = null,
     ) : ProviderPlaybackSource {
         private val resolveCounter = AtomicInteger()
         private val refreshCounter = AtomicInteger()
@@ -71,6 +72,11 @@ class NativePlaybackResolverTest {
             refreshCounter.incrementAndGet()
             refreshedWith += session
             return onRefresh(session)
+        }
+
+        override suspend fun refreshDue(session: ProviderSession, nowMillis: Long): ProviderSession? {
+            val due = onRefreshDue ?: return refresh(session)
+            return due(session)
         }
     }
 
@@ -168,16 +174,69 @@ class NativePlaybackResolverTest {
     @Test
     fun `due preview or media refresh still cannot rotate the account token`() = runBlocking {
         val manager = manager()
+        val now = 1_990_000L
         val active = session().copy(
-            credentials = ProviderCredentials.of(mapOf("refreshToken" to "synthetic")),
+            credentials = ProviderCredentials.of(mapOf("refreshToken" to "synthetic", "deviceId" to "device")),
             expiresAtEpochMillis = 2_000_000L,
         )
+        assertTrue(providerAccessRenewalDue(active, now))
         manager.storeSession(active, makeActive = true)
         val source = FakeSource(ProviderId.JIOTV, onResolve = { _, _ -> playback() })
-        val resolver = NativePlaybackResolver(manager, listOf(source), nowMillis = { 1_990_000L })
+        val resolver = NativePlaybackResolver(manager, listOf(source), nowMillis = { now })
         resolver.resolve(ProviderId.JIOTV, manager.activeProviderSession()!!.revision, "channel", allowAuthRefresh = false)
         assertEquals(0, source.refreshCount)
         assertEquals(listOf(active), source.resolveCalls)
+    }
+
+    @Test
+    fun `a confirmed access denial after SSO renewal can recover access once`() = runBlocking {
+        checkSsoOnlyAccessRecovery(accessAccepted = true)
+    }
+
+    @Test
+    fun `an access denial after the SSO and access rotations does not refresh again`() = runBlocking {
+        checkSsoOnlyAccessRecovery(accessAccepted = false)
+    }
+
+    private suspend fun checkSsoOnlyAccessRecovery(accessAccepted: Boolean) {
+        val manager = manager()
+        val now = 100_000_000L
+        val active = session().copy(credentials = ProviderCredentials.of(mapOf(
+            "accessToken" to "synthetic-old-access",
+            "refreshToken" to "synthetic-refresh",
+            "ssoToken" to "synthetic-old-sso",
+            "uniqueId" to "unique",
+            "deviceId" to "device",
+            "lastTokenRefreshTime" to "99000",
+            "lastSSOTokenRefreshTime" to "1000",
+        )))
+        assertFalse(providerAccessRenewalDue(active, now))
+        assertTrue(jiotvSsoRenewalDue(active, now))
+        val sso = active.copy(credentials = ProviderCredentials.of(active.credentials.asMap() + ("ssoToken" to "synthetic-new-sso")))
+        val access = sso.copy(credentials = ProviderCredentials.of(sso.credentials.asMap() + ("accessToken" to "synthetic-new-access")))
+        manager.storeSession(active, makeActive = true)
+        val dueCalls = mutableListOf<ProviderSession>()
+        val source = FakeSource(
+            ProviderId.JIOTV,
+            onResolve = { session, _ ->
+                if (session == access && accessAccepted) playback()
+                else throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+            },
+            onRefresh = { access },
+            onRefreshDue = { session -> dueCalls += session; sso },
+        )
+        val resolver = NativePlaybackResolver(manager, listOf(source), nowMillis = { now })
+        val revision = manager.activeProviderSession()!!.revision
+        if (accessAccepted) {
+            val result = resolver.resolve(ProviderId.JIOTV, revision, "channel")
+            assertTrue(result.authRefreshAttempted)
+            assertEquals(manager.activeProviderSession()!!.revision, result.revision)
+        } else {
+            assertEquals(PlaybackFailure.UNAUTHORIZED, failureOf { resolver.resolve(ProviderId.JIOTV, revision, "channel") }.reason)
+        }
+        assertEquals(listOf(active), dueCalls)
+        assertEquals(listOf(sso), source.refreshCalls)
+        assertEquals(listOf(sso, access), source.resolveCalls)
     }
 
     @Test
