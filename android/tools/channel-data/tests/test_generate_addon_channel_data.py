@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ MODULE_PATH = Path(__file__).resolve().parents[1] / "generate_addon_channel_data
 SPEC = importlib.util.spec_from_file_location("addon_channel_data", MODULE_PATH)
 assert SPEC and SPEC.loader
 generator = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = generator
 SPEC.loader.exec_module(generator)
 
 REVISION = "0" * 40

@@ -415,7 +415,22 @@ fun SettingsScreen(
             ManageSourcesScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, onOpenLiveTv = onOpenLiveTv)
         }
         SettingsTab.PROVIDER_TRANSFER -> { tv.own.owntv.features.providers.ProviderTransferScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
-        SettingsTab.ADDONS -> { tv.own.owntv.features.addons.AddonsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
+        SettingsTab.ADDONS -> {
+            if (tv.own.owntv.features.addons.addonAdultProfileId() != null) {
+                tv.own.owntv.features.addons.AddonsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier)
+            } else {
+                tv.own.owntv.features.settings.StageFullPage(
+                    parents = listOf(stringResource(R.string.settings_group_content_metadata)),
+                    title = stringResource(R.string.ost_addons_title),
+                    onBack = { tab = SettingsTab.ROOT },
+                    modifier = modifier,
+                ) {
+                    tv.own.owntv.features.settings.StageSettingsNote(
+                        stringResource(R.string.ost_addons_adult_only), null,
+                    )
+                }
+            }
+        }
         SettingsTab.EPG -> { tv.own.owntv.features.settings.EpgSourcesScreen(onBack = { tab = SettingsTab.ROOT; consumeEpgAdd = false }, modifier = modifier, startOnAdd = consumeEpgAdd) }
         SettingsTab.BACKUP -> { BackupScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }
         SettingsTab.LOCAL_SYNC -> { LocalSyncScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }

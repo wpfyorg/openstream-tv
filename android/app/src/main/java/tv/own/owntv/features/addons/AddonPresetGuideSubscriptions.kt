@@ -33,6 +33,7 @@ internal class AddonPresetGuideSubscriptions(context: Context) {
             .put("refresh", value.refresh.serialize())
             .put("authorization", value.authorization)
             .toString()
+        if (text.length > MAX_RECORD_CHARS) return false
         // A failed commit updates SharedPreferences' in-process map. Roll it back before
         // any later edit can persist that unacknowledged opt-in.
         val key = value.key.preferenceKey()
@@ -75,8 +76,12 @@ internal class AddonPresetGuideSubscriptions(context: Context) {
 
     private fun AddonPresetKey.preferenceKey() = "$profile:$preset"
 
+    private companion object { const val MAX_RECORD_CHARS = 4_096 }
+
     private fun decode(key: AddonPresetKey, text: String): AddonGuideSubscription? {
-        if (text.length > 1600) return null
+        // Canonical percent-encoding can expand a valid Unicode URL; accept the bounded
+        // canonical JSON record that `put` emits rather than losing consent after restart.
+        if (text.length > MAX_RECORD_CHARS) return null
         return try {
             val json = JSONObject(text)
             val url = json.getString("url").toHttpUrlOrNull() ?: return null

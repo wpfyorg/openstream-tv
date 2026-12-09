@@ -236,7 +236,11 @@ internal class AddonPresetGuides(
     private fun due(record: AddonGuideSubscription, data: AddonChannelData, now: Long): Boolean {
         val wait = record.refresh.thresholdMs ?: return false
         val last = readGeneration(record, data)?.updatedAtMs ?: return true
-        return now < last || now - last >= wait
+        // A periodic timer is anchored when consent is saved, while the initial import can finish
+        // later. Allow the bounded import duration so each subsequent on-time tick starts one
+        // refresh instead of systematically skipping every other interval.
+        val importDrift = minOf(MAX_IMPORT_DRIFT_MS, wait / 2)
+        return now < last || now - last >= wait - importDrift
     }
 
     private fun hasBindings(record: AddonGuideSubscription, data: AddonChannelData): Boolean =
@@ -342,6 +346,7 @@ internal class AddonPresetGuides(
         private const val AT = "completed"
         private const val FAILURE = "failure"
         private const val STORAGE = "storage"
+        private const val MAX_IMPORT_DRIFT_MS = 90_000L
         private fun syncName(key: AddonPresetKey) = "addon-guide-sync-${key.profile}-${key.preset}"
         private fun timerName(key: AddonPresetKey) = "addon-guide-timer-${key.profile}-${key.preset}"
         private fun sanitizedName(name: String, fallback: String) =

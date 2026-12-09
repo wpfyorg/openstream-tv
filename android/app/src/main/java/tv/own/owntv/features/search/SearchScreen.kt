@@ -204,13 +204,23 @@ fun SearchScreen(
     val addonRows by liveVm.addonSearchRows.collectAsStateWithLifecycle()
     val scoped = if (addonMode) SearchResults(movies = results.movies, series = results.series) else results
     val rawShown = if (searching) scoped.only(kinds) else curated
-    // While Add-on channels is the selected source, global Search's channel rows are exclusively
-    // the currently authorized cached projection; never mix in Room/provider channel identities.
-    val shown = rawShown
+    // Jump to → Channels is a curated query too: while Add-on channels is selected, replace
+    // ordinary Room rows with the authorized cached projection rather than revealing the wrong scope.
+    val showingAddonCurated = addonMode && !searching && intent == SearchIntent.CHANNELS
+    val addonCurated = addonCuratedChannels(addonMode, showingAddonCurated, addonRows)
+    val shown = if (showingAddonCurated) {
+        SearchResults(movies = rawShown.movies, series = rawShown.series)
+    } else rawShown
+    // While Add-on channels is selected, global Search's channel rows are exclusively the currently
+    // authorized cached projection; never mix in Room/provider channel identities.
     val matches = remember(addonRows, addonMode, query) {
         if (addonMode && searching) addonSearchMatches(addonRows, query) else emptyList()
     }
-    val addonSearch = if (kinds.isEmpty() || SearchKind.LIVE in kinds) matches else emptyList()
+    val addonSearch = when {
+        showingAddonCurated -> addonCurated
+        kinds.isEmpty() || SearchKind.LIVE in kinds -> matches
+        else -> emptyList()
+    }
     // One filter button on lists that kind alone, uncapped; otherwise the kinds are grouped under headings.
     val singleKind = searching && kinds.size == 1
     val entries = searchEntries(shown, grouped = !singleKind, capChannels = searching && !singleKind) +

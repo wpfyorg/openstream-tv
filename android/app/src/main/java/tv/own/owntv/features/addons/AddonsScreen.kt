@@ -866,10 +866,8 @@ private fun AddonsItemsPage(
     var searchFocusReset by remember { mutableIntStateOf(0) }
     var focusedOnce by remember(route.addonId, route.catalogType, route.catalogId) { mutableStateOf(false) }
     var loadMoreRequested by remember(route.addonId, route.catalogType, route.catalogId) { mutableStateOf(false) }
-    val showLoadMore = state.catalogCanSkip && state.catalogWindow == null &&
-        state.catalogItems.isNotEmpty() &&
+    val showLoadMore = state.catalogCanSkip && state.catalogRemoteHasMore &&
         state.catalogPageSize > 0 &&
-        state.catalogItems.size < AddonLimits.MAX_LOADED_ITEMS &&
         state.catalogSkip + state.catalogPageSize <= AddonLimits.MAX_SKIP
     LaunchedEffect(searchFocusReset) {
         if (searchFocusReset == 0) return@LaunchedEffect
@@ -1059,7 +1057,8 @@ private fun AddonsDetailPage(
 ) {
     val preview = state.detailPreview ?: route.preview
     val meta = state.detail
-    val contentType = meta?.type ?: route.type
+    // Keep episode visibility on the same effective type that selected the stream-resolution path.
+    val contentType = state.detailEffectiveType ?: route.type
     val title = meta?.name ?: preview.name
     val rowsFocus = remember { FocusRequester() }
     val streamsFocus = remember { FocusRequester() }

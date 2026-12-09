@@ -121,6 +121,8 @@
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	-
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	Accept-Encoding
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	Content-Encoding
+1	technical	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	Guide request limit reached
+1	technical	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	Missing guide request budget
 2	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	channel
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	desc
 3	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	gzip
@@ -135,6 +137,7 @@
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	stop
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	title
 1	protocol	app/src/main/java/tv/own/owntv/features/addons/AddonGuideImporter.kt	tv
+1	technical	app/src/main/java/tv/own/owntv/features/addons/AddonLiveChoices.kt	auto
 1	empty	app/src/main/java/tv/own/owntv/features/addons/AddonLivePlaylist.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/features/addons/AddonLivePlaylist.kt	SHA-256
 1	technical	app/src/main/java/tv/own/owntv/features/addons/AddonLivePlaylist.kt	

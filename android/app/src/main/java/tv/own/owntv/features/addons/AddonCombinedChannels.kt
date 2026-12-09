@@ -18,6 +18,8 @@ internal object AddonCombinedLimits {
     const val PROCESS_REQUESTS = 180
     // IDs can be much longer than display labels. Bound retained input independently of rows.
     const val MAX_RETAINED_CHARS = 8_000_000
+    /** Cache codec's independent 16 MiB hard cap, with room for headers/status/bindings. */
+    const val PROCESS_CACHE_BUDGET_BYTES = AddonPlaylistCacheCodec.MAX_BYTES - 64 * 1024
     const val MAX_VOLATILE_ARTWORK_CHARS = 1_000_000
     const val MAX_SEEN_PAGE_IDS = 12_000
 }
@@ -249,6 +251,7 @@ internal suspend fun collectCombinedChannels(
     val candidates = ArrayList<AddonChannelCandidate>(minOf(maxCandidates, AddonCombinedLimits.QUICK_CANDIDATES))
     var remaining = maxCandidates
     var remainingChars = AddonCombinedLimits.MAX_RETAINED_CHARS
+    var remainingPersistedBytes = AddonCombinedLimits.PROCESS_CACHE_BUDGET_BYTES
     var requests = 0
 
     // Classify each install's enumerable TV catalogues, in a deterministic order. An excluded
@@ -396,7 +399,14 @@ internal suspend fun collectCombinedChannels(
                         continue
                     }
                     val cost = item.id.length + item.name.length + item.type.length
-                    if (taken >= quota || remaining <= 0 || cost > minOf(remainingChars, charQuota - consumedChars)) {
+                    // The encrypted cache stores every candidate's identifiers again as modified
+                    // UTF fields. Charge worst-case one group + one member per row, including each
+                    // writeUTF length prefix and modified-UTF encoding; real deduplication only saves
+                    // space. This is separate from the retained-character and absolute cache caps.
+                    val persistedName = item.name.takeIf { it.isNotBlank() } ?: item.id
+                    val persistedCost = persistedRowCost(entry.manifest.id, catalog.type, catalog.id, item.type, item.id, persistedName)
+                    if (taken >= quota || remaining <= 0 || cost > minOf(remainingChars, charQuota - consumedChars) ||
+                        (processAll && persistedCost > remainingPersistedBytes)) {
                         return@run AddonCombinedSourceOutcome.CAPPED
                     }
                     candidates += AddonChannelCandidate(
@@ -420,6 +430,7 @@ internal suspend fun collectCombinedChannels(
                     remaining--
                     remainingChars -= cost
                     consumedChars += cost
+                    if (processAll) remainingPersistedBytes -= persistedCost
                 }
                 if (pages > 1 && newRawIds == 0) return@run AddonCombinedSourceOutcome.UNPAGEABLE
                 if (!catalog.supportsSkip) return@run AddonCombinedSourceOutcome.UNPAGEABLE
@@ -459,11 +470,22 @@ internal suspend fun collectCombinedChannels(
             // Processing should admit a bulk channel catalogue without the quick-list's small
             // per-catalogue slice, while reserving row capacity for every other source.
             val quota = if (processAll) {
-                minOf(remaining, sourceAllowance - usedBySource.getOrDefault(installId, 0))
+                // Every install retains its initial fair share until it has had a read. Once an
+                // install is visited (including an empty/failed read), unused capacity is safely
+                // reusable by later catalogues, bounded by both global caps.
+                val firstVisit = installId !in usedBySource
+                val futureReservations = (plans.size - usedBySource.size - if (firstVisit) 1 else 0)
+                    .coerceAtLeast(0) * sourceAllowance
+                (remaining - futureReservations).coerceAtLeast(0)
             } else {
                 maxOf(1, remaining / (reads.size - index))
             }
-            val charQuota = if (processAll) sourceCharAllowance - charsUsedBySource.getOrDefault(installId, 0) else remainingChars
+            val charQuota = if (processAll) {
+                val firstVisit = installId !in charsUsedBySource
+                val futureCharReservations = (plans.size - charsUsedBySource.size - if (firstVisit) 1 else 0)
+                    .coerceAtLeast(0) * sourceCharAllowance
+                (remainingChars - futureCharReservations).coerceAtLeast(0)
+            } else remainingChars
             val before = remaining
             val charsBefore = remainingChars
             pairOutcomes[installId to pair.catalog.id] = if (quota <= 0 || charQuota <= 0) {
@@ -531,3 +553,13 @@ private fun admissibleIdentifier(value: String, maxLength: Int): Boolean {
 
 private fun admissibleText(value: String, maxLength: Int): Boolean =
     value.length <= maxLength && value.none { it < ' ' }
+
+/** Exact DataOutputStream.writeUTF payload size plus a conservative per-row/group allowance. */
+private fun persistedRowCost(install: String, catalogType: String, catalogId: String, type: String, id: String, name: String): Int {
+    fun utf(value: String): Int = 2 + value.sumOf { c ->
+        when (c.code) { in 1..0x7f -> 1; in 0..0x7ff -> 2; else -> 3 }
+    }
+    // group name/kind/match/member count + provenance's five writeUTF fields + slack for row framing.
+    return 64 + utf(name) + utf(AddonChannelKind.TV.name) + utf(AddonChannelMatch.UNIQUE.name) +
+        utf(install) + utf(catalogType) + utf(catalogId) + utf(type) + utf(id)
+}

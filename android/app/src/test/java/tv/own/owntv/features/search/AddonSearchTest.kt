@@ -16,6 +16,15 @@ class AddonSearchTest {
         assertTrue(addonSearchMatches(rows, "  ").isEmpty())
     }
 
+    @Test fun `curated channels use only selected addon projection`() {
+        val room = row(12, "Room channel")
+        val addon = row(-42, "Add-on channel")
+
+        assertEquals(listOf(addon), addonCuratedChannels(addonSelected = true, channelsIntent = true, channels = listOf(addon)))
+        assertTrue(addonCuratedChannels(addonSelected = false, channelsIntent = true, channels = listOf(room)).isEmpty())
+        assertTrue(addonCuratedChannels(addonSelected = true, channelsIntent = false, channels = listOf(addon)).isEmpty())
+    }
+
     @Test fun `search result does not replace ephemeral ids with room identities`() {
         val row = row(-42, "Star")
         assertEquals(row, addonSearchMatches(listOf(row), "star").single())

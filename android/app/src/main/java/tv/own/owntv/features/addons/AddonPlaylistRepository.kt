@@ -39,6 +39,7 @@ internal class AddonPlaylistRepository(
     private val writeLock = Mutex()
     private val _published = MutableStateFlow<AddonPlaylistSnapshot?>(null)
     val published = _published.asStateFlow()
+    val libraryChanges = library.changes
 
     suspend fun activeAdultProfileId(): Long? {
         val id = settings.activeProfileIdNow()

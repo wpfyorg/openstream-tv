@@ -100,6 +100,7 @@ internal suspend fun loadAddonGuideTimeline(
         Map<Long, Map<String, String>>,
         Long,
         Long,
+        Long,
     ) -> Map<Long, List<AddonGuideProgramme>>,
 ): AddonGuideTimeline? {
     val playlist = loadPlaylist(profile) ?: return null
@@ -109,7 +110,7 @@ internal suspend fun loadAddonGuideTimeline(
     val read = if (bindings.isEmpty()) {
         emptyMap()
     } else {
-        loadSchedules(playlist, bindings, now, nextWindowMs)
+        loadSchedules(playlist, bindings, now, nextWindowMs, windowStart)
     }
     val schedules = addonGuideSchedules(channels, read, windowStart, windowEnd)
     // Do not bury the handful of populated rows under thousands of empty catalogue rows.

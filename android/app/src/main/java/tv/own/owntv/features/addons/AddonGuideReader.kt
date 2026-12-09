@@ -13,13 +13,14 @@ internal class AddonGuideReader(private val guides: AddonPresetGuides) {
         candidates: Map<Long, Map<String, String>>,
         now: Long,
         nextWindowMs: Long = 0,
+        windowStartMs: Long = now,
     ): Map<Long, List<AddonGuideProgramme>> {
         if (candidates.isEmpty()) return emptyMap()
         val revision = changes.value
         val presets = candidates.values.flatMap { it.keys }.toSet()
         val generations = guides.generations(data, profile, presets)
         if (generations.isEmpty() || revision != changes.value) return emptyMap()
-        return addonSchedulesFor(candidates, data.presets.map { it.id }, generations, now, nextWindowMs)
+        return addonSchedulesFor(candidates, data.presets.map { it.id }, generations, now, nextWindowMs, windowStartMs)
     }
 }
 
@@ -29,12 +30,13 @@ internal fun addonSchedulesFor(
     generations: Map<String, AddonGuideGeneration>,
     now: Long,
     nextWindowMs: Long = 0,
+    windowStartMs: Long = now,
 ): Map<Long, List<AddonGuideProgramme>> {
     return candidates.mapNotNull { (row, bindings) ->
         val choices = priority.mapNotNull { preset ->
             val id = bindings[preset] ?: return@mapNotNull null
             generations[preset]?.byChannel?.get(id)
-                ?.filter { it.stopMs > now && it.startMs <= now + nextWindowMs }?.takeIf { it.isNotEmpty() }
+                ?.filter { it.stopMs > windowStartMs && it.startMs <= now + nextWindowMs }?.takeIf { it.isNotEmpty() }
         }
         val preferred = choices.firstOrNull { it.any { p -> p.startMs <= now } } ?: choices.firstOrNull()
         preferred?.let { row to it.sortedBy { p -> p.startMs } }
