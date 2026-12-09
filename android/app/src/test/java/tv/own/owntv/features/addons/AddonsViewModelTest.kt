@@ -50,6 +50,7 @@ class AddonsViewModelTest {
         var tvVideos: List<AddonVideo> = emptyList()
         var replyStreams: List<AddonStream>? = null
         var pageForSkip: (Int?) -> List<AddonMetaPreview> = { skip -> previewPage(skip) }
+        var preserveCatalogTypes = false
         var manifestGate: CompletableDeferred<Unit>? = null
 
         override suspend fun fetchManifest(url: HttpUrl): AddonManifest {
@@ -68,7 +69,8 @@ class AddonsViewModelTest {
             catalogGenres += genre
             catalogSources += entry.manifest.id
             lastSearch = search
-            return pageForSkip(skip).map { it.copy(type = catalog.type) }
+            val page = pageForSkip(skip)
+            return if (preserveCatalogTypes) page else page.map { it.copy(type = catalog.type) }
         }
 
         override suspend fun fetchMeta(entry: AddonEntry, type: String, id: String): AddonMeta? {
@@ -345,17 +347,43 @@ class AddonsViewModelTest {
         vm.openCatalog(source.manifest.catalogs.first { it.type == "tv" })
         assertEquals(AddonCatalogWindow(0, 1_694), vm.state.value.catalogWindow)
         assertEquals(AddonLimits.PAGE_SIZE, vm.state.value.catalogItems.size)
-        assertFalse(vm.loadMore())
         while (vm.moveCatalogWindow(forward = true)) Unit
         assertEquals("synth:tv:1693", vm.state.value.catalogItems.last().id)
         assertEquals(listOf<Int?>(null), source.catalogSkips)
-        assertTrue(vm.moveCatalogWindow(forward = false))
         source.pageForSkip = { emptyList() }
+        // Local window navigation does not fetch. Explicit remote paging uses the raw offset.
+        assertTrue(vm.loadMore())
+        assertEquals(listOf(null, 1_694), source.catalogSkips)
+        assertFalse(vm.loadMore())
+        assertTrue(vm.moveCatalogWindow(forward = false))
         vm.searchCatalog("narrow result")
         assertNull(vm.state.value.catalogWindow)
         assertFalse(vm.moveCatalogWindow(forward = true))
         vm.closeBrowser()
         assertEquals(AddonRoute.Library, vm.state.value.route)
+    }
+
+    @Test fun `a remote page containing only filtered rows does not end paging`() {
+        fun item(id: String, type: String) = AddonMetaPreview(id, type, id, null, null, null, null, emptyList())
+        val source = FakeSource().apply {
+            preserveCatalogTypes = true
+            pageForSkip = { skip ->
+                when (skip) {
+                    null -> listOf(item("synth:tv:one", "tv"))
+                    1 -> listOf(item("synth:movie:two", "movie"))
+                    2 -> listOf(item("synth:tv:three", "tv"))
+                    else -> emptyList()
+                }
+            }
+        }
+        val vm = viewModel(source, filter = AddonBrowseSection.TV)
+        vm.openAddon(source.manifest.id)
+        vm.openCatalog(source.manifest.catalogs.first { it.type == "tv" })
+        assertTrue(vm.loadMore())
+        assertEquals(listOf("synth:tv:one"), vm.state.value.catalogItems.map { it.id })
+        assertTrue(vm.loadMore())
+        assertEquals(listOf(null, 1, 2), source.catalogSkips)
+        assertEquals(listOf("synth:tv:one", "synth:tv:three"), vm.state.value.catalogItems.map { it.id })
     }
 
     @Test fun `back walks detail to items to catalogs to library`() {
