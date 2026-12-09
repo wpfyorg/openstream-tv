@@ -234,6 +234,9 @@ fun PlayerHud(
     onToastOk: (() -> Unit)? = null,
     // Live only: the Sources button and its list. Null hides the button.
     sources: HudSources? = null,
+    /** Profile/source-eligible recently played live channels, shown only in fullscreen live HUD. */
+    recentLiveChannels: List<tv.own.owntv.core.database.entity.ChannelEntity> = emptyList(),
+    onSelectRecentLiveChannel: ((tv.own.owntv.core.database.entity.ChannelEntity) -> Unit)? = null,
 ) {
     // Nothing that ticks is read in this root scope: with the controls hidden it used to recompose
     // the whole HUD once a second for a position nobody could see. The offset, the archive clock and the
@@ -649,6 +652,12 @@ fun PlayerHud(
             )
         }
 
+        // The Final Player's Global Scrim: the whole picture is slightly darkened while the HUD is
+        // up, so the chrome stays readable on a bright stadium/scoreboard frame. It is plain
+        // translucency — never a blur — and it disappears with the controls. Drawn before the info
+        // overlay so that overlay keeps its own contrast.
+        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(0.58f)))
+
         // Stream technical info — drawn over everything (and kept up even when the controls auto-hide), so
         // you can read live bitrate/buffer while watching. Toggled from the bottom bar's info button.
         if (showInfo) {
@@ -701,16 +710,16 @@ fun PlayerHud(
             Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(210.dp)
                 .gradientWash(
                     vertical = true,
-                    0.0f to hudShade(0.72f),
-                    0.5f to hudShade(0.68f),
+                    0.0f to hudShade(0.84f),
+                    0.48f to hudShade(0.78f),
                     1.0f to Color.Transparent,
                 ))
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(260.dp)
                 .gradientWash(
                     vertical = true,
                     0.0f to Color.Transparent,
-                    0.45f to hudShade(0.68f),
-                    1.0f to hudShade(0.78f),
+                    0.45f to hudShade(0.72f),
+                    1.0f to hudShade(0.86f),
                 ))
 
             // The active engine (MPV/EXO) leads the mini chips so users can always tell which player is on.
@@ -721,12 +730,10 @@ fun PlayerHud(
                 player, isLive, listOfNotNull(engineChip) + streamChips.ifEmpty { listOfNotNull(videoRes) }, duration, onBack,
                 modifier = Modifier.align(Alignment.TopStart),
                 below = matchLine,
-                trailing = if (error == null) liveEpgCard else null,
-                // Hidden behind an error overlay along with the rest of the chrome: a clock ticking
-                // over a failure message just draws the eye to the wrong thing.
-                centre = if (error == null) {
-                    { PlayerClock(watchingMs = watchingWallMs?.invoke()) }
-                } else null,
+                // The clock card is always the top-right corner of the Final Player. It carries the
+                // archive's own instant beside the current one when a replay is on screen.
+                watchingMs = watchingWallMs?.invoke(),
+                showClock = error == null,
             )
 
             // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
@@ -780,7 +787,14 @@ fun PlayerHud(
                     onOpenDialog = { requested ->
                         if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
                     }, onPip = onPip, onAudioMode = onAudioMode, nativeControlsLimited = nativeControlsLimited,
-                    onMultiview = onMultiview, onRecordThis = onRecordThis, recordingThis = recordingThis, onBack = onBack,
+                    onMultiview = onMultiview, onRecordThis = onRecordThis, recordingThis = recordingThis,
+                    // The live guide's programme header, now inside the Now Playing panel rather than
+                    // floating over the top-right of the picture.
+                    guideHeader = liveEpgCard,
+                    // Recents keep the exact live-only/visibility/dialog gating they had as a strip.
+                    recentChannels = if (isLive && !inert && !showInfo && dialog == HudDialog.NONE) recentLiveChannels else emptyList(),
+                    onSelectRecentChannel = onSelectRecentLiveChannel,
+                    onBack = onBack,
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
             }

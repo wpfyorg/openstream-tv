@@ -1,5 +1,6 @@
 package tv.own.owntv.providers.jiotvplus
 
+import android.util.Log
 import java.io.IOException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -9,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
+import tv.own.owntv.BuildConfig
 import tv.own.owntv.providers.ProviderCredentials
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSession
@@ -27,9 +29,10 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * `PlaybackResponse::to_live_url_output`, and the extras branches of `src/stream.rs`/`src/dash.rs`.
  *
  * The playback call posts the official TV+ device body and the account headers (`rmn`, `deviceId`,
- * `ssotoken`, `uniqueid`, `subId`, `x-accesstoken`) that authorize it. The resolver prefers HLS,
- * matching the live route, then DASH; a DASH response with a `keyURL` becomes Widevine with the
- * separate license header set, and a response with no license is not given one.
+ * `ssotoken`, `uniqueid`, `subId`, `x-accesstoken`) that authorize it. The resolver prefers DASH,
+ * retaining HLS for channels without DASH; a DASH response with a `keyURL` becomes Widevine with the
+ * separate license header set, and a response with no license is not given one. Both containers
+ * renew their provider-issued media URL on a CDN denial instead of rotating the account.
  *
  * Only the JioTV+ player user-agent and the media session cookie are sent to the CDN; account
  * headers go only to the provider API, the AES-128 key request bound to the provider's key
@@ -54,12 +57,20 @@ internal class JioTvPlusPlaybackSource(
         val authToken = credentials.value(CRED_AUTH_TOKEN).orEmpty()
         val device = deviceIdentity(credentials)
         if (authToken.isEmpty() || device == null) {
+            JioTvPlusPlaybackDiagnostics.marker(
+                if (authToken.isEmpty()) JioTvPlusPlaybackMarker.PLAYBACK_AUTH_MISSING
+                else JioTvPlusPlaybackMarker.PLAYBACK_DEVICE_IDENTITY_INCOMPLETE,
+            )
             throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
         }
 
         val body = try {
             http.read(playbackRequest(credentials, contentId, authToken, device))
         } catch (failure: IOException) {
+            JioTvPlusPlaybackDiagnostics.httpFailure(
+                JioTvPlusPlaybackMarker.PLAYBACK_HTTP_FAILURE,
+                httpStatus(failure),
+            )
             throw PlaybackResolutionException(failureFor(failure))
         }
         val root = try {
@@ -69,27 +80,20 @@ internal class JioTvPlusPlaybackSource(
         }
         val code = intValue(root.opt(KEY_CODE))
         if (code == 401 || code == 403) {
+            JioTvPlusPlaybackDiagnostics.providerCode(code)
             throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
         }
         val data = root.optJSONObject(KEY_DATA)
             ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         val links = parseLinks(data)
+        // Rust prefers playback.data.extID, then a catalogue extId. This Android source has no
+        // scoped catalogue lookup, so unknown/missing response IDs stay empty rather than substituting
+        // the playback content ID or adding another request/cache.
+        val externalId = externalId(data)
 
         val hls = links.hlsCandidate()
-        if (hls.isNotEmpty()) {
-            val manifest = absoluteHttpUrl(withCommonHdnea(hls, links.hlsUrls))
-            return NativePlayback(
-                manifestUrl = manifest,
-                protocol = PlaybackProtocol.HLS,
-                headers = mediaHeaders(manifest),
-                // AES-128 key requests need the extras key header profile, but those credentials
-                // must stay off the manifest and segment requests. The key request is bound to the
-                // provider's fixed key origin and path.
-                key = keyRequest(credentials, contentId, hdneaToken(manifest)),
-            )
-        }
-
         val dash = links.dashCandidate()
+        JioTvPlusPlaybackDiagnostics.candidates(hls.isNotEmpty(), dash.isNotEmpty(), dash.isNotEmpty() && links.keyUrl.isNotBlank())
         if (dash.isNotEmpty()) {
             val manifest = absoluteHttpUrl(withCommonHdnea(dash, links.dashUrls))
             val license = links.keyUrl.trim()
@@ -109,6 +113,27 @@ internal class JioTvPlusPlaybackSource(
                 protocol = PlaybackProtocol.DASH,
                 headers = mediaHeaders(manifest),
                 drm = drm,
+                // A CDN 401/403 on this manifest or a DASH segment must renew the provider-issued
+                // media URL, never rotate the account: the Rust reference re-resolves a fresh
+                // `/render.mpd` URL from `get_drm_mpd` for every manifest read, so an expired
+                // `keyURL`/`__hdnea__` is replaced rather than treated as a dead login. Rotating
+                // instead would spend a single-use refresh token on a denial it cannot fix.
+                renewMediaUrlOnDenial = true,
+            )
+        }
+
+        if (hls.isNotEmpty()) {
+            val manifest = absoluteHttpUrl(withCommonHdnea(hls, links.hlsUrls))
+            return NativePlayback(
+                manifestUrl = manifest,
+                protocol = PlaybackProtocol.HLS,
+                headers = mediaHeaders(manifest),
+                diagnosticProvider = provider,
+                renewMediaUrlOnDenial = true,
+                // AES-128 key requests need the extras key header profile, but those credentials
+                // must stay off the manifest and segment requests. The key request is bound to the
+                // provider's fixed key origin and path.
+                key = keyRequest(credentials, externalId, hdneaToken(manifest)),
             )
         }
 
@@ -126,7 +151,10 @@ internal class JioTvPlusPlaybackSource(
         val authToken = credentials.value(CRED_AUTH_TOKEN).orEmpty()
         val refreshToken = credentials.value(CRED_REFRESH_TOKEN).orEmpty()
         val deviceId = credentials.value(CRED_DEVICE_ANDROID_ID).orEmpty()
-        if (authToken.isEmpty() || refreshToken.isEmpty() || deviceId.isEmpty()) return null
+        if (authToken.isEmpty() || refreshToken.isEmpty() || deviceId.isEmpty()) {
+            JioTvPlusPlaybackDiagnostics.marker(JioTvPlusPlaybackMarker.REFRESH_PREREQUISITE_MISSING)
+            return null
+        }
 
         val payload = JSONObject()
             .put(KEY_REFRESH_TOKEN, refreshToken)
@@ -142,28 +170,41 @@ internal class JioTvPlusPlaybackSource(
             .build()
         val body = try {
             http.read(request)
-        } catch (_: IOException) {
-            return null
+        } catch (failure: IOException) {
+            JioTvPlusPlaybackDiagnostics.httpFailure(
+                JioTvPlusPlaybackMarker.REFRESH_HTTP_FAILURE,
+                httpStatus(failure),
+            )
+            if (isRejectedRefresh(failure)) return null
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
         val parsed = try {
             JSONObject(body)
         } catch (_: JSONException) {
+            JioTvPlusPlaybackDiagnostics.marker(JioTvPlusPlaybackMarker.REFRESH_INVALID_RESPONSE)
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
+        val newToken = stringValue(parsed.opt(KEY_AUTH_TOKEN)) ?: run {
+            JioTvPlusPlaybackDiagnostics.marker(JioTvPlusPlaybackMarker.REFRESH_MISSING_ACCESS_TOKEN)
             return null
         }
-        val newToken = stringValue(parsed.opt(KEY_AUTH_TOKEN)) ?: return null
         val newRefresh = stringValue(parsed.opt(KEY_REFRESH_TOKEN))
 
         val now = clock()
         val expiry = tokenExpiry(newToken, now)
-        if (expiry is TokenExpiry.Expired) return null
+        if (expiry is TokenExpiry.Expired) {
+            JioTvPlusPlaybackDiagnostics.marker(JioTvPlusPlaybackMarker.REFRESH_EXPIRED_ACCESS_TOKEN)
+            return null
+        }
         val updated = credentials.asMap().toMutableMap()
         updated[CRED_AUTH_TOKEN] = newToken
         if (!newRefresh.isNullOrEmpty()) updated[CRED_REFRESH_TOKEN] = newRefresh
+        // The previous access token's expiry does not apply to this newly issued token.
         val newExpiry = (expiry as? TokenExpiry.At)?.epochMillis
-            ?.takeIf { it >= session.issuedAtEpochMillis }
-            ?: session.expiresAtEpochMillis
+        JioTvPlusPlaybackDiagnostics.marker(JioTvPlusPlaybackMarker.REFRESH_ACCEPTED)
         return session.copy(
             credentials = ProviderCredentials.of(updated),
+            issuedAtEpochMillis = now,
             expiresAtEpochMillis = newExpiry,
         )
     }
@@ -219,12 +260,13 @@ internal class JioTvPlusPlaybackSource(
      * The HLS AES-128 key request, ported from `Client::key_headers` in `src/extras.rs`: the extras
      * key endpoint requires the account's `ssotoken`, `accesstoken`, `subscriberid`, `crmid`,
      * `uniqueId`, `deviceId`, `appkey`, `usergroup`, `os`, `devicetype` and `versionCode` alongside
-     * `srno` and `channelId`. These headers are scoped to the exact key origin and path in
-     * [PlaybackKeyRequest] and never reach a manifest, segment or licence request.
+     * `srno` and `channelId`. [externalId] is the provider's playback response `data.extID`, the
+     * same external id the Rust client supplies. These headers are scoped to the exact key origin
+     * and path in [PlaybackKeyRequest] and never reach a manifest, segment or licence request.
      */
     private fun keyRequest(
         credentials: ProviderCredentials,
-        contentId: String,
+        externalId: String,
         hdneaToken: String?,
     ): PlaybackKeyRequest {
         val subscriberId = credentials.value(CRED_SUBSCRIBER_ID).orEmpty()
@@ -240,7 +282,7 @@ internal class JioTvPlusPlaybackSource(
                 put(KEY_HEADER_SSO_TOKEN, credentials.value(CRED_SSO_TOKEN).orEmpty())
                 put(KEY_HEADER_ACCESS_TOKEN, credentials.value(CRED_AUTH_TOKEN).orEmpty())
                 put(KEY_HEADER_SRNO, KEY_SRNO)
-                put(KEY_HEADER_CHANNEL_ID, contentId)
+                put(KEY_HEADER_CHANNEL_ID, externalId)
                 put(KEY_HEADER_SUBSCRIBER_ID, subscriberId)
                 put(KEY_HEADER_CRM_ID, subscriberId)
                 put(KEY_HEADER_UNIQUE_ID, credentials.value(CRED_UNIQUE).orEmpty())
@@ -307,17 +349,25 @@ internal class JioTvPlusPlaybackSource(
         return PlusDeviceIdentity(androidId, model, manufacturer, osVersion)
     }
 
+    private fun isRejectedRefresh(failure: IOException): Boolean {
+        val status = httpStatus(failure)
+        return status == 401 || status == 403 || status == 419
+    }
+
     private fun failureFor(failure: IOException): PlaybackFailure {
-        val status = HTTP_STATUS.find(failure.message.orEmpty())
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.toIntOrNull()
-        return if (status == 401 || status == 403) {
-            PlaybackFailure.UNAUTHORIZED
-        } else {
-            PlaybackFailure.UNAVAILABLE
+        // The JioTV+ playback gateway also returned 419 before offering a stream on an
+        // existing TV session. Route only this request's rejection through the resolver's
+        // existing one-refresh limit; preview, media, licences and other providers are unchanged.
+        return when (httpStatus(failure)) {
+            401, 403, 419 -> PlaybackFailure.UNAUTHORIZED
+            else -> PlaybackFailure.UNAVAILABLE
         }
     }
+
+    private fun httpStatus(failure: IOException): Int? = HTTP_STATUS.find(failure.message.orEmpty())
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toIntOrNull()
 
     private companion object {
         const val PLAYBACK_URL = "https://api-jiotvplus.media.jio.com/playback/v2"
@@ -365,6 +415,7 @@ internal class JioTvPlusPlaybackSource(
 
         const val KEY_CODE = "code"
         const val KEY_DATA = "data"
+        const val KEY_EXT_ID = "extID"
         const val KEY_M3U8 = "m3u8"
         const val KEY_MPD = "mpd"
         const val KEY_AUTO = "auto"
@@ -444,6 +495,9 @@ internal class JioTvPlusPlaybackSource(
         fun stringValue(value: Any?): String? =
             (value as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
+        fun externalId(data: JSONObject): String =
+            (data.opt(KEY_EXT_ID) as? String)?.takeIf { it.isNotEmpty() }.orEmpty()
+
         fun intValue(value: Any?): Int? = when (value) {
             is Number -> value.toInt()
             is String -> value.trim().toIntOrNull()
@@ -451,6 +505,40 @@ internal class JioTvPlusPlaybackSource(
         }
 
     }
+}
+
+/** Fixed, credential-free markers that are available only in debug builds. */
+internal object JioTvPlusPlaybackDiagnostics {
+    private const val TAG = "OSTJioTvPlusPlayback"
+
+    fun marker(marker: JioTvPlusPlaybackMarker) {
+        if (BuildConfig.DEBUG) Log.d(TAG, marker.label)
+    }
+
+    fun httpFailure(marker: JioTvPlusPlaybackMarker, status: Int?) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "${marker.label} status=${status ?: "none"}")
+    }
+
+    fun providerCode(code: Int) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "playback response=provider_code code=$code")
+    }
+
+    // These describe offers in the current tune response, not codecs, manifest validity or DRM success.
+    fun candidates(hls: Boolean, dash: Boolean, dashLicense: Boolean) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "playback candidates hls=$hls dash=$dash dash_license=$dashLicense")
+    }
+}
+
+internal enum class JioTvPlusPlaybackMarker(val label: String) {
+    PLAYBACK_AUTH_MISSING("playback prerequisite=auth_token_missing"),
+    PLAYBACK_DEVICE_IDENTITY_INCOMPLETE("playback prerequisite=device_identity_incomplete"),
+    PLAYBACK_HTTP_FAILURE("playback request=http"),
+    REFRESH_PREREQUISITE_MISSING("refresh outcome=local_prerequisite_missing"),
+    REFRESH_HTTP_FAILURE("refresh outcome=http"),
+    REFRESH_INVALID_RESPONSE("refresh outcome=invalid_response"),
+    REFRESH_MISSING_ACCESS_TOKEN("refresh outcome=missing_access_token"),
+    REFRESH_EXPIRED_ACCESS_TOKEN("refresh outcome=expired_access_token"),
+    REFRESH_ACCEPTED("refresh outcome=accepted"),
 }
 
 /** The verified device identity the TV+ playback body presents. Never rendered. */
@@ -487,8 +575,8 @@ private class PlusLinks(
     }
 
     fun dashCandidate(): String {
-        val selected = firstNonEmpty(mpdAuto, mpdHigh, mpdMedium, mpdLow)
-        if (selected.isNotEmpty()) return selected
+        val selected = dashUrls.firstOrNull { it.toHttpUrlOrNull() != null }
+        if (selected != null) return selected
         return playbackUrl.takeIf { hasPathSuffix(it, DASH_SUFFIX) }.orEmpty()
     }
 }

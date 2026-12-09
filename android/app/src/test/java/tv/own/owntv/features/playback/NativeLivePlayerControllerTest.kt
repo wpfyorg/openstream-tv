@@ -33,8 +33,9 @@ import tv.own.owntv.providers.playback.PlaybackResolutionException
 class NativeLivePlayerControllerTest {
 
     private class FakeTuneSource(
-        initialProvider: ProviderId = ProviderId.JIOTV,
+        private val initialProvider: ProviderId = ProviderId.JIOTV,
         initialRevision: Long = 1,
+        override val allowsAuthRefresh: Boolean = true,
     ) : NativeLiveTuneSource {
         override val sessions = MutableStateFlow(
             ProviderSessionState(activeProvider = initialProvider, revision = initialRevision),
@@ -43,7 +44,11 @@ class NativeLivePlayerControllerTest {
         var gate: CompletableDeferred<Unit>? = null
         var resultRevision: (() -> Long)? = null
         var revisionAfterResolve: Long? = null
-        var failure: (() -> PlaybackResolutionException)? = null
+        var authRefreshAttempted = false
+        var makePlayback: (String) -> NativePlayback = { id ->
+            playback(id).copy(renewMediaUrlOnDenial = initialProvider == ProviderId.JIOTV_PLUS)
+        }
+        var failure: (() -> PlaybackResolutionException?)? = null
         var sessionGate: CompletableDeferred<Unit>? = null
         var gateSessionFrom: Int = Int.MAX_VALUE
         /** Runs after a session read has snapshotted the live state, before its value is returned. */
@@ -61,9 +66,10 @@ class NativeLivePlayerControllerTest {
             val revision: Long,
             val channelId: String,
             val recoverAuth: Boolean,
+            val renewMediaUrl: Boolean,
         )
 
-        override fun supports(provider: ProviderId?): Boolean = provider == ProviderId.JIOTV
+        override fun supports(provider: ProviderId?): Boolean = provider == initialProvider
 
         override suspend fun currentSession(): NativeLiveSession? {
             sessionCalls++
@@ -79,8 +85,9 @@ class NativeLivePlayerControllerTest {
             revision: Long,
             channelId: String,
             recoverAuth: Boolean,
+            renewMediaUrl: Boolean,
         ): NativeLiveResolution {
-            calls += ResolveCall(provider, revision, channelId, recoverAuth)
+            calls += ResolveCall(provider, revision, channelId, recoverAuth, renewMediaUrl)
             resolveHook?.invoke(channelId)
             if (channelId == "ch-1") gate?.await()
             revisionAfterResolve?.let { next ->
@@ -88,7 +95,7 @@ class NativeLivePlayerControllerTest {
             }
             failure?.invoke()?.let { throw it }
             val produced = resultRevision?.invoke() ?: sessions.value.revision
-            return NativeLiveResolution(playback(channelId), produced)
+            return NativeLiveResolution(makePlayback(channelId), produced, authRefreshAttempted)
         }
 
         /** Simulates the resolver committing its own credential refresh from [from] to [to]. */
@@ -128,6 +135,12 @@ class NativeLivePlayerControllerTest {
         /** Delivers an asynchronous engine event, like a media/DRM failure after prepare. */
         fun emit(event: NativePlayerEvent) {
             sink?.invoke(event)
+        }
+
+        var renewManifest: (suspend () -> NativePlayback?)? = null
+        override fun prepareRollingDash(playback: NativePlayback, renew: suspend () -> NativePlayback?, onEvent: (NativePlayerEvent) -> Unit) {
+            renewManifest = renew
+            prepare(playback, onEvent)
         }
 
         override fun prepare(playback: NativePlayback, onEvent: (NativePlayerEvent) -> Unit) {
@@ -584,6 +597,23 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `a proactive attempt that leaves the revision unchanged still consumes media auth recovery`() {
+        val source = FakeTuneSource(initialRevision = 1).apply { authRefreshAttempted = true }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        assertEquals(1L, source.sessions.value.revision)
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+
+        assertEquals(NativeLivePhase.FAILED, controller.state.value?.phase)
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+        assertEquals(1, source.calls.size)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
     fun `an allowed refresh advances the revision and continues the same tune`() {
         val source = FakeTuneSource(initialRevision = 1).apply {
             revisionAfterResolve = 2
@@ -648,6 +678,137 @@ class NativeLivePlayerControllerTest {
         assertEquals(NativeLivePhase.FAILED, controller.state.value?.phase)
         assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
         assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun `JioTV DASH can replace successive refused media URLs but never loops on a fresh denial`() {
+        val source = FakeTuneSource().apply {
+            makePlayback = { NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true) }
+        }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        repeat(2) {
+            engine.emit(NativePlayerEvent.SteadyPlayback)
+            engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+            assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        }
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+        assertEquals(listOf(false, true, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.all { !it.recoverAuth && it.channelId == "ch-1" && it.revision == 1L })
+        assertEquals(NativeLiveFailure.UNAVAILABLE, controller.state.value?.failure)
+    }
+
+    @Test
+    fun `manifest renewal preserves the player and cannot apply after a source change`() = runBlocking {
+        val source = FakeTuneSource().apply {
+            makePlayback = { NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true) }
+        }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+        val renew = requireNotNull(engine.renewManifest)
+        assertNotNull(renew())
+        assertEquals(1, engine.prepareCount)
+        assertEquals(listOf(false, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.none { it.recoverAuth })
+        source.revisionAfterResolve = 2L
+        assertNull(renew())
+        assertNull(renew())
+        assertEquals(3, source.calls.size)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun `a preview never refreshes a login after media denial`() {
+        val source = FakeTuneSource(allowsAuthRefresh = false)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+
+        assertFalse(source.calls.single().recoverAuth)
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+        controller.close()
+        assertEquals(1, engine.releaseCount)
+    }
+
+    @Test
+    fun `a preview may renew media but cannot escalate a playback API denial to login refresh`() {
+        val source = FakeTuneSource(ProviderId.JIOTV_PLUS, allowsAuthRefresh = false)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+        source.failure = { PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED, producingRevision = 1L) }
+
+        engine.emit(NativePlayerEvent.PlaylistRefused)
+
+        assertEquals(listOf(false, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.none { it.recoverAuth })
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+        controller.close()
+    }
+
+    @Test
+    fun `JioTV plus playlist denial renews the same channel without rotating the account`() {
+        val source = FakeTuneSource(initialProvider = ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+
+        engine.emit(NativePlayerEvent.PlaylistRefused)
+        assertEquals(listOf(false, true), source.calls.map { it.renewMediaUrl })
+        assertEquals(listOf("ch-2", "ch-2"), source.calls.map { it.channelId })
+        assertTrue(source.calls.none { it.recoverAuth })
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+
+        // Even a generic terminal HTTP error after Ready must not rotate the account or
+        // open the renewal budget for a play-freeze-reload loop.
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+        assertEquals(2, source.calls.size)
+        assertEquals(NativeLiveFailure.UNAVAILABLE, controller.state.value?.failure)
+    }
+
+    @Test
+    fun `steady playback re-arms media URL renewal without resetting the account budget`() {
+        val source = FakeTuneSource(initialProvider = ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+        source.failure = {
+            source.calls.last().takeIf { it.renewMediaUrl }?.let {
+                PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED, producingRevision = it.revision)
+            }
+        }
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+        assertEquals(listOf(false, false, true), source.calls.map { it.recoverAuth })
+        engine.emit(NativePlayerEvent.SteadyPlayback)
+        engine.emit(NativePlayerEvent.PlaylistRefused)
+
+        assertEquals(listOf(false, true, false, true), source.calls.map { it.renewMediaUrl })
+        assertEquals(listOf(false, false, true, false), source.calls.map { it.recoverAuth })
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+    }
+
+    @Test
+    fun `only a denial of the media URL request can escalate playlist recovery to account refresh`() {
+        val source = FakeTuneSource(initialProvider = ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+        controller.togglePlayPause()
+        source.failure = {
+            source.calls.last().takeIf { it.renewMediaUrl }?.let {
+                PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED, producingRevision = it.revision)
+            }
+        }
+
+        engine.emit(NativePlayerEvent.PlaylistRefused)
+        assertEquals(listOf(false, true, false), source.calls.map { it.renewMediaUrl })
+        assertEquals(listOf(false, false, true), source.calls.map { it.recoverAuth })
+        assertEquals(NativeLivePhase.PAUSED, controller.state.value?.phase)
+        assertFalse(engine.playing)
     }
 
     @Test

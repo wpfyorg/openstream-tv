@@ -1,0 +1,21 @@
+{
+  "metas": [
+    {
+      "id": "synth:channel:one",
+      "type": "tv",
+      "name": "Synthetic One",
+      "poster": "https://addon.example/assets/one.png",
+      "posterShape": "square",
+      "releaseInfo": "2026-",
+      "genres": ["News"],
+      "description": "A synthetic live channel used only by offline tests."
+    },
+    {
+      "id": "synth:channel:two",
+      "type": "tv",
+      "name": "Synthetic Two",
+      "poster": "https://addon.example/assets/two.png",
+      "genres": ["Sport"]
+    }
+  ]
+}

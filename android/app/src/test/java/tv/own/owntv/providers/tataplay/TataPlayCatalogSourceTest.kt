@@ -1,5 +1,6 @@
 package tv.own.owntv.providers.tataplay
 
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -9,11 +10,16 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.providers.ProviderAccount
 import tv.own.owntv.providers.ProviderCredentials
 import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderLoginResult
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.catalog.CatalogHttp
 import tv.own.owntv.providers.catalog.ProviderChannel
@@ -61,6 +67,25 @@ class TataPlayCatalogSourceTest {
             },
         ),
     )
+
+    /** A login JWT offering exactly one playable LIT subscriber, as the login endpoint returns. */
+    private fun jwtWithLitRef(): String {
+        val payload = JSONObject()
+            .put(
+                "refIds",
+                JSONArray().put(
+                    JSONObject()
+                        .put("refId", "lit-1")
+                        .put("services", JSONArray().put("LIT"))
+                        .put("accountServiceType", "LIT")
+                        .put("nativeName", "Primary"),
+                ),
+            )
+            .toString()
+        val encoded = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(payload.toByteArray(Charsets.UTF_8))
+        return "e30.$encoded.sig"
+    }
 
     @Test
     fun `channels flatten rails, dedupe upstream ids and map metadata`() = runBlocking {
@@ -157,6 +182,54 @@ class TataPlayCatalogSourceTest {
         source.channels(session(withDevice = true))
 
         assertEquals("device-1", provider.requests.single().header("deviceId"))
+    }
+
+    /**
+     * Across the two boundaries this provider owns: the synthetic device id that verification binds
+     * in `device_details` is carried by the session, and is the only id the authenticated catalogue
+     * presents — matching the Rust client's persisted `Device`. Two independent interceptors, no
+     * network.
+     */
+    @Test
+    fun `the device id the login bound is the device id the catalogue presents`() = runBlocking {
+        val verifyBody = JSONObject()
+            .put(
+                "data",
+                JSONObject()
+                    .put("accessToken", "access-value")
+                    .put("subscriberId", "sub-1")
+                    .put("userDetails", JSONObject().put("sid", "sid-1")),
+            )
+            .toString()
+        val challengeBody = JSONObject()
+            .put("data", JSONObject().put("jwtToken", jwtWithLitRef()))
+            .toString()
+        val loginProvider = FakeProvider { request ->
+            if (request.url.encodedPath.endsWith("/signin/generate/otp")) {
+                response(request, challengeBody)
+            } else {
+                response(request, verifyBody)
+            }
+        }
+        val adapter = TataPlayAdapter(
+            client = OkHttpClient.Builder().addInterceptor(loginProvider).build(),
+        )
+        val send = adapter.requestOtp("9876543210") as ProviderLoginResult.Continue
+        val select = adapter.selectAccount(send.continuation, ProviderAccount("lit-1"))
+            as ProviderLoginResult.Continue
+        val session =
+            (adapter.verifyOtp(select.continuation, "123456") as ProviderLoginResult.Authenticated)
+                .session
+
+        val bound = session.credentials.value("device_id").orEmpty()
+        assertTrue(bound.isNotEmpty())
+        // The identity announced with the OTP request is the one verification bound.
+        assertEquals(bound, loginProvider.requests.first().header("deviceId"))
+
+        val catalogProvider = FakeProvider { response(it, """{"data":[]}""") }
+        TataPlayCatalogSource(CatalogHttp(http(catalogProvider))).channels(session)
+
+        assertEquals(bound, catalogProvider.requests.single().header("deviceId"))
     }
 
     @Test

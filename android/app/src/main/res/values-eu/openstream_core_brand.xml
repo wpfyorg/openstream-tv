@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <string name="app_icon_restart_message">Ikono eta logo berri bat aukeratu duzu. OpenStream TV berrabiarazi ondoren izango dute eragina.</string>
+    <string name="app_icon_restart_title">OpenStream TV berrabiarazi?</string>
+    <string name="auto_start_notification_text">OpenStream TV irekiko da telebista esnatzen denean</string>
+    <string name="common_own_tv_user">OpenStream TV erabiltzailea</string>
+    <string name="companion_add_page_title">OpenStream TV — Gehitu iturburua</string>
+    <string name="companion_backup_description">Aukeratu OpenStream TV babeskopia-fitxategi bat (.own, edo .json zaharrago bat) eta sakatu Bidali. Telebistara transferitzen da — hartu urrutiko agintea eta aukeratu bertan zer leheneratu.</string>
+    <string name="companion_backup_page_title">OpenStream TV — Leheneratu babeskopia</string>
+    <string name="companion_download_description">Zure telebistak OpenStream TV babeskopia-fitxategi bat prestatu du. Sakatu botoia gailu honetan gordetzeko (owntv-backup.own). Gorde leku seguru batean — geroago leheneratu dezakezu.</string>
+    <string name="companion_download_page_title">OpenStream TV — Deskargatu babeskopia</string>
+    <string name="companion_edit_page_title">OpenStream TV — Editatu iturburua</string>
+    <string name="companion_image_page_title">OpenStream TV — Atzealdeko irudia</string>
+    <string name="companion_pin_page_title">OpenStream TV — Idatzi PINa</string>
+    <string name="companion_saved_page_title">OpenStream TV — Bidalita</string>
+    <string name="content_epg_own_player">OpenStream TV erreproduzigailua</string>
+    <string name="content_exit_owntv">OpenStream TV itxi?</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g> gailuak berez sinkronizatu nahi du gailu honekin, OpenStream TV bietan irekita dagoen bakoitzean. Gailu honetan baimentzen duzuna bakarrik sartzen da, eta bietako edozeinek desaktiba dezake.</string>
+    <string name="local_auto_sync_listen_description">Aktibatuta: parekatutako gailuak honekin sinkroniza daitezke OpenStream TV hemen irekita dagoen bakoitzean. Desaktibatuta: sinkronizazio modua aktibatuta dagoen bitartean bakarrik.</string>
+    <string name="local_sync_browser_body">Helbide hau zure beste gailuko OpenStream TV aplikaziorako da. Ireki Tokiko sinkronizazioa bertan eta aukeratu gailu hau zerrendatik.</string>
+    <string name="local_sync_browser_title">OpenStream TV tokiko sinkronizazioa</string>
+    <string name="local_sync_error_unreachable">Gailu hori ezin izan da atzitu. Bertan, ireki OpenStream TV → Gehiago → Tokiko sinkronizazioa eta aktibatu Sinkronizazio modua. Bi gailuak Wi-Fi sare berean egon behar dute.</string>
+    <string name="settings_app_icon_sheet_mobile">Nola agertzen den OpenStream TV hasierako pantailan. Aplikazioa behin berrabiaraziko da.</string>
+    <string name="settings_auto_start_boot_description">Ireki OpenStream TV telebista pizten denean</string>
+    <string name="settings_auto_start_wake_description">Ireki OpenStream TV telebista lo-egoeratik esnatzen denean</string>
+    <string name="settings_catchup_player_internal">OpenStream TV erreproduzigailua</string>
+    <string name="settings_ffmpeg_audio_description">Aktibatuta: ExoPlayer-ek gailuak deskodetzailerik ez duen soinua ere deskodetu dezake, adibidez DTS, TrueHD edo MP2. Gailuaren deskodetzaileek lehentasuna dute oraindik. Desaktibatuta: ExoPlayer-ek gailuaren deskodetzaileak soilik erabiltzen ditu. mpv-k beti FFmpeg bidez deskodetzen du. Aldatzean OpenStream TV berrabiarazten da.</string>
+    <string name="settings_ffmpeg_audio_restart_message">Audio-deskodetzailea OpenStream TV berrabiarazi ondoren aldatzen da.</string>
+    <string name="settings_help_app_icon">Zure telebistaren hasierako pantailako OpenStream TV ikonoa. Baliteke abiarazleak une bat behar izatea aldaketa erakusteko.</string>
+    <string name="settings_help_auto_start_boot">OpenStream TV bere kabuz irekitzen du telebista abiarazi ondoren, Aplikazioaren abioa ezarpenean aukeratutako pantailan. Android-ek aplikazio bati bere kabuz irekitzen uzten dio beste aplikazioen gainean bistara badaiteke soilik; beraz, hau aktibatzean baimen horren pantaila irekitzen da. Telebista batzuek ez dute eskaintzen, eta haietan abiarazte automatikoak ezin du funtzionatu.</string>
+    <string name="settings_help_auto_start_wake">OpenStream TV irekitzen du telebista lo-egoeratik esnatzen den bakoitzean, beste aplikazio baterako esnatu baduzu ere. Aplikazioaren abioak kanal bat irekitzen badu, esnatze bakoitzak jario hori abiarazten du. Aktibatuta dagoen bitartean, OwnTV-k atzeko planoko zerbitzu txiki bat mantentzen du jakinarazpen isil batekin. Piztean abiaraztea bezala, beste aplikazioen gainean bistaratzeko baimena behar du.</string>
+    <string name="settings_help_brand_accent">Menuko, Honi buruz ataleko eta konfigurazioko OpenStream TV logotipoak bere play triangelua zure azentu-koloreaz erakusten du. Hasierako pantailako ikonoak bere koloreak mantentzen ditu.</string>
+    <string name="settings_help_check_updates">GitHuben OpenStream TV berriago bat bilatzen du orain eta instalatzea eskaintzen du. Zure erreprodukzio-zerrendak, gogokoak eta ezarpenak berdin geratzen dira.</string>
+    <string name="settings_help_fonts">OpenStream TV osoan erabiltzen den letra-tipoa, eta testua zein handi marrazten den. Leiho gainerakorrek letra-tipo bera erabiltzen dute.</string>
+    <string name="settings_help_pip">Sakatu Hasiera edo ireki beste aplikazio bat bideo bat pantaila osoan edo mini erreproduzigailuan erreproduzitzen ari den bitartean, eta leiho txiki batean jarraituko du telebistaren gainerakoaren gainean. Ireki berriro OpenStream TV pantaila osora itzultzeko; itxi leihoa erreprodukzioa gelditzeko. Multiview OpenStream TV barruan geratzen da.</string>
+    <string name="settings_help_theme">Iluna da OpenStream TV diseinatuta dagoen gaia. Sistemak telebistaren ezarpen propioa jarraitzen du dagoen tokian; Argiak gela argitsu batentzat balio du.</string>
+    <string name="settings_help_update_startup">Bertsio berri bat bilatzen du OpenStream TV abiatzen den bakoitzean eta jakinarazten dizu dagoenean. Ez da ezer instalatzen galdetu gabe.</string>
+    <string name="settings_language_contribution_qr_description">OpenStream TV itzulpen-proiektuaren ikuspegi orokorraren QR kodea</string>
+    <string name="settings_language_help_translate">Lagundu OpenStream TV zure hizkuntzara itzultzen</string>
+    <string name="settings_metadata_clear_advanced_message">Zure TMDB API gakoa eta auto-ostatatutako zerbitzariaren helbidea gailu honetatik ezabatuko dira, eta OpenStream TV barneko zerbitzu partekatura itzuliko da bere eguneko kuotarekin.</string>
+    <string name="settings_metadata_fair_share">Barneko zerbitzua OpenStream TV erabiltzen duten guztien artean partekatzen da. Minutuko, orduko edo eguneko kuota agortzen bada, TMDB xehetasunak pausatu egiten dira leiho hori berrezarri arte; erreprodukzio-zerrendako informazioak funtzionatzen jarraitzen du. Zure gakoak edo Workerrak kuota hau kentzen du.</string>
+    <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · konfiguraziorik gabe</string>
+    <string name="settings_restore_remote_description">Wi-Fi sare berean dagoen telefono, tableta edo ordenagailu batean, eskaneatu QRa (edo ireki URLa), idatzi PIN hau, aukeratu zure OpenStream TV babeskopia-fitxategia eta sakatu Bidali telebistara. Ondoren, hemen aukeratuko duzu zer leheneratu.</string>
+    <string name="setup_byo_source_description">OpenStream TV erreproduzigailua da — ekarri zure Xtream, M3U edo Stalker iturburua.</string>
+    <string name="setup_disclaimer">OpenStream TV multimedia-erreproduzigailu hutsa da. Ez du kanalik, erreprodukzio-zerrendarik edo edukirik barne hartzen. Zure ardura da legez atzitu ditzakezun Xtream, M3U edo Stalker iturburuak gehitzea.</string>
+    <string name="setup_line_app_icon">OpenStream TV nola agertzen den telebistaren hasierako pantailan</string>
+    <string name="setup_line_app_icon_mobile">Nola agertzen den OpenStream TV hasierako pantailan</string>
+    <string name="setup_set_up_owntv">Konfiguratu OpenStream TV</string>
+    <string name="setup_sync_device_description">Kopiatu dena zure beste OpenStream TV gailutik Wi-Fi bidez</string>
+    <string name="sports_alerts_footnote">OpenStream TV itxita dagoenean, alertak minutu batean iristen dira normalean. Telefonoa denbora luzez geldi eta pantaila itzalita egon bada, Androidek 15 minutu inguru atzera ditzake. Zuzeneko emaitza-txartela ez da atzeratzen.</string>
+    <string name="sports_alerts_when_closed">Alertak OpenStream TV itxita dagoenean</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> prest dago (v<xliff:g id="current">%2$s</xliff:g> duzu).</string>
+</resources>

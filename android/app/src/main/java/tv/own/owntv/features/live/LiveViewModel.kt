@@ -13,6 +13,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
@@ -102,6 +104,17 @@ import tv.own.owntv.core.live.EpgNowNext
 import tv.own.owntv.core.live.LiveEpgReader
 import tv.own.owntv.core.live.LiveArchiveUrls
 import tv.own.owntv.core.live.CatchupContinue
+import tv.own.owntv.features.addons.AddonChannelFacets
+import tv.own.owntv.features.addons.AddonLiveFilters
+import tv.own.owntv.features.addons.AddonLivePlaylist
+import tv.own.owntv.features.addons.AddonLiveTopic
+import tv.own.owntv.features.addons.addonNowNext
+import tv.own.owntv.features.addons.stripChoice
+import tv.own.owntv.features.addons.toAddonProgramme
+import tv.own.owntv.features.addons.withStripCountries
+import tv.own.owntv.features.addons.withStripLanguages
+import tv.own.owntv.features.sources.SourceSelectionRef
+import tv.own.owntv.features.sources.SourceSelectionStore
 
 class LiveViewModel internal constructor(
     private val appContext: Context,
@@ -142,6 +155,14 @@ class LiveViewModel internal constructor(
     private val nativeResolver: tv.own.owntv.providers.playback.NativePlaybackResolver,
     /** Base client for the per-tune Media3 engine (the engine never inherits provider credentials). */
     private val okHttpClient: okhttp3.OkHttpClient,
+    private val addonPlaylists: tv.own.owntv.features.addons.AddonPlaylistRepository,
+    /** The committed iptv-org snapshot, for the Live strip's country join (never a fresh fetch). */
+    private val iptvOrgFeed: tv.own.owntv.providers.iptvorg.IptvOrgFeed,
+    /** Optional iptv-org country metadata; refreshed only when the strip's country pill is opened. */
+    private val iptvOrgCountries: tv.own.owntv.providers.iptvorg.IptvOrgCountries,
+    /** The one selection authority shared with the shell picker, Settings and the Guide. */
+    private val sourceSelection: SourceSelectionStore,
+    private val jioPlans: tv.own.owntv.providers.jiotv.JioTvPlanReader,
 ) : ViewModel() {
 
     // --- "Record what I'm watching" --------------------------------------------------------------
@@ -173,6 +194,7 @@ class LiveViewModel internal constructor(
      * [RecordingManager.canRecordOn] is asked first — a refusal is a sentence, not a failed recording.
      */
     fun togglePlayerRecording(channel: ChannelEntity) {
+        if (isAddonRow(channel)) return
         viewModelScope.launch {
             val open = _playerRecording.value
             if (open != null) {
@@ -301,7 +323,7 @@ class LiveViewModel internal constructor(
         }
     }
 
-    private val livePreviewAudio: StateFlow<Boolean> = settings.livePreviewAudio
+    internal val livePreviewAudio: StateFlow<Boolean> = settings.livePreviewAudio
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Settings → "Channel numbers": shows the provider number in the lists and the player, and enables
@@ -322,6 +344,10 @@ class LiveViewModel internal constructor(
         val sourceNames: Map<Long, String>,
         /** Source rows that are native provider projections: native-only channels and categories. */
         val providerSourceIds: Set<Long>,
+        /** The live iptv-org source row, when one is shown: the only profile the country join has. */
+        val iptvOrgSourceId: Long? = null,
+        val sourceSwitchPending: Boolean = false,
+        val jioSourceId: Long? = null,
     )
 
     // Observe the active profile's sources REACTIVELY so adding/removing a playlist refreshes Live TV
@@ -333,10 +359,12 @@ class LiveViewModel internal constructor(
     private val ctx: StateFlow<Ctx> = combine(
         activeProfileSources(settings, sourceDao),
         providerSessions.state,
-    ) { aps, providerState ->
+        settings.defaultSourceId,
+    ) { aps, providerState, selectedSourceId ->
             sourceById = aps.sources.associateBy { it.id }
             val activeProviderId = providerState.activeProvider?.wireId
-            val liveIds = aps.liveSourceIds.filter { id ->
+            val pending = selectedSourceId == tv.own.owntv.providers.sync.SOURCE_SWITCH_PENDING_ID
+            val liveIds = if (pending) emptyList() else aps.liveSourceIds.filter { id ->
                 val source = aps.sources.firstOrNull { it.id == id }
                 tv.own.owntv.providers.sync.isProviderSourceVisible(source?.url, providerState.activeProvider)
             }
@@ -347,10 +375,157 @@ class LiveViewModel internal constructor(
                 aps.sources
                     .filter { tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) != null }
                     .mapTo(mutableSetOf()) { it.id },
+                aps.sources.firstOrNull { it.id in liveIds && it.url == tv.own.owntv.providers.sync.providerSourceUrl(tv.own.owntv.providers.ProviderId.IPTV_ORG) }?.id,
+                pending,
+                aps.sources.firstOrNull { it.id in liveIds && tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == tv.own.owntv.providers.ProviderId.JIOTV }?.id,
             )
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList(), emptyMap(), emptySet()))
+
+    internal val jioView = combine(ctx, providerSessions.state, sourceSelection.addonSelected) { c, session, addon ->
+        Triple(c.profileId, c.jioSourceId.takeUnless { addon }, session)
+    }.distinctUntilChanged().flatMapLatest { (profile, source, generation) ->
+        val active = providerSessions.activeProviderSession()
+        if (source == null || active == null || active.provider != tv.own.owntv.providers.ProviderId.JIOTV || active.revision != generation.revision)
+            return@flatMapLatest flowOf(null)
+        val account = jioPlans.store.accountKey(active.session)
+        if (account.isEmpty()) return@flatMapLatest flowOf(null)
+        val tick = flow {
+            while (true) {
+                emit(Unit)
+                val evidence = jioPlans.refresh(active.session)
+                emit(Unit)
+                kotlinx.coroutines.delay(((evidence?.validUntilEpochMillis ?: (System.currentTimeMillis() + 60_000L)) - System.currentTimeMillis()).coerceIn(1_000L,60_000L))
+            }
+        }
+        combine(tick, jioPlans.store.revision) { _, _ ->
+            jioPlans.store.snapshot(account, profile, source, System.currentTimeMillis())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    internal fun toggleJioView() {
+        val current = jioView.value ?: return
+        val all = tv.own.owntv.providers.jiotv.JioTvChannelView.ALL
+        jioPlans.store.setView(current.account,current.profile,current.source, if (current.view == all) tv.own.owntv.providers.jiotv.JioTvChannelView.AVAILABLE else all)
+    }
+
+    private val addonPlaylist = MutableStateFlow<tv.own.owntv.features.addons.AddonLivePlaylist?>(null)
+    val addonPlaylistAvailable: StateFlow<Boolean> = sourceSelection.addonAvailable
+    val addonPlaylistSelected: StateFlow<Boolean> = sourceSelection.addonSelected
+    private val addonFilterStore by lazy { appContext.getSharedPreferences("addon-live-filters", Context.MODE_PRIVATE) }
+    private val _addonFilters = MutableStateFlow<AddonLiveFilters>(AddonLiveFilters())
+    internal val addonFilters = _addonFilters.asStateFlow()
+    private var addonProfileForFilters: Long? = null
+    private var addonActivation: Job? = null
+
+    private fun loadAddonFilters(profile: Long?) {
+        if (addonProfileForFilters == profile) return
+        addonProfileForFilters = profile
+        fun read(kind: String): Set<String> =
+            if (profile == null) emptySet() else addonFilterStore.getStringSet("$profile:$kind", emptySet()).orEmpty().toSet()
+        _addonFilters.value = AddonLiveFilters(read("groups"), read("countries"), read("languages"))
+    }
+
+    internal fun applyAddonFilters(profile: Long, filters: AddonLiveFilters) {
+        viewModelScope.launch {
+            if (addonPlaylists.activeAdultProfileId() != profile) return@launch
+            loadAddonFilters(profile)
+            addonFilterStore.edit()
+                .putStringSet("$profile:groups", filters.groups)
+                .putStringSet("$profile:countries", filters.countries)
+                .putStringSet("$profile:languages", filters.languages)
+                .apply()
+            _addonFilters.value = filters
+        }
+    }
+
+    internal suspend fun addonFilterOptions(profile: Long): AddonChannelFacets? {
+        if (addonPlaylists.activeAdultProfileId() != profile) return null
+        val playlist = addonPlaylist.value?.takeIf { it.snapshot.profileId == profile }
+            ?: loadAddonSnapshot(profile)?.let { addonPlaylists.project(it) } ?: return null
+        return withContext(Dispatchers.Default) { playlist.options() }
+    }
+    private var regularLiveKey: LiveKey = LiveKey.All
+
+    fun checkAddonPlaylist() {
+        viewModelScope.launch { sourceSelection.refreshAddonAvailability() }
+    }
+
+    private suspend fun loadAddonSnapshot(profileId: Long): tv.own.owntv.features.addons.AddonPlaylistSnapshot? =
+        try { addonPlaylists.load(profileId) } catch (_: tv.own.owntv.features.addons.AddonException) { null }
+
+    /** Select the cached add-on channels through the shared authority; the projection follows. */
+    fun openAddonPlaylist() {
+        viewModelScope.launch { sourceSelection.select(SourceSelectionRef.Addon) }
+    }
+
+    /** Clearing the shared selection is enough: the collector below closes the projection. */
+    fun closeAddonPlaylist() {
+        sourceSelection.clearAddon()
+    }
+
+    /**
+     * Keep the Live projection in step with the one selection authority. This is the narrow entry
+     * point Live owns: choosing an add-on elsewhere opens the same cached list, and choosing a
+     * provider/playlist closes it without changing that provider/playlist's own filter.
+     */
+    private fun applyAddonSelection(profileId: Long?) {
+        if (profileId == null) {
+            addonActivation?.cancel()
+            if (addonPlaylist.value == null) return
+            addonPlaylist.value = null
+            invalidateAddonGuide()
+            stopNativeTune()
+            stopPreview()
+            // Back on the provider profile's rail: the remembered scope goes through the same
+            // folder/topic invariant as a pick, so a folder remembered under a topic cannot restore
+            // a pair whose intersection is empty. The country is independent and stays.
+            requestedFilters.value = filtersForScope(requestedFilters.value, regularLiveKey)
+            _selected.value = regularLiveKey
+            _search.value = ""
+            return
+        }
+        addonActivation?.cancel()
+        addonActivation = viewModelScope.launch {
+            val snapshot = loadAddonSnapshot(profileId)
+            val playlist = try {
+                snapshot?.let { addonPlaylists.project(it) }
+            } catch (_: tv.own.owntv.features.addons.AddonException) {
+                null
+            }
+            if (sourceSelection.addonProfileId.value != profileId) return@launch
+            if (playlist == null) {
+                // The cache was removed, the add-on set changed, or the profile is no longer
+                // eligible between the selection and this load. Drop the selection so the pill and
+                // Settings do not keep claiming a source that cannot be shown.
+                sourceSelection.clearAddon()
+                return@launch
+            }
+            loadAddonFilters(profileId)
+            stopPreview()
+            if (addonPlaylist.value == null) regularLiveKey = _selected.value
+            _selected.value = LiveKey.All
+            _search.value = ""
+            publishAddonProjection(playlist)
+        }
+    }
+
+    internal fun isAddonRow(channel: ChannelEntity): Boolean = channel.sourceId == 0L && channel.id < 0L
+
+    /** Search only the already-published add-on projection, and only while its authorized profile is selected. */
+    internal val addonSearchRows = combine(addonPlaylist, sourceSelection.addonProfileId) { playlist, profile ->
+        playlist?.takeIf { it.snapshot.profileId == profile }?.channels.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    internal fun watchAddonSearchResult(channel: ChannelEntity): Boolean {
+        val current = addonPlaylist.value ?: return false
+        if (current.snapshot.profileId != sourceSelection.addonProfileId.value || current.channels.none { it === channel }) return false
+        return watchFullscreen(channel, current.channels)
+    }
+
+    internal fun addonChoices(channel: ChannelEntity): List<tv.own.owntv.features.addons.AddonCombinedSourceChoice> =
+        addonPlaylist.value?.rows?.get(channel.id)?.sources.orEmpty()
 
     /** Empty for zero/one active Live source so single-playlist layouts stay unchanged. */
     val providerNames: StateFlow<Map<Long, String>> = ctx
@@ -376,6 +551,15 @@ class LiveViewModel internal constructor(
         scope = viewModelScope,
     )
 
+    private val nativePreviewHost = tv.own.owntv.features.playback.NativeLiveTuneHost(
+        context = appContext,
+        client = okHttpClient,
+        manager = providerSessions,
+        resolver = nativeResolver,
+        scope = viewModelScope,
+        previewOnly = true,
+    )
+
     /** The open provider tune, or null while no provider channel is playing. */
     val nativeTune: StateFlow<tv.own.owntv.features.playback.NativeTuneUi?> = nativeHost.tune
     val nativeTuneDismissals = nativeHost.dismissals
@@ -393,7 +577,7 @@ class LiveViewModel internal constructor(
         )
 
     /** True for a provider projection row; false for an ordinary playlist/local channel. */
-    fun isProviderChannel(channel: ChannelEntity): Boolean = providerOf(channel) != null
+    fun isProviderChannel(channel: ChannelEntity): Boolean = isAddonRow(channel) || providerOf(channel) != null
 
     /**
      * Opens [channel] on the native engine. The zap list the channel came from becomes the tune's
@@ -412,7 +596,7 @@ class LiveViewModel internal constructor(
         val list = providerList.takeIf { channels -> channels.any { it.id == channel.id } } ?: listOf(channel)
         nativeHost.open(
             provider = provider,
-            channels = list.map { tv.own.owntv.features.playback.NativeTuneChannel(it.remoteId ?: it.id.toString(), it.name) },
+            channels = list.map { tv.own.owntv.features.playback.NativeTuneChannel(it.remoteId ?: it.id.toString(), it.name, it.displayLogoUrl) },
             startChannelId = channel.remoteId ?: channel.id.toString(),
         )
     }
@@ -575,7 +759,14 @@ class LiveViewModel internal constructor(
     private val keyedNowNext: StateFlow<Pair<Long?, EpgNowNext?>> = combine(_previewChannel, epgRefresh) { ch, tick -> ch to tick }
         .debounce(350)
         .distinctUntilChanged { a, b -> a.first?.id == b.first?.id && a.second == b.second }
-        .mapLatest { (ch, _) -> ch?.id to ch?.let { epgReader.nowNext(it, custom.value, epgOffset.value) } }
+        .mapLatest { (ch, _) ->
+            ch?.id to ch?.let {
+                if (isAddonRow(it)) {
+                    val now = System.currentTimeMillis()
+                    addonSchedule(listOf(it), now, nextWindowMs = 6 * 60 * 60 * 1000L)[it.id]?.addonNowNext(now)
+                } else epgReader.nowNext(it, custom.value, epgOffset.value)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null to null)
 
     val nowNext: StateFlow<EpgNowNext?> = keyedNowNext.map { it.second }
@@ -779,8 +970,120 @@ class LiveViewModel internal constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null to defaultRail)
 
     val railItems: StateFlow<List<LiveRailItem>> = railSnapshot
-        .map { it.second }
+        .combine(addonPlaylist) { snapshot, addon ->
+            if (addon == null) snapshot.second else defaultRail.filter { it.key == LiveKey.All }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), defaultRail)
+
+    // --- The top strip's group and country choices ----------------------------------------------
+    // Two shapes over the same surface. A provider profile keeps one browse position (scope plus
+    // topic/country filters, reconciled by LiveBrowseSelection's folder/topic invariant); a cached
+    // add-on playlist maps its single-choice chips onto the same persisted per-profile filter sets
+    // the Add-ons settings dialog manages. Neither path re-scans or fetches on its own.
+
+    private val requestedFilters = MutableStateFlow(LiveBrowseFilters())
+    private val browseFiltersPaused = MutableStateFlow(false)
+
+    /** The country pill is offered only while an iptv-org source is one of the profile's live sources. */
+    val showCountryFilter: StateFlow<Boolean> = ctx.map { it.iptvOrgSourceId != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** The strip's topic chips: the rail's open category folders (provider profiles only). */
+    val topics: StateFlow<List<LiveRailItem>> = railItems
+        .map { items -> items.filter { it.key is LiveKey.Folder && !it.sealed } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // The committed iptv-org snapshot joined with the optional country metadata. Both are the
+    // process's existing caches; nothing here triggers a fetch (the pill refresh is click-time).
+    private val channelsByCountry = combine(iptvOrgFeed.committedEntries, iptvOrgCountries.countryByTvgId) { entries, countries ->
+        tv.own.owntv.providers.iptvorg.iptvOrgChannelsByCountry(entries.orEmpty(), countries)
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val countryCodes: StateFlow<Set<String>> = channelsByCountry.map { it.keys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    internal val browseFilters: StateFlow<LiveBrowseFilters> =
+        combine(requestedFilters, browseFiltersPaused, topics, countryCodes, showCountryFilter) { filters, paused, rail, codes, countryVisible ->
+            if (paused) LiveBrowseFilters()
+            else filters.available(rail.mapTo(mutableSetOf()) { (it.key as LiveKey.Folder).id }, if (countryVisible) codes else emptySet())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveBrowseFilters())
+
+    /** The country pill's click: refresh the metadata (bounded, backed off) and reuse the caches. */
+    fun loadCountryMetadata() {
+        if (ctx.value.iptvOrgSourceId == null) return
+        viewModelScope.launch { iptvOrgFeed.entries() }
+        viewModelScope.launch { iptvOrgCountries.refresh() }
+    }
+
+    fun selectCountry(code: String?) {
+        requestedFilters.value = requestedFilters.value.copy(countryCode = code)
+    }
+
+    fun selectTopic(id: Long?) {
+        // Under a More-screen pin the strip is hidden: applying a topic before select() bails out
+        // would only leave a filter the restored browse section never agreed to.
+        if (lockedKey != null) return
+        // Choosing a topic while a category folder is open leaves the folder for All channels: the
+        // topic is the category selection now, and folder + disjoint topic is always an empty list.
+        val selection = LiveBrowseSelection(_selected.value, requestedFilters.value).withTopic(id)
+        requestedFilters.value = selection.filters
+        if (selection.scope != _selected.value) select(selection.scope)
+    }
+
+    private val browseMatch = combine(browseFilters, channelsByCountry) { filters, byCountry ->
+        filters.topicId to filters.countryCode?.let(byCountry::get)
+    }.distinctUntilChanged()
+
+    // Top-level topics are reviewed/recognized categories, not catalogue/provider names.
+    internal val addonTopics: StateFlow<Set<AddonLiveTopic>> = addonPlaylist
+        .map { playlist -> playlist?.topicOptions().orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    private val requestedAddonTopic = MutableStateFlow<Pair<Long, AddonLiveTopic>?>(null)
+    private fun matchingAddonTopic(playlist: AddonLivePlaylist, request: Pair<Long, AddonLiveTopic>?): AddonLiveTopic? =
+        request?.second?.takeIf { request.first == playlist.snapshot.profileId }
+
+    internal val addonTopicChoice: StateFlow<AddonLiveTopic?> = combine(addonPlaylist, requestedAddonTopic) { playlist, request ->
+        playlist?.let { matchingAddonTopic(it, request) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val addonCountries: StateFlow<List<String>> = addonPlaylist
+        .map { playlist -> playlist?.options()?.countries?.toList().orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    internal val addonLanguages: StateFlow<List<String>> = addonPlaylist
+        .map { playlist -> playlist?.options()?.languages?.toList().orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    internal fun addonLanguageCodes(channelId: Long): Set<String> =
+        addonPlaylist.value?.facets?.get(channelId)?.languages.orEmpty()
+
+    /** The add-on country chip the pill shows as chosen (null = All countries). */
+    val addonCountryChoice: StateFlow<String?> = addonFilters.map { it.countries.stripChoice() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Browse locally without overwriting the independent multi-select in Add-ons Settings. */
+    internal fun selectAddonTopic(topicId: String?) {
+        val playlist = addonPlaylist.value ?: return
+        val topic = AddonLiveTopic.entries.firstOrNull { it.name == topicId }
+        requestedAddonTopic.value = topic?.let { playlist.snapshot.profileId to it }
+    }
+
+    /** The add-on country pill: replaces the persisted country set; null is the All-countries reset. */
+    fun selectAddonCountry(code: String?) {
+        viewModelScope.launch {
+            val profile = addonPlaylists.activeAdultProfileId() ?: return@launch
+            applyAddonFilters(profile, _addonFilters.value.withStripCountries(code))
+        }
+    }
+
+    internal fun selectAddonLanguage(code: String?) {
+        viewModelScope.launch {
+            val profile = addonPlaylists.activeAdultProfileId() ?: return@launch
+            applyAddonFilters(profile, _addonFilters.value.withStripLanguages(code))
+        }
+    }
 
     val channels: Flow<PagingData<ChannelEntity>> = combine(
         _selected,
@@ -792,26 +1095,51 @@ class LiveViewModel internal constructor(
         // Rebuild the pager when a folder gains/loses manual order: the fast-path plain
         // PagingSource doesn't observe content_order, so the switch must recreate it.
         .combine(orderedContexts) { args, _ -> args }
-        .flatMapLatest { (key, c, query, sort, cs) ->
+        .combine(combine(addonPlaylist, addonFilters, requestedAddonTopic, ::Triple)) { args, addon -> args to addon }
+        .combine(browseMatch) { source, match -> source to match }
+        .combine(sourceSelection.addonProfileId, ::Pair)
+        .combine(jioView, ::Pair)
+        .flatMapLatest { (inputs, accountView) ->
+            val (scoped, addonProfile) = inputs
+            val (source, match) = scoped
+            val (args, addonPair) = source
+            val (key, c, query, sort, cs) = args
+            val (candidate, filters, topicRequest) = addonPair
+            if (addonProfile != null) {
+                // Don't show provider rows under the add-on label while the cache loads, or an
+                // older profile's projection after the selected source changes.
+                val addon = candidate?.takeIf { it.snapshot.profileId == addonProfile }
+                    ?: return@flatMapLatest flowOf(PagingData.empty())
+                val topic = matchingAddonTopic(addon, topicRequest)
+                val visible = withContext(Dispatchers.Default) { addon.filtered(query, filters, topic) }
+                return@flatMapLatest flowOf(PagingData.from(visible))
+            }
+            // The strip's topic/country predicate rides on the same ordered Room query (see
+            // LiveFilteredPagingSource): keys stay Room offsets and invalidation stays the query's.
+            val (topic, countryIds) = match
+            val filter = LiveBrowseMatch(topic, countryIds.takeIf { c.iptvOrgSourceId != null }, c.iptvOrgSourceId)
+            val cust = cs.cust
+            val movedFrom = cust.movedFromOrigin
+            val hasVisibilityRules = cust.hiddenItems.isNotEmpty() || cs.hiddenCats.isNotEmpty() ||
+                movedFrom.isNotEmpty() || cust.sealedCategories.isNotEmpty()
             // Customizations are applied to each fresh PagingData inside the pager chain — a PagingData
             // that the UI already collected must never be re-transformed (Paging forbids re-collection,
             // which is why hiding a channel used to crash). A customization change re-creates the pager.
-            Pager(PagingConfig(pageSize = 80, prefetchDistance = 40, initialLoadSize = 120, maxSize = 400)) {
-                pagingSource(key, c, query, sort)
+            val scopedView = accountView?.takeIf { it.profile == c.profileId && it.source == c.jioSourceId }
+            val accountFilter = scopedView?.view == tv.own.owntv.providers.jiotv.JioTvChannelView.AVAILABLE
+            val visible: (ChannelEntity) -> Boolean = { channel ->
+                (scopedView?.includes(channel.sourceId, channel.remoteId) != false) && isChannelVisible(channel, cust, cs.hiddenCats, key) &&
+                    (key !is LiveKey.Folder || movedFrom[CustomizeKeys.channel(channel)]?.let {
+                        it != folderContextKeys.value[key.id]
+                    } != false)
+            }
+            Pager(PagingConfig(pageSize = 80, prefetchDistance = 40, initialLoadSize = 120, maxSize = 400, enablePlaceholders = !filter.active && !accountFilter)) {
+                val room = pagingSource(key, c, query, sort)
+                if (filter.active || accountFilter) LiveFilteredPagingSource(room) { filter.includes(it) && visible(it) } else room
             }.flow.map { paging ->
-                val cust = cs.cust
-                val hiddenCats = cs.hiddenCats
-                val movedFrom = cust.movedFromOrigin
-                if (cust.hiddenItems.isEmpty() && cust.itemNames.isEmpty() && hiddenCats.isEmpty() && movedFrom.isEmpty() && cust.sealedCategories.isEmpty()) paging
-                else paging
-                    .filter { ch ->
-                        isChannelVisible(ch, cust, hiddenCats, key) &&
-                            // Moved-out items leave ONLY their origin folder (they stay in All/search).
-                            (movedFrom[CustomizeKeys.channel(ch)]?.let { origin ->
-                                key !is LiveKey.Folder || origin != folderContextKeys.value[key.id]
-                            } ?: true)
-                    }
-                    .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
+                val shown = if (!filter.active && hasVisibilityRules) paging.filter(visible) else paging
+                if (cust.itemNames.isEmpty()) shown
+                else shown.map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
             }
         }
         .cachedIn(viewModelScope)
@@ -986,6 +1314,9 @@ class LiveViewModel internal constructor(
 
     val count: StateFlow<Int> = combine(_selected, ctx, hiddenCategoryIds, sealedCategoryIds) { key, c, hidden, sealed -> countFlow(key, c, hidden, sealed) }
         .flatMapLatest { it.throttleLatest() } // Cap live COUNT re-runs during bulk sync
+        .combine(combine(addonPlaylist, addonFilters, ::Pair)) { count, (addon, filters) ->
+            addon?.let { withContext(Dispatchers.Default) { it.filtered("", filters).size } } ?: count
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val favoriteIds: StateFlow<Set<Long>> = ctx
@@ -1014,14 +1345,19 @@ class LiveViewModel internal constructor(
      * browse section. Those screens are one folder each: the selection is theirs to fix, and it must
      * not be persisted as the remembered category.
      */
-    private var lockedKey: LiveKey? = null
+    private val browsePin = LiveBrowsePin()
+    private val lockedKey: LiveKey? get() = browsePin.lockedKey
 
     /** What the browse section was showing before the pin, so [unlock] can put it back. */
-    private var previousKey: LiveKey? = null
+    private var previousKey: LiveKey?
+        get() = browsePin.restoreKey
+        set(value) = browsePin.replaceRestore(value)
 
     fun lock(key: LiveKey) {
-        if (lockedKey == null) previousKey = _selected.value
-        lockedKey = key
+        browsePin.lock(key, currentScope = _selected.value)
+        // The strip is hidden under the pin; its filters must not keep shaping a list that shows
+        // one fixed folder. [unlock] restores them with the same folder/topic invariant as a pick.
+        browseFiltersPaused.value = true
         _selected.value = key
     }
 
@@ -1034,15 +1370,21 @@ class LiveViewModel internal constructor(
      * locks therefore unlocks on dispose.
      */
     fun unlock() {
-        val previous = previousKey ?: return
-        lockedKey = null
-        previousKey = null
-        _selected.value = previous
+        // The restored scope goes through the same folder/topic invariant as a user pick: a
+        // programmatic placement under the pin may have parked the section on a category folder
+        // while a topic was set, and restoring both would leave an empty list. The country stays.
+        val restored = browsePin.release(requestedFilters.value) ?: return
+        browseFiltersPaused.value = false
+        requestedFilters.value = restored.filters
+        _selected.value = restored.scope
     }
 
     /** The user picks [key]: it is shown and remembered (see [LiveCategoryMemory]). Ignored under a pin. */
     fun select(key: LiveKey) {
         if (lockedKey != null) return
+        // A category folder replaces a topic instead of intersecting a disjoint category with it.
+        val selection = LiveBrowseSelection(_selected.value, requestedFilters.value).withScope(key)
+        requestedFilters.value = selection.filters
         categoryMemory.picked(key)
         _selected.value = key
     }
@@ -1058,7 +1400,13 @@ class LiveViewModel internal constructor(
     }
 
     private fun place(key: LiveKey) {
-        if (lockedKey != null) previousKey = key else _selected.value = key
+        if (lockedKey != null) browsePin.place(key)
+        else {
+            // A programmatic jump to a category folder carries the same invariant as [select]: the
+            // folder and a concrete topic both select the category, so the topic gives way.
+            requestedFilters.value = filtersForScope(requestedFilters.value, key)
+            _selected.value = key
+        }
     }
 
     private val categoryMemory = LiveCategoryMemory(viewModelScope) { settings.setLastLiveCategory(it.serialize()) }
@@ -1103,6 +1451,14 @@ class LiveViewModel internal constructor(
     }
 
     init {
+        // A first-time provider selection has no Room rows yet. Clear any preview/pane from the
+        // previous source immediately rather than leaving it visible while projection sync runs.
+        viewModelScope.launch {
+            ctx.filter { it.sourceSwitchPending }.collect {
+                stopPreview()
+                miniPlaying = null
+            }
+        }
         // Bring the remembered category back at startup and after each profile or playlist switch, as this
         // view model outlives them: each profile has its own. Gated by "Remember last category — Live TV"
         // (Settings → Browsing & lists), on by default.
@@ -1111,10 +1467,13 @@ class LiveViewModel internal constructor(
                 .distinctUntilChanged { a, b -> a.profileId == b.profileId && a.sourceIds == b.sourceIds }
                 .collect { c -> categoryMemory.restore({ rememberedCategory() }, { completeRail(c) }, ::place) }
         }
-        // A hidden All / Catch-up — at a cold start, from a remembered key, after a playlist switch or
-        // when switched off in Settings — is never left selected: it moves to fallbackKey.
+        // A hidden All / Catch-up — at a cold start, from a remembered key, after a playlist switch,
+        // when switched off in Settings, or when the active topic is reset — is never left selected:
+        // it moves to fallbackKey. The one exception is a hidden All kept by a topic the rail still
+        // offers (see [topicKeepsHiddenAll]); clearing that topic re-evaluates here even though the
+        // rail and settings did not emit.
         viewModelScope.launch {
-            reconcileHiddenSelection(railItems, defaultRail, settings.liveBuiltIns, _selected) { lockedKey != null }
+            reconcileHiddenSelection(railItems, defaultRail, settings.liveBuiltIns, _selected, requestedFilters) { lockedKey != null }
         }
         // Another playlist or profile can leave the selection on a folder the new playlists do not have:
         // its channels stayed listed under a wrong name. Such a folder falls back to All channels, or with All hidden to the new list's first category.
@@ -1137,7 +1496,7 @@ class LiveViewModel internal constructor(
         // above is a separate toggle ("Remember last category — Live TV").
         viewModelScope.launch {
             // A browse behind the mini player is not a channel watched: the playing one stays saved.
-            _previewChannel.drop(1).filterNotNull().map { it.id }.debounce(800).filter { miniPlaying == null }.distinctUntilChanged()
+            _previewChannel.drop(1).filterNotNull().filter { !isAddonRow(it) }.map { it.id }.debounce(800).filter { miniPlaying == null }.distinctUntilChanged()
                 .collect { settings.setLastLiveChannelId(it) }
         }
         // Again after a profile switch, each profile has its own: the previous profile's channel is
@@ -1188,6 +1547,10 @@ class LiveViewModel internal constructor(
      * provider folder. Search keeps its own rule — a result is revealed in its own category.
      */
     fun revealChannel(channel: ChannelEntity, preferRemembered: Boolean = false) {
+        // Search's "Go to channel" must always find its channel: the strip's topic/country filters
+        // give way (the position below is computed on the unfiltered query, so a kept filter could
+        // strand the reveal on a list the channel is not in).
+        requestedFilters.value = LiveBrowseFilters()
         _search.value = ""
         _previewArmed.value = true
         browseTo(channel)
@@ -1272,6 +1635,7 @@ class LiveViewModel internal constructor(
 
     override fun onCleared() {
         if (engines.liveTuner === live) engines.liveTuner = null
+        nativePreviewHost.stop()
         stopNativeTune()
     }
 
@@ -1286,13 +1650,55 @@ class LiveViewModel internal constructor(
         // must still open full screen.
         _paneChannel.value = channel
         if (channel.categoryId != null && channel.categoryId in hiddenCategoryIds.value) return
-        // A provider channel's preview would need the authenticated Media3 engine, and opening a
-        // second provider session just to focus a row is not worth a connection. The pane keeps the
-        // channel's info; pressing OK opens it on the native engine.
-        if (providerOf(channel) != null) return
+        // The visible Live/Search pane starts provider previews on the native engine. Never send
+        // the projected channel's provider marker into the playlist engine.
+        if (isProviderChannel(channel)) {
+            live.stopExo()
+            return
+        }
+        nativePreviewHost.stop()
         // Core keeps the preview off a promoted full-screen stream, re-mutes on a re-focus instead of
         // reloading, mints a Stalker link, and holds back on a one-session panel while mpv plays.
         live.preview(channel, muted = !livePreviewAudio.value)
+    }
+
+    /** Only the visible, started browse pane owns this tune; it never writes watch history. */
+    internal suspend fun runNativePreview(
+        channel: ChannelEntity,
+        muted: Boolean,
+        onTune: (tv.own.owntv.features.playback.NativeTuneUi?) -> Unit,
+    ) {
+        if (isAddonRow(channel)) {
+            val playlist = addonPlaylist.value ?: return
+            val row = playlist.rows[channel.id] ?: return
+            if (!livePreviewEnabled.value || nativeTune.value != null || paneChannel.value?.id != channel.id) return
+            nativePreviewHost.openAddon(row.name, previewMuted = muted) {
+                { addonPlaylists.resolve(playlist.snapshot, row) }
+            }
+            collectOwnedPreview(onTune)
+            return
+        }
+        val provider = providerOf(channel) ?: return
+        if (!isVisibleToActiveProfile(channel) || !isProviderPlayable(provider) ||
+            !livePreviewEnabled.value || nativeTune.value != null || paneChannel.value?.id != channel.id ||
+            (channel.categoryId != null && channel.categoryId in hiddenCategoryIds.value)
+        ) return
+        val remoteId = channel.remoteId ?: channel.id.toString()
+        nativePreviewHost.open(
+            provider, listOf(tv.own.owntv.features.playback.NativeTuneChannel(remoteId, channel.name, channel.displayLogoUrl)),
+            remoteId, previewMuted = muted,
+        )
+        collectOwnedPreview(onTune)
+    }
+
+    private suspend fun collectOwnedPreview(onTune: (tv.own.owntv.features.playback.NativeTuneUi?) -> Unit) {
+        val owned = nativePreviewHost.tune.value ?: return
+        try {
+            nativePreviewHost.tune.collect { onTune(it?.takeIf { tune -> tune === owned }) }
+        } finally {
+            if (nativePreviewHost.tune.value === owned) nativePreviewHost.stop()
+            onTune(null)
+        }
     }
 
     // --- Multiview: channels kept from the browse screen ------------------------------------------
@@ -1519,8 +1925,9 @@ class LiveViewModel internal constructor(
     // Declared HERE, below _liveOnExo/previewEngine: viewModelScope is Main.immediate, so this collector
     // starts inline during construction and must not touch a property initialized further down the class.
     init {
-        // The previewed channel's category was just locked: its picture and its info pane go.
+        // The highlighted and playing preview channels may differ in the "OK previews first" mode.
         viewModelScope.launch { _previewChannel.whileSealed(sealedCategoryIds) { it.categoryId }.collect { if (_previewChannel.value?.id == it.id) stopPreview() } }
+        viewModelScope.launch { _paneChannel.whileSealed(sealedCategoryIds) { it.categoryId }.collect { if (_paneChannel.value?.id == it.id) stopPreview() } }
         viewModelScope.launch {
             livePreviewAudio.collect { on ->
                 if (!liveOnExo.value && previewEngine.currentUrl != null) previewEngine.setMuted(!on)
@@ -1558,6 +1965,7 @@ class LiveViewModel internal constructor(
 
     fun clearLiveOnExo() {
         // A live tune still in flight would otherwise start over whatever takes mpv now.
+        nativePreviewHost.stop()
         live.cancelTune()
         live.releaseForArchive()
     }
@@ -1731,6 +2139,7 @@ class LiveViewModel internal constructor(
      * bounded window, and the CH+/- anchor that covers the gap — is [LiveZapList.directTune].
      */
     suspend fun tuneByNumber(number: Int): tv.own.owntv.player.DirectTuneResult {
+        if (addonPlaylist.value != null) return tv.own.owntv.player.DirectTuneResult.NotFound(number)
         try {
             val currentChannel = playingChannel ?: return tv.own.owntv.player.DirectTuneResult.NotFound(number)
             val snapshotSourceIds = ctx.value.sourceIds
@@ -1876,6 +2285,7 @@ class LiveViewModel internal constructor(
      *  [playChannel] when Live TV's external-player default is on. Stalker channels store a portal
      *  cmd rather than a URL, so it's resolved first — an external app can't mint one. */
     fun playExternal(channel: ChannelEntity) {
+        if (isAddonRow(channel)) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return@launch
@@ -1913,6 +2323,7 @@ class LiveViewModel internal constructor(
         // A deliberate pick, not a CH+/- step: an unclaimed zap press must not be timed against it.
         // Returning the result closes the window between the caller's check and this tune: a sign-out
         // or switch that lands in between must not let the caller mount the fullscreen chrome.
+        if (isAddonRow(channel) && addonPlaylist.value?.rows?.containsKey(channel.id) != true) return false
         if (!isProviderPlayable(providerOf(channel))) return false
         tv.own.owntv.player.ZapTiming.shared.clear()
         startTune(channel)
@@ -1928,7 +2339,7 @@ class LiveViewModel internal constructor(
         pendingZapTuneJob = null
         // Before the full-screen player is first drawn: a channel ExoPlayer is already previewing opens on
         // ExoPlayer's surface straight away, instead of on mpv's until the tune below gets there.
-        live.expectPromotion(channel)
+        if (!isAddonRow(channel)) live.expectPromotion(channel)
         // The controller's one tune job: a quicker second pick cancels the first wherever it has
         // got to, so two picks can no longer finish in the wrong order.
         live.launch { playChannel(channel) }
@@ -1941,13 +2352,16 @@ class LiveViewModel internal constructor(
      *  channel. Direct-tune's background rebuild path calls this without cancelling the rebuild
      *  so the in-flight rebuild it owns isn't killed by its own play. */
     private suspend fun playChannel(channel: ChannelEntity) {
+        if (isAddonRow(channel)) { playAddonChannel(channel); return }
         val pid = currentProfileId() ?: return
         if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return
-        // A provider channel: resolve the authenticated stream through the provider boundary and
-        // render it on the Media3 engine, behind the same HUD/zap/guide chrome. A retained tile from a
-        // signed-out or inactive provider must not tune, record history, or open the native player.
-        providerOf(channel)?.let { provider ->
-            if (!isProviderPlayable(provider)) return
+        // A retained tile from a signed-out or inactive provider must not tune, record history,
+        // or interrupt the active browse preview.
+        val provider = providerOf(channel)
+        if (!isProviderPlayable(provider)) return
+        nativePreviewHost.stop()
+        // Resolve provider streams through the authenticated engine behind the same HUD and zap list.
+        if (provider != null) {
             tuned(channel)
             clearTimeshift() // normal live = not timeshifted
             _catchupActive.value = false // tuning live ends any archive playback the HUD was showing
@@ -1970,6 +2384,40 @@ class LiveViewModel internal constructor(
         // ladder and starts the engine — the same code the phone runs.
         live.start(channel, getSource(channel.sourceId))
         recordLiveHistory(channel)
+    }
+
+    private fun playAddonChannel(channel: ChannelEntity, preferred: tv.own.owntv.features.addons.AddonCombinedSourceChoice? = null) {
+        val playlist = addonPlaylist.value ?: return
+        val row = playlist.rows[channel.id] ?: return
+        historyJob?.cancel()
+        nativePreviewHost.stop()
+        live.releaseForArchive()
+        runCatching { previewEngine.stop() }
+        runCatching { player.stop() }
+        tuned(channel)
+        clearTimeshift()
+        _catchupActive.value = false
+        nativeHost.openAddon(
+            title = row.name,
+            automaticFallback = preferred == null,
+            canContinue = { addonPlaylists.isCurrent(playlist.snapshot) },
+            newCandidateResolver = {
+                if (preferred == null) addonPlaylists.autoCandidateResolver(playlist.snapshot, row)
+                else suspend { addonPlaylists.resolve(playlist.snapshot, row, preferred) }
+            },
+        )
+    }
+
+    internal fun watchAddonChoice(
+        channel: ChannelEntity,
+        choice: tv.own.owntv.features.addons.AddonCombinedSourceChoice,
+        visibleRows: List<ChannelEntity>,
+    ): Boolean {
+        if (!isAddonRow(channel) || choice !in addonChoices(channel)) return false
+        pendingZapTuneJob?.cancel()
+        zapList.armFromBrowse(visibleRows, title = null, key = LiveKey.All, categoryId = null)
+        live.launch { playAddonChannel(channel, choice) }
+        return true
     }
 
     /** HUD "compatibility mode" toggle: flip the current channel's engine and pin the choice. */
@@ -2031,6 +2479,7 @@ class LiveViewModel internal constructor(
      * app immediately and the delayed write would have nothing to protect against anyway).
      */
     private fun recordLiveHistory(channel: ChannelEntity, immediate: Boolean = false) {
+        if (isAddonRow(channel)) return
         // History is a playback side-effect: a retained row from an inactive provider must not land
         // in Continue/History just because a stale tile was pressed.
         if (!isProviderPlayable(providerOf(channel))) return
@@ -2371,6 +2820,7 @@ class LiveViewModel internal constructor(
     }
 
     fun toggleFavorite(channel: ChannelEntity) {
+        if (isAddonRow(channel)) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             if (favoriteIds.value.contains(channel.id)) {
@@ -2382,6 +2832,7 @@ class LiveViewModel internal constructor(
     }
 
     fun stopPreview() {
+        nativePreviewHost.stop()
         live.stop() // both engines, every watcher and the give-up alarm, and the reconnect link
         _previewChannel.value = null
         _paneChannel.value = null
@@ -2395,8 +2846,31 @@ class LiveViewModel internal constructor(
      * guide simply has no entry here, and the row shows no second line. Returns only channels that
      * actually have something airing right now.
      */
-    suspend fun nowPlayingFor(channels: List<ChannelEntity>): Map<Long, tv.own.owntv.core.parser.XtEpgEntry> =
-        epgReader.nowProgrammesFor(channels, custom.value, epgOffset.value)
+    suspend fun nowPlayingFor(channels: List<ChannelEntity>): Map<Long, tv.own.owntv.core.parser.XtEpgEntry> {
+        val (addOnRows, regularRows) = channels.partition(::isAddonRow)
+        val regular = if (regularRows.isEmpty()) emptyMap() else epgReader.nowProgrammesFor(regularRows, custom.value, epgOffset.value)
+        val now = System.currentTimeMillis()
+        val schedules = if (addOnRows.isEmpty()) emptyMap() else addonSchedule(addOnRows, now)
+        val addon = schedules.mapNotNull { (row, records) ->
+            records.lastOrNull { it.startMs <= now && now < it.stopMs }?.let { row to it.toAddonProgramme() }
+        }.toMap()
+        return regular + addon
+    }
+
+    private suspend fun addonSchedule(channels: List<ChannelEntity>, now: Long, nextWindowMs: Long = 0) =
+        withContext(Dispatchers.Default) {
+            val playlist = addonPlaylist.value ?: return@withContext emptyMap()
+            if (channels.isEmpty() || addonPlaylists.activeAdultProfileId() != playlist.snapshot.profileId) return@withContext emptyMap()
+            val candidates = channels.mapNotNull { row ->
+                playlist.facets[row.id]?.guide?.takeIf { it.isNotEmpty() }?.let { row.id to it }
+            }.toMap()
+            val data = addonPlaylists.channelData.data.value
+            if (playlist.dataRelease != data.release) return@withContext emptyMap()
+            val result = addonPlaylists.guides.schedules(data, playlist.snapshot.profileId, candidates, now, nextWindowMs)
+            result.takeIf { addonPlaylist.value === playlist && addonPlaylists.activeAdultProfileId() == playlist.snapshot.profileId }.orEmpty()
+        }
+
+    internal val addonGuideRevision get() = epgRefresh
 
     /**
      * Current programme title per channel id, shared by the Live list and the in-player overlays.
@@ -2455,11 +2929,12 @@ class LiveViewModel internal constructor(
     fun ensureNowPlaying(loaded: List<ChannelEntity>) {
         if (loaded.isEmpty()) return
         val known = cachedNowPlaying()
-        val missing = loaded.filter { it.id !in known }
+        val missing = rowsWithPossibleGuide(loaded).filter { it.id !in known }
         if (missing.isEmpty()) return
         nowPlayingJob?.cancel()
         nowPlayingJob = viewModelScope.launch {
             val found = runCatching { nowPlayingFor(missing) }.getOrDefault(emptyMap())
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             // Remember the ones with no guide too, as null — otherwise they are re-queried on
             // every single append, which is most of the cost this removes.
             publishNowPlaying(found + missing.filter { it.id !in found }.associate { it.id to null })
@@ -2474,12 +2949,18 @@ class LiveViewModel internal constructor(
      * and at different instants from one another.
      */
     fun refreshNowPlaying(loaded: List<ChannelEntity>) {
-        if (loaded.isEmpty()) return
+        val eligible = rowsWithPossibleGuide(loaded)
+        if (eligible.isEmpty()) return
         nowPlayingJob?.cancel()
         nowPlayingJob = viewModelScope.launch {
-            val found = runCatching { nowPlayingFor(loaded) }.getOrDefault(emptyMap())
-            publishNowPlaying(found + loaded.filter { it.id !in found }.associate { it.id to null })
+            val found = runCatching { nowPlayingFor(eligible) }.getOrDefault(emptyMap())
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            publishNowPlaying(found + eligible.filter { it.id !in found }.associate { it.id to null })
         }
+    }
+
+    private fun rowsWithPossibleGuide(loaded: List<ChannelEntity>) = loaded.filter {
+        !isAddonRow(it) || addonPlaylist.value?.facets?.get(it.id)?.guide?.isNotEmpty() == true
     }
 
     private suspend fun currentProfileId(): Long? {
@@ -2567,6 +3048,60 @@ class LiveViewModel internal constructor(
 
     private fun countFlow(key: LiveKey, c: Ctx, hiddenCats: Set<Long>, sealedCats: Set<Long>): Flow<Int> =
         liveCountFlow(key, c.profileId, c.sourceIds, hiddenCats, channelDao, customCategoryDao, sealedCats)
+
+    init {
+        viewModelScope.launch {
+            sourceSelection.addonProfileId.collect { profile -> applyAddonSelection(profile) }
+        }
+        viewModelScope.launch {
+            ctx.map { it.profileId }.distinctUntilChanged().flatMapLatest { id ->
+                if (id < 0) flowOf(null) else profileDao.observeById(id)
+            }.collect { profile ->
+                val id = profile?.takeUnless { it.isKids }?.id
+                loadAddonFilters(id)
+                addonPlaylist.value?.let { if (it.snapshot.profileId != id) closeAddonPlaylist() }
+                sourceSelection.refreshAddonAvailability()
+            }
+        }
+        viewModelScope.launch {
+            addonPlaylists.published.filterNotNull().collect { fresh ->
+                if (addonPlaylists.activeAdultProfileId() != fresh.profileId) return@collect
+                sourceSelection.refreshAddonAvailability()
+                val current = addonPlaylist.value ?: return@collect
+                if (current.snapshot.profileId != fresh.profileId || current.snapshot.updatedAtMs >= fresh.updatedAtMs) return@collect
+                val updated = addonPlaylists.project(fresh) ?: return@collect
+                if (addonPlaylist.value === current) publishAddonProjection(updated)
+            }
+        }
+        viewModelScope.launch {
+            addonPlaylists.channelData.data.collect { data ->
+                val current = addonPlaylist.value ?: return@collect
+                if (current.dataRelease == data.release) return@collect
+                val updated = addonPlaylists.project(current.snapshot) ?: return@collect
+                if (addonPlaylist.value === current) publishAddonProjection(updated)
+            }
+        }
+        viewModelScope.launch {
+            addonPlaylists.guides.changes.collect {
+                if (addonPlaylist.value != null) invalidateAddonGuide()
+            }
+        }
+    }
+
+    private fun publishAddonProjection(projection: AddonLivePlaylist) {
+        addonPlaylist.value = projection
+        invalidateAddonGuide()
+    }
+
+    internal fun tickAddonGuide() {
+        if (addonPlaylist.value != null) epgRefresh.value++
+    }
+
+    private fun invalidateAddonGuide() {
+        nowPlayingJob?.cancel()
+        clearNowPlaying()
+        epgRefresh.value++
+    }
 
     internal companion object {
         const val ENGINE_TAG = "LiveEngine"

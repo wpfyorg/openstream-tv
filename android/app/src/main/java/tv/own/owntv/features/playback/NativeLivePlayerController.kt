@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.playback.NativePlayback
+import tv.own.owntv.providers.playback.PlaybackProtocol
 import tv.own.owntv.providers.playback.PlaybackFailure
 import tv.own.owntv.providers.playback.PlaybackResolutionException
 
@@ -17,7 +18,7 @@ import tv.own.owntv.providers.playback.PlaybackResolutionException
 internal enum class NativeLivePhase { CONNECTING, PLAYING, PAUSED, FAILED }
 
 /** A failure the panel can explain without exposing provider material. */
-internal enum class NativeLiveFailure { UNAUTHORIZED, UNAVAILABLE, UNSUPPORTED }
+internal enum class NativeLiveFailure { UNAUTHORIZED, CHANNEL_DENIED, UNAVAILABLE, UNSUPPORTED }
 
 /** Everything the native live screen renders for one open tune. */
 internal data class NativeLivePlayerState(
@@ -31,6 +32,12 @@ internal data class NativeLivePlayerState(
 /** Events the engine raises after [NativePlayerEngine.prepare]. All are scoped to one prepare. */
 internal sealed interface NativePlayerEvent {
     data object Ready : NativePlayerEvent
+
+    /** A JioTV+ HLS playlist was denied after Media3 exhausted fallback. */
+    data object PlaylistRefused : NativePlayerEvent
+
+    /** Real position advances, not just one ready frame, permit the next media-URL renewal. */
+    data object SteadyPlayback : NativePlayerEvent
 
     /**
      * The live item reached the end of its presentation without a player error (the provider ended
@@ -60,6 +67,9 @@ internal sealed interface NativePlayerEvent {
  */
 internal interface NativePlayerEngine {
     fun prepare(playback: NativePlayback, onEvent: (NativePlayerEvent) -> Unit)
+
+    fun prepareRollingDash(playback: NativePlayback, renew: suspend () -> NativePlayback?, onEvent: (NativePlayerEvent) -> Unit) =
+        prepare(playback, onEvent)
 
     fun clear()
 
@@ -120,6 +130,8 @@ internal class NativeLivePlayerController(
     /** The generation whose retryable failure the panel shows, or null outside FAILED. */
     private var failedRevision: Long? = null
     private var recoveryUsed: Boolean = false
+    private var mediaRenewalUsed: Boolean = false
+    private var renewableMediaPrepared: Boolean = false
     private var pausedByUser: Boolean = false
 
     /**
@@ -146,6 +158,7 @@ internal class NativeLivePlayerController(
         screenRevision = null
         failedRevision = null
         recoveryUsed = false
+        mediaRenewalUsed = false
         pausedByUser = false
         pausedExternally = false
         resumeAfterBackground = false
@@ -162,6 +175,7 @@ internal class NativeLivePlayerController(
     fun retry() {
         if (_state.value?.phase != NativeLivePhase.FAILED) return
         recoveryUsed = false
+        mediaRenewalUsed = false
         pausedByUser = false
         pausedExternally = false
         startTune(index, recoverAuth = false, expectedRevision = screenRevision)
@@ -355,6 +369,7 @@ internal class NativeLivePlayerController(
         channelIndex: Int,
         recoverAuth: Boolean,
         expectedRevision: Long?,
+        renewMediaUrl: Boolean = false,
     ) {
         val openProvider = provider ?: return
         if (channels.isEmpty()) return
@@ -376,6 +391,7 @@ internal class NativeLivePlayerController(
         outgoing?.cancel()
         tuning = true
         prepared = false
+        renewableMediaPrepared = false
         appliedRevision = null
         failedRevision = null
         // Clear the previous tune's media before the provider is asked for the next one. The viewer
@@ -432,30 +448,43 @@ internal class NativeLivePlayerController(
             // this tune is cancelled meanwhile.
             val resolvedFromRevision = tuneRevision
             resolveJob = coroutineContext[Job]
+            val resolveStartedAt = System.nanoTime() / 1_000_000L
             val resolution = try {
                 tunes.resolve(
                     provider = openProvider,
                     revision = tuneRevision,
                     channelId = channel.id,
                     recoverAuth = recoverAuth,
+                    renewMediaUrl = renewMediaUrl,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: PlaybackResolutionException) {
+                if (renewMediaUrl && tunes.allowsAuthRefresh && id == tuneId && !recoveryUsed &&
+                    failure.reason == PlaybackFailure.UNAUTHORIZED && failure.producingRevision == tuneRevision
+                ) {
+                    // The playback API itself, not the CDN, denied the live account session.
+                    recoveryUsed = true
+                    startTune(index, recoverAuth = true, expectedRevision = tuneRevision)
+                    return@launch
+                }
                 resolveFailed(id, tuneRevision, failure.reason, failure.producingRevision)
                 return@launch
             } catch (_: Exception) {
                 resolveFailed(id, tuneRevision, PlaybackFailure.UNAVAILABLE, null)
                 return@launch
+            } finally {
+                NativePlaybackLog.duration(
+                    NativePlaybackTiming.RESOLUTION,
+                    System.nanoTime() / 1_000_000L - resolveStartedAt,
+                )
             }
             if (id != tuneId) return@launch
 
-            // A resolver that advanced the generation past the one this tune asked for spent this
-            // tune's one permitted credential refresh. Consume the media 401/403 recovery budget
-            // before the stream is prepared, so a denial from the freshly rotated session lands on
-            // the panel instead of triggering a second refresh. A resolution that stayed on the
-            // requested generation leaves the one recovery available.
-            if (resolution.revision != resolvedFromRevision) recoveryUsed = true
+            // A proactive attempt spends the budget even if it fails transiently and the still-valid
+            // access token resolves the stream. In either case, a later media denial must not rotate
+            // the account a second time. A resolver that committed a new revision also spent it.
+            if (resolution.authRefreshAttempted || resolution.revision != resolvedFromRevision) recoveryUsed = true
 
             // Apply only while the exact generation that produced this stream is still live. A
             // switch, logout or external reauthentication between resolution and apply closes the
@@ -489,7 +518,34 @@ internal class NativeLivePlayerController(
             appliedRevision = resolution.revision
             screenRevision = resolution.revision
             prepared = true
-            engine.prepare(resolution.playback) { event -> onEngineEvent(id, event) }
+            renewableMediaPrepared = resolution.playback.renewMediaUrlOnDenial
+            val notify: (NativePlayerEvent) -> Unit = { event -> onEngineEvent(id, event) }
+            if (openProvider == ProviderId.JIOTV && resolution.playback.protocol == PlaybackProtocol.DASH &&
+                resolution.playback.renewMediaUrlOnDenial && resolution.playback.manifestUrl.isHttps
+            ) {
+                val revision = resolution.revision
+                fun active(): Boolean = id == tuneId && prepared && tunes.sessions.value.let {
+                    it.activeProvider == openProvider && it.revision == revision
+                }
+                engine.prepareRollingDash(resolution.playback, renew = renew@{
+                    if (!active()) return@renew null
+                    val refreshed = try {
+                        tunes.resolve(openProvider, revision, channel.id, recoverAuth = false, renewMediaUrl = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: PlaybackResolutionException) {
+                        if (active() && failure.producingRevision == revision &&
+                            failure.reason in setOf(PlaybackFailure.CHANNEL_DENIED, PlaybackFailure.UNAUTHORIZED)
+                        ) _state.value?.let { enterFailure(it, failureFor(failure.reason)) }
+                        return@renew null
+                    } catch (_: Exception) {
+                        return@renew null // transient: do not discard a buffer which is still playing
+                    }
+                    refreshed.playback.takeIf { active() && refreshed.revision == revision }
+                }, onEvent = notify)
+            } else {
+                engine.prepare(resolution.playback, notify)
+            }
             // prepare starts the player unconditionally. A tune paused by the user or by the
             // platform (noisy route) — including an auth recovery started from that pause — must not
             // begin audible playback before a Play press; the visible phase can still be CONNECTING
@@ -545,7 +601,7 @@ internal class NativeLivePlayerController(
     }
 
     private fun onEngineEvent(id: Long, event: NativePlayerEvent) {
-        if (id != tuneId) return
+        if (id != tuneId || !prepared) return
         val current = _state.value ?: return
         when (event) {
             NativePlayerEvent.Ready -> {
@@ -578,11 +634,21 @@ internal class NativeLivePlayerController(
                 }
             }
 
+            NativePlayerEvent.SteadyPlayback -> mediaRenewalUsed = false
+
+            NativePlayerEvent.PlaylistRefused -> renewDeniedMedia(current)
+
             is NativePlayerEvent.Failed -> {
+                // Also handle Media3's ordinary terminal error here. Even if it races the playlist
+                // callback, a signed media URL denial must not rotate the login on its own.
+                if (event.reason == NativePlaybackErrorReason.AUTH && renewableMediaPrepared) {
+                    renewDeniedMedia(current)
+                    return
+                }
                 // iptv-org is accountless: a public feed's 401/403 (usually geo-blocking) is a
                 // stream problem, not a reason to offer a provider sign-in that cannot exist.
                 if (event.reason == NativePlaybackErrorReason.AUTH &&
-                    !recoveryUsed &&
+                    tunes.allowsAuthRefresh && !recoveryUsed &&
                     provider != ProviderId.IPTV_ORG
                 ) {
                     // Exactly one media 401/403 recovery per tune. The resolver performs the bounded
@@ -604,6 +670,16 @@ internal class NativeLivePlayerController(
         }
     }
 
+    private fun renewDeniedMedia(current: NativeLivePlayerState) {
+        if (renewableMediaPrepared && !mediaRenewalUsed) {
+            mediaRenewalUsed = true
+            startTune(index, recoverAuth = false, expectedRevision = screenRevision, renewMediaUrl = true)
+        } else {
+            // Do not spin on a second CDN denial or present it as an invalid account.
+            enterFailure(current, NativeLiveFailure.UNAVAILABLE)
+        }
+    }
+
     /**
      * Ends the current tune on a retryable panel. The screen is pinned to the generation that was
      * visible when the failure arrived, so a later external login still dismisses it while Retry
@@ -612,6 +688,7 @@ internal class NativeLivePlayerController(
     private fun enterFailure(current: NativeLivePlayerState, failure: NativeLiveFailure) {
         tuning = false
         prepared = false
+        renewableMediaPrepared = false
         val expected = appliedRevision ?: screenRevision
         if (expected != null) {
             screenRevision = expected
@@ -628,6 +705,7 @@ internal class NativeLivePlayerController(
         if (channels.size <= 1) return
         val next = (index + delta + channels.size) % channels.size
         recoveryUsed = false
+        mediaRenewalUsed = false
         pausedByUser = false
         pausedExternally = false
         resumeAfterBackground = false
@@ -669,6 +747,7 @@ internal class NativeLivePlayerController(
             } else {
                 NativeLiveFailure.UNAUTHORIZED
             }
+        PlaybackFailure.CHANNEL_DENIED -> NativeLiveFailure.CHANNEL_DENIED
         PlaybackFailure.UNSUPPORTED -> NativeLiveFailure.UNSUPPORTED
         PlaybackFailure.UNAVAILABLE -> NativeLiveFailure.UNAVAILABLE
     }

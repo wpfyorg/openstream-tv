@@ -1,15 +1,28 @@
 package tv.own.owntv.features.playback
 
 import android.net.Uri
+import android.net.SyntheticUri
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.FallbackOptions
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
+import androidx.media3.exoplayer.upstream.ParsingLoadable
 import com.sun.net.httpserver.Headers
 import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayInputStream
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.CookieJar
@@ -18,11 +31,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import tv.own.owntv.providers.playback.NativePlayback
 import tv.own.owntv.providers.playback.PlaybackDrm
@@ -52,6 +67,22 @@ class NativePlaybackPlanTest {
         key = key,
         drm = drm,
     )
+
+    @Test
+    fun `consecutive tunes reuse only clean transport resources not key or license policy`() {
+        val policy = PlaybackHeaderPolicy.forPlayback(playback())
+        val first = keyTransport(policy)
+        val next = keyTransport(policy)
+        val license = licenseTransport(null)
+        assertSame(first.connectionPool, next.connectionPool)
+        assertSame(license.connectionPool, licenseTransport(null).connectionPool)
+        assertFalse(next.connectionPool === license.connectionPool)
+        assertFalse(first.networkInterceptors.single() === next.networkInterceptors.single())
+        assertTrue(next.interceptors.isEmpty())
+        assertSame(CookieJar.NO_COOKIES, next.cookieJar)
+        assertNull(next.cache)
+        assertFalse(next.followRedirects)
+    }
 
     @Test
     fun `media headers are sent only to the exact manifest origin`() {
@@ -179,6 +210,7 @@ class NativePlaybackPlanTest {
         val request = nativeMediaRequest(playback(key = key, drm = drm))
 
         assertEquals(MimeTypes.APPLICATION_M3U8, request.mimeType)
+        assertNull(request.diagnosticProvider)
         assertEquals("https://media.example.test:8443/live/master.m3u8?token=manifest-query", request.manifestUrl)
         assertEquals(playback().headers, request.mediaHeaders)
         assertEquals("https://tv.media.jio.com/key.pkey?token=key-query", request.key?.keyUrl.toString())
@@ -199,6 +231,7 @@ class NativePlaybackPlanTest {
         val request = nativeMediaRequest(playback(protocol = PlaybackProtocol.DASH))
 
         assertEquals(MimeTypes.APPLICATION_MPD, request.mimeType)
+        assertNull(request.diagnosticProvider)
         assertNull(request.drm)
     }
 
@@ -290,6 +323,7 @@ class NativePlaybackPlanTest {
     fun `the key transport uses the exact key path and refuses redirects`() {
         val keyPath = AtomicReference<Headers>()
         val otherPath = AtomicReference<Headers>()
+        val otherOriginPath = AtomicReference<Headers>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/key.pkey") { exchange ->
             keyPath.set(exchange.requestHeaders)
@@ -308,33 +342,74 @@ class NativePlaybackPlanTest {
             exchange.sendResponseHeaders(302, -1)
             exchange.close()
         }
+        val otherOriginServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        otherOriginServer.createContext("/key.pkey") { exchange ->
+            otherOriginPath.set(exchange.requestHeaders)
+            val body = "key".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
         server.start()
+        otherOriginServer.start()
         try {
             val port = server.address.port
             val request = key(
                 keyUrl = "http://127.0.0.1:$port/key.pkey",
-                headers = mapOf("ssotoken" to "key-credential"),
+                headers = mapOf(
+                    "ssotoken" to "key-credential",
+                    "Cookie" to "__hdnea__=root-manifest-token",
+                ),
             )
             val mediaFallback = PlaybackHeaderPolicy(
                 origin = PlaybackOrigin.of(request.keyUrl),
                 headers = mapOf("Cookie" to "media-cookie"),
             )
-            val client = keyTransport(PlaybackHeaderPolicy.forKey(request), mediaFallback)
+            val keyPolicy = PlaybackHeaderPolicy.forKey(request)
+            val nonJioTvPlusClient = keyTransport(keyPolicy, mediaFallback)
+            nonJioTvPlusClient.newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:$port/key.pkey?hdnea=non-opted-in-token")
+                    .build(),
+            ).execute().use { assertEquals(200, it.code) }
+            assertEquals("__hdnea__=root-manifest-token", keyPath.get().getFirst("Cookie"))
+
+            val client = keyTransport(keyPolicy, mediaFallback, allowKeyUriHdnea = true)
 
             client.newCall(
-                Request.Builder().url("http://127.0.0.1:$port/key.pkey").build(),
+                Request.Builder()
+                    .url("http://127.0.0.1:$port/key.pkey?hdnea=key-uri-token")
+                    .build(),
             ).execute().use { assertEquals(200, it.code) }
             assertEquals("key-credential", keyPath.get().getFirst("ssotoken"))
+            assertEquals("__hdnea__=key-uri-token", keyPath.get().getFirst("Cookie"))
+
+            // An unsafe decoded cookie value is ignored and leaves the scoped root cookie intact.
+            client.newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:$port/key.pkey?hdnea=bad%3Bcookie")
+                    .build(),
+            ).execute().use { assertEquals(200, it.code) }
+            assertEquals("__hdnea__=root-manifest-token", keyPath.get().getFirst("Cookie"))
 
             // A different path on the same origin is not the key endpoint and gets no key header.
             client.newCall(
                 Request.Builder()
-                    .url("http://127.0.0.1:$port/segment")
+                    .url("http://127.0.0.1:$port/segment?hdnea=unmatched-key-token")
                     .header("ssotoken", "stale-key-credential")
                     .build(),
             ).execute().use { assertEquals(200, it.code) }
             assertNull(otherPath.get().getFirst("ssotoken"))
             assertEquals("media-cookie", otherPath.get().getFirst("Cookie"))
+            assertFalse(otherPath.get().getFirst("Cookie").contains("unmatched-key-token"))
+
+            // The same path on another host is outside the key endpoint's pinned origin.
+            client.newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:${otherOriginServer.address.port}/key.pkey?hdnea=other-origin-token")
+                    .build(),
+            ).execute().use { assertEquals(200, it.code) }
+            assertNull(otherOriginPath.get().getFirst("ssotoken"))
+            assertNull(otherOriginPath.get().getFirst("Cookie"))
 
             // OkHttp refuses the redirect and the Location is stripped before Media3 can follow it.
             client.newCall(
@@ -345,6 +420,509 @@ class NativePlaybackPlanTest {
             }
             assertFalse(client.followRedirects)
             assertFalse(client.followSslRedirects)
+        } finally {
+            server.stop(0)
+            otherOriginServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `AES key refusal diagnostics expose only identity target profile and cookie source facts`() {
+        val rootCookie = "__hdnea__=root-manifest-fixture"
+        val keyCookie = "key-uri-fixture"
+        val privateIdentity = "external-identity-fixture"
+        val keyRequest = key(
+            keyUrl = "https://tv.media.jio.com/key.pkey",
+            headers = mapOf("channelId" to privateIdentity, "Cookie" to rootCookie),
+        )
+        val keyPolicy = PlaybackHeaderPolicy.forKey(keyRequest)
+        val mediaPolicy = PlaybackHeaderPolicy(
+            origin = PlaybackOrigin.of(keyRequest.keyUrl),
+            headers = mapOf("Cookie" to rootCookie),
+        )
+
+        val matching = hlsKeyFailureDiagnostics(
+            SyntheticUri("https://tv.media.jio.com/key.pkey?__hdnea__=$keyCookie"),
+            keyRequest,
+            keyPolicy,
+            mediaPolicy,
+        )
+        val matchingMessage = hlsFailureMessage(HlsDataSourceStage.AES_KEY, 403, matching)
+        assertEquals(
+            "hls stage=aes_key status=403 request_parse_valid=true " +
+                "key_scheme_match=true key_host_match=true key_port_match=true key_path_match=true " +
+                "external_identity_present=true key_target_matches=true alternate_path_authorized=false " +
+                "key_headers_present=true " +
+                "key_profile=key cookie_source=key_uri",
+            matchingMessage,
+        )
+        listOf(rootCookie, keyCookie, privateIdentity, "tv.media.jio.com", "key.pkey").forEach {
+            assertFalse(matchingMessage.contains(it))
+        }
+
+        val unmatched = hlsKeyFailureDiagnostics(
+            SyntheticUri("https://tv.media.jio.com/other?hdnea=$keyCookie"),
+            keyRequest.copy(headers = mapOf("Cookie" to rootCookie)),
+            keyPolicy,
+            mediaPolicy,
+        )
+        assertFalse(unmatched.externalIdentityPresent)
+        assertFalse(unmatched.keyTargetMatches)
+        assertTrue(unmatched.requestParseValid)
+        assertTrue(unmatched.keySchemeMatches)
+        assertTrue(unmatched.keyHostMatches)
+        assertTrue(unmatched.keyPortMatches)
+        assertFalse(unmatched.keyPathMatches)
+        assertFalse(unmatched.keyHeadersPresent)
+        assertEquals(HlsKeyHeaderProfile.MEDIA_FALLBACK, unmatched.headerProfile)
+        assertEquals(HlsKeyCookieSource.ROOT_MANIFEST, unmatched.cookieSource)
+        val unmatchedMessage = hlsFailureMessage(HlsDataSourceStage.AES_KEY, 403, unmatched)
+        assertFalse(unmatchedMessage.contains(keyCookie))
+        assertFalse(unmatchedMessage.contains(rootCookie))
+    }
+
+    @Test
+    fun `AES key matcher diagnostics separate endpoint components parse failures and empty headers`() {
+        val request = key(
+            keyUrl = "https://tv.media.jio.com/key.pkey",
+            headers = mapOf("channelId" to "private-external-id"),
+        )
+        val policy = PlaybackHeaderPolicy.forKey(request)
+        val mediaPolicy = PlaybackHeaderPolicy(
+            origin = PlaybackOrigin.of("https://unrelated.fixture.invalid/root.m3u8".toHttpUrl()),
+            headers = emptyMap(),
+        )
+
+        fun diagnostics(value: String, keyPolicy: PlaybackHeaderPolicy = policy) =
+            hlsKeyFailureDiagnostics(
+                SyntheticUri(value),
+                request,
+                keyPolicy,
+                mediaPolicy,
+            )
+
+        val schemeMismatch = diagnostics("http://tv.media.jio.com:443/key.pkey")
+        assertTrue(schemeMismatch.requestParseValid)
+        assertFalse(schemeMismatch.keySchemeMatches)
+        assertTrue(schemeMismatch.keyHostMatches)
+        assertTrue(schemeMismatch.keyPortMatches)
+        assertTrue(schemeMismatch.keyPathMatches)
+
+        val hostMismatch = diagnostics("https://other.fixture.invalid/key.pkey")
+        assertFalse(hostMismatch.keyHostMatches)
+        assertTrue(hostMismatch.keySchemeMatches)
+        assertTrue(hostMismatch.keyPortMatches)
+        assertTrue(hostMismatch.keyPathMatches)
+
+        val portMismatch = diagnostics("https://tv.media.jio.com:444/key.pkey")
+        assertTrue(portMismatch.keySchemeMatches)
+        assertTrue(portMismatch.keyHostMatches)
+        assertFalse(portMismatch.keyPortMatches)
+        assertTrue(portMismatch.keyPathMatches)
+
+        val invalid = diagnostics("://not-a-url")
+        assertFalse(invalid.requestParseValid)
+        assertFalse(invalid.keySchemeMatches)
+        assertFalse(invalid.keyHostMatches)
+        assertFalse(invalid.keyPortMatches)
+        assertFalse(invalid.keyPathMatches)
+        val invalidMessage = hlsFailureMessage(HlsDataSourceStage.AES_KEY, 403, invalid)
+        assertFalse(invalidMessage.contains("not-a-url"))
+        assertFalse(invalidMessage.contains("fixture"))
+
+        val emptyHeaderPolicy = PlaybackHeaderPolicy.forKey(request.copy(headers = emptyMap()))
+        val emptyHeaders = diagnostics("https://tv.media.jio.com/key.pkey", emptyHeaderPolicy)
+        assertTrue(emptyHeaders.requestParseValid)
+        assertTrue(emptyHeaders.keyTargetMatches)
+        assertFalse(emptyHeaders.keyHeadersPresent)
+        assertEquals(HlsKeyHeaderProfile.NONE, emptyHeaders.headerProfile)
+    }
+
+    @Test
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun `JioTV plus key intent is learned only from trusted Media3 parsed playlist provenance`() {
+        val keyRequest = key(
+            keyUrl = "https://tv.media.jio.com/key.pkey",
+            headers = mapOf("ssotoken" to "synthetic-key-credential"),
+        )
+        val keyPolicy = PlaybackHeaderPolicy.forKey(keyRequest)
+        val trustedRoot = "https://playlist.fixture.invalid/live/root.m3u8"
+        val redirectedPlaylist = "https://cdn.fixture.invalid/live/root.m3u8"
+        val selectedKey = "https://tv.media.jio.com/key/selected.pkey?key-token=private"
+        val variantManifest = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXT-X-KEY:METHOD=AES-128,URI="$selectedKey"
+            #EXTINF:6.0,
+            segment.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val masterManifest = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.640028,mp4a.40.2"
+            variant/index.m3u8
+        """.trimIndent()
+
+        fun parsed(
+            authorization: HlsKeyUriAuthorization,
+            requested: String,
+            resolved: String,
+            manifest: String,
+            parent: androidx.media3.exoplayer.hls.playlist.HlsPlaylist? = null,
+            mediaParent: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist? = null,
+            exchanges: List<Pair<String, Int>> = listOf(requested to 200),
+        ): androidx.media3.exoplayer.hls.playlist.HlsPlaylist {
+            val source = NativeHlsDataSourceFactory(
+                media = DataSource.Factory {
+                    ResolvedUriDataSource(SyntheticUri(resolved)) {
+                        exchanges.forEach { (url, status) -> observeFixtureExchange(authorization, url, status) }
+                    }
+                },
+                key = DataSource.Factory { FakeDataSource("key") },
+                keyUriAuthorization = authorization,
+            ).createDataSource(C.DATA_TYPE_MANIFEST)
+            source.open(DataSpec(SyntheticUri(requested)))
+            return try {
+                val factory = authorization.parserFactory()
+                val parser = if (
+                    parent is androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist || mediaParent != null
+                ) {
+                    factory.createPlaylistParser(
+                        parent as? androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+                            ?: androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist.EMPTY,
+                        mediaParent,
+                    )
+                } else {
+                    factory.createPlaylistParser()
+                }
+                parser.parse(
+                    SyntheticUri(resolved),
+                    ByteArrayInputStream(manifest.toByteArray(Charsets.UTF_8)),
+                )
+            } finally {
+                source.close()
+            }
+        }
+
+        val authorization = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        val parsedMaster = parsed(authorization, trustedRoot, trustedRoot, masterManifest)
+        assertFalse(authorization.authorizes(selectedKey.toHttpUrl()))
+        val trustedVariant = "https://playlist.fixture.invalid/live/variant/index.m3u8"
+        val mediaPlaylist = parsed(
+            authorization,
+            trustedVariant,
+            trustedVariant,
+            variantManifest,
+            parent = parsedMaster,
+        )
+            as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertEquals(trustedVariant, mediaPlaylist.baseUri)
+        assertEquals(selectedKey, mediaPlaylist.segments.first().fullSegmentEncryptionKeyUri)
+        assertTrue(authorization.authorizes(selectedKey.toHttpUrl()))
+        assertFalse(
+            authorization.authorizes("https://tv.media.jio.com/key/selected.pkey?other=private".toHttpUrl()),
+        )
+        assertFalse(authorization.authorizes("https://tv.media.jio.com/key/unlisted.pkey?key-token=private".toHttpUrl()))
+        assertFalse(authorization.authorizes("https://other.fixture.invalid/key/selected.pkey?key-token=private".toHttpUrl()))
+        assertFalse(authorization.authorizes("http://tv.media.jio.com/key/selected.pkey?key-token=private".toHttpUrl()))
+        assertFalse(authorization.authorizes("https://tv.media.jio.com:444/key/selected.pkey?key-token=private".toHttpUrl()))
+
+        val rotatingKeys = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-TARGETDURATION:6")
+            repeat(257) { index ->
+                appendLine("#EXT-X-KEY:METHOD=AES-128,URI=\"https://tv.media.jio.com/key/$index.pkey\"")
+                appendLine("#EXTINF:6.0,")
+                appendLine("segment-$index.ts")
+            }
+            appendLine("#EXT-X-ENDLIST")
+        }
+        parsed(authorization, trustedVariant, trustedVariant, rotatingKeys)
+        assertFalse(authorization.authorizes("https://tv.media.jio.com/key/0.pkey".toHttpUrl()))
+        assertTrue(authorization.authorizes("https://tv.media.jio.com/key/256.pkey".toHttpUrl()))
+
+        // A playlist redirected away from the tune origin, or requested from another origin,
+        // cannot grant key intent even when the final parser URI is otherwise usable.
+        val redirected = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        parsed(redirected, trustedRoot, redirectedPlaylist, variantManifest)
+        assertFalse(redirected.authorizes(selectedKey.toHttpUrl()))
+        val sameOriginRedirect = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        parsed(
+            sameOriginRedirect,
+            trustedRoot,
+            trustedRoot,
+            variantManifest,
+            exchanges = listOf(trustedRoot to 302, trustedRoot to 200),
+        )
+        assertFalse(sameOriginRedirect.authorizes(selectedKey.toHttpUrl()))
+        val foreignRequest = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        parsed(foreignRequest, redirectedPlaylist, trustedRoot, variantManifest)
+        assertFalse(foreignRequest.authorizes(selectedKey.toHttpUrl()))
+        val unverifiedMasterAuth = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        val unverifiedMaster = parsed(
+            unverifiedMasterAuth,
+            trustedRoot,
+            trustedRoot,
+            masterManifest,
+            exchanges = listOf(trustedRoot to 302, redirectedPlaylist to 200),
+        )
+        parsed(
+            unverifiedMasterAuth,
+            trustedVariant,
+            trustedVariant,
+            variantManifest,
+            parent = unverifiedMaster,
+        )
+        assertFalse(unverifiedMasterAuth.authorizes(selectedKey.toHttpUrl()))
+
+        val unverifiedMediaAuth = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        val unverifiedMedia = parsed(
+            unverifiedMediaAuth,
+            trustedRoot,
+            redirectedPlaylist,
+            variantManifest,
+            exchanges = listOf(trustedRoot to 302, redirectedPlaylist to 200),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        parsed(
+            unverifiedMediaAuth,
+            trustedVariant,
+            trustedVariant,
+            variantManifest,
+            mediaParent = unverifiedMedia,
+        )
+        assertFalse(unverifiedMediaAuth.authorizes(selectedKey.toHttpUrl()))
+
+        val noExchange = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        val noExchangeSource = NativeHlsDataSourceFactory(
+            media = DataSource.Factory { ResolvedUriDataSource(SyntheticUri(trustedRoot)) },
+            key = DataSource.Factory { FakeDataSource("key") },
+            keyUriAuthorization = noExchange,
+        ).createDataSource(C.DATA_TYPE_MANIFEST)
+        noExchangeSource.open(DataSpec(SyntheticUri(trustedRoot)))
+        noExchange.parserFactory().createPlaylistParser().parse(
+            SyntheticUri(trustedRoot),
+            ByteArrayInputStream(variantManifest.toByteArray(Charsets.UTF_8)),
+        )
+        noExchangeSource.close()
+        assertFalse(noExchange.authorizes(selectedKey.toHttpUrl()))
+
+        // A separate tune has separate proof, and clearing the old tune revokes its proof.
+        val nextTune = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of("https://next.fixture.invalid/root.m3u8".toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        authorization.invalidate()
+        assertFalse(authorization.authorizes(selectedKey.toHttpUrl()))
+        assertFalse(nextTune.authorizes(selectedKey.toHttpUrl()))
+    }
+
+    @Test
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun `JioTV plus HLS defers playlist authorization failures to the controller without retrying`() {
+        val uri = SyntheticUri("https://playlist.fixture.invalid/variant.m3u8")
+        val spec = DataSpec(uri)
+        val load = LoadEventInfo.Builder(1, spec, 1).setUri(uri).build()
+        fun failure(status: Int, type: Int) = LoadErrorInfo(
+            load,
+            MediaLoadData(type),
+            HttpDataSource.InvalidResponseCodeException(status, "", null, emptyMap(), spec, ByteArray(0)),
+            2,
+        )
+        val refusals = mutableListOf<Pair<JioTvPlusHlsLoadErrorPolicy, Int>>()
+        val policy = JioTvPlusHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
+        val defaults = DefaultLoadErrorHandlingPolicy()
+        for (status in listOf(401, 403)) {
+            for (type in listOf(C.DATA_TYPE_MEDIA, C.DATA_TYPE_DRM)) {
+                val other = failure(status, type)
+                assertEquals(defaults.getRetryDelayMsFor(other), policy.getRetryDelayMsFor(other))
+            }
+        }
+        val transient = failure(503, C.DATA_TYPE_MANIFEST)
+        assertEquals(defaults.getRetryDelayMsFor(transient), policy.getRetryDelayMsFor(transient))
+        // A usable rendition fallback doesn't trigger the callback; only the retry decision can.
+        val allowedFallback = FallbackOptions(1, 0, 2, 0)
+        val denied = failure(403, C.DATA_TYPE_MANIFEST)
+        val expected = requireNotNull(defaults.getFallbackSelectionFor(allowedFallback, denied))
+        val actual = requireNotNull(policy.getFallbackSelectionFor(allowedFallback, denied))
+        assertEquals(expected.type, actual.type)
+        assertEquals(expected.exclusionDurationMs, actual.exclusionDurationMs)
+        assertTrue(refusals.isEmpty())
+        assertFalse(policy.isReporting(403))
+
+        for (status in listOf(403, 403, 401)) {
+            val refused = failure(status, C.DATA_TYPE_MANIFEST)
+            assertTrue(defaults.getRetryDelayMsFor(refused) >= 0)
+            assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(refused))
+        }
+        assertEquals(listOf(policy to 403), refusals)
+        assertTrue(policy.isReporting(403))
+        assertTrue(policy.isReporting(401))
+        assertFalse(policy.isReporting(503))
+        val nextTune = JioTvPlusHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
+        assertEquals(C.TIME_UNSET, nextTune.getRetryDelayMsFor(failure(401, C.DATA_TYPE_MANIFEST)))
+        assertEquals(listOf(policy to 403, nextTune to 401), refusals)
+    }
+
+    @Test
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun `Media3 queued manifest requests carry key proof across the OkHttp worker boundary`() {
+        val root = "https://playlist.fixture.invalid/live/root.m3u8"
+        val variant = "https://playlist.fixture.invalid/live/variant.m3u8"
+        val selectedKey = "https://key.fixture.invalid/alternate.pkey?grant=fixture".toHttpUrl()
+        val keyPolicy = PlaybackHeaderPolicy.forKey(
+            key(
+                keyUrl = "https://key.fixture.invalid/key.pkey",
+                headers = mapOf("ssotoken" to "synthetic-key-credential"),
+            ),
+        )
+        val responses = mapOf(
+            root to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"avc1.640028,mp4a.40.2\"\nvariant.m3u8\n",
+            variant to """
+                #EXTM3U
+                #EXT-X-TARGETDURATION:6
+                #EXT-X-KEY:METHOD=AES-128,URI="$selectedKey"
+                #EXTINF:6.0,
+                segment.ts
+                #EXT-X-ENDLIST
+            """.trimIndent(),
+        )
+        val loaderThread = Thread.currentThread()
+        for (tagRequests in listOf(false, true)) {
+            val authorization = HlsKeyUriAuthorization(PlaybackOrigin.of(root.toHttpUrl()), keyPolicy)
+            val workerThread = AtomicReference<Thread>()
+            // Stub the wire response, not the threads, factory, observer, data source, or parser.
+            val client = OkHttpClient.Builder()
+                .addInterceptor(authorization.provenanceInterceptor())
+                .addInterceptor { chain ->
+                    workerThread.set(Thread.currentThread())
+                    fixtureResponse(chain.request(), 200, responses.getValue(chain.request().url.toString()))
+                }
+                .build()
+            val callFactory = if (tagRequests) authorization.playlistCallFactory(client) else client
+            val factory = OkHttpDataSource.Factory(callFactory)
+            fun manifestSource(url: String): DataSource = NativeHlsDataSourceFactory(
+                media = DataSource.Factory { FakeDataSource("media") },
+                key = DataSource.Factory { FakeDataSource("key") },
+                keyUriAuthorization = authorization,
+                manifest = DataSource.Factory {
+                    val delegate = factory.createDataSource()
+                    // android.net.Uri.parse is a stub in JVM tests. These fixtures never redirect.
+                    object : DataSource by delegate {
+                        override fun getUri(): Uri = SyntheticUri(url)
+                    }
+                },
+            ).createDataSource(C.DATA_TYPE_MANIFEST)
+            fun spec(url: String): DataSpec = DataSpec.Builder()
+                .setUri(SyntheticUri(url))
+                // Supply the length directly to avoid android.text.TextUtils stubs in HttpUtil.
+                .setLength(responses.getValue(url).toByteArray(Charsets.UTF_8).size.toLong())
+                .build()
+            try {
+                val parserFactory = authorization.parserFactory()
+                val master = ParsingLoadable.load(
+                    manifestSource(root), parserFactory.createPlaylistParser(), spec(root), C.DATA_TYPE_MANIFEST,
+                ) as HlsMultivariantPlaylist
+                val media = ParsingLoadable.load(
+                    manifestSource(variant), parserFactory.createPlaylistParser(master, null),
+                    spec(variant), C.DATA_TYPE_MANIFEST,
+                ) as HlsMediaPlaylist
+                assertTrue(workerThread.get() != null && workerThread.get() !== loaderThread)
+                assertEquals(selectedKey.toString(), media.segments.single().fullSegmentEncryptionKeyUri)
+                assertEquals(tagRequests, authorization.authorizes(selectedKey))
+                assertFalse(authorization.authorizes(selectedKey.newBuilder().query("grant=other").build()))
+            } finally {
+                client.dispatcher.executorService.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun `plaintext tune cannot authorize alternate key path through HLS key transport`() {
+        val received = AtomicReference<Headers>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            received.set(exchange.requestHeaders)
+            val body = "ok".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val origin = "http://127.0.0.1:${server.address.port}"
+            val root = "$origin/root.m3u8"
+            val selectedKey = "$origin/key/selected.pkey?key-token=fixture"
+            val keyRequest = key(
+                keyUrl = "$origin/key.pkey",
+                headers = mapOf("ssotoken" to "synthetic-key-credential"),
+            )
+            val policy = PlaybackHeaderPolicy.forKey(keyRequest)
+            val authorization = HlsKeyUriAuthorization(PlaybackOrigin.of(root.toHttpUrl()), policy)
+            val manifest = """
+                #EXTM3U
+                #EXT-X-TARGETDURATION:6
+                #EXT-X-KEY:METHOD=AES-128,URI="$selectedKey"
+                #EXTINF:6.0,
+                segment.ts
+                #EXT-X-ENDLIST
+            """.trimIndent()
+            val playlistDataSource = NativeHlsDataSourceFactory(
+                media = DataSource.Factory {
+                    ResolvedUriDataSource(SyntheticUri(root)) { observeFixtureExchange(authorization, root, 200) }
+                },
+                key = DataSource.Factory { FakeDataSource("key") },
+                keyUriAuthorization = authorization,
+            ).createDataSource(C.DATA_TYPE_MANIFEST)
+            playlistDataSource.open(DataSpec(SyntheticUri(root)))
+            try {
+                authorization.parserFactory().createPlaylistParser().parse(
+                    SyntheticUri(root),
+                    ByteArrayInputStream(manifest.toByteArray(Charsets.UTF_8)),
+                )
+            } finally {
+                playlistDataSource.close()
+            }
+
+            val transport = keyTransport(policy, keyUriAuthorization = authorization)
+            keyTransport(policy).newCall(Request.Builder().url(selectedKey).build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            assertNull(received.get()?.getFirst("ssotoken"))
+            transport.newCall(Request.Builder().url(selectedKey).build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            assertNull(received.get().getFirst("ssotoken"))
+
+            // Same-origin paths without proof and the old tune after clear are denied.
+            transport.newCall(
+                Request.Builder().url("$origin/key/unrelated.pkey?key-token=fixture").build(),
+            ).execute().use { assertEquals(200, it.code) }
+            assertNull(received.get().getFirst("ssotoken"))
+            authorization.invalidate()
+            transport.newCall(Request.Builder().url(selectedKey).build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            assertNull(received.get().getFirst("ssotoken"))
+            assertFalse(transport.followRedirects)
+            assertFalse(transport.followSslRedirects)
         } finally {
             server.stop(0)
         }
@@ -375,10 +953,122 @@ class NativePlaybackPlanTest {
         assertSame(mediaDataSource, factory.createDataSource(C.DATA_TYPE_MANIFEST))
     }
 
+    @Test
+    fun `JioTV plus HLS factory reports only the refused resource stage and rethrows the same response`() {
+        val secretFixture = "credential-shaped-fixture"
+        val root = SyntheticUri("https://private.fixture.invalid/root?token=$secretFixture")
+        val rootSpec = DataSpec(root)
+        val output = mutableListOf<String>()
+
+        fun refused(
+            dataType: Int,
+            uri: Uri,
+            expectedStage: HlsDataSourceStage,
+        ): HttpDataSource.InvalidResponseCodeException {
+            output.clear()
+            val spec = DataSpec(uri)
+            val exactFailure = HttpDataSource.InvalidResponseCodeException(
+                403,
+                "synthetic refusal",
+                null,
+                emptyMap(),
+                spec,
+                byteArrayOf(),
+            )
+            val fake = FakeDataSource("synthetic").apply { failure = exactFailure }
+            val factory = NativeHlsDataSourceFactory(
+                media = DataSource.Factory { fake },
+                key = DataSource.Factory { fake },
+                rootManifestUri = root,
+                onHttpFailure = { stage, status, _ -> output += hlsFailureMessage(stage, status) },
+            )
+
+            val thrown = try {
+                factory.createDataSource(dataType).open(spec)
+                fail("expected a synthetic HTTP refusal")
+                null
+            } catch (failure: HttpDataSource.InvalidResponseCodeException) {
+                failure
+            }
+            assertSame(exactFailure, thrown)
+            assertEquals(listOf(hlsFailureMessage(expectedStage, 403)), output)
+            assertTrue(output.none { it.contains(secretFixture) || it.contains("private.fixture") })
+            return exactFailure
+        }
+
+        refused(C.DATA_TYPE_MANIFEST, root, HlsDataSourceStage.ROOT_MANIFEST)
+        refused(
+            C.DATA_TYPE_MANIFEST,
+            SyntheticUri("https://private.fixture.invalid/child?token=$secretFixture"),
+            HlsDataSourceStage.CHILD_PLAYLIST,
+        )
+        refused(
+            C.DATA_TYPE_MEDIA,
+            SyntheticUri("https://private.fixture.invalid/media?token=$secretFixture"),
+            HlsDataSourceStage.SEGMENT,
+        )
+        refused(
+            C.DATA_TYPE_DRM,
+            SyntheticUri("https://private.fixture.invalid/key?token=$secretFixture"),
+            HlsDataSourceStage.AES_KEY,
+        )
+        refused(99, root, HlsDataSourceStage.UNKNOWN)
+
+        // Classification is based on this request's original URI and data type, not request order.
+        val repeatFailure = HttpDataSource.InvalidResponseCodeException(
+            403,
+            "synthetic refusal",
+            null,
+            emptyMap(),
+            rootSpec,
+            byteArrayOf(),
+        )
+        val repeatedRoot = FakeDataSource("repeat").apply { failure = repeatFailure }
+        val repeatedFactory = NativeHlsDataSourceFactory(
+            media = DataSource.Factory { repeatedRoot },
+            key = DataSource.Factory { repeatedRoot },
+            rootManifestUri = root,
+            onHttpFailure = { stage, status, _ -> output += hlsFailureMessage(stage, status) },
+        )
+        output.clear()
+        repeat(2) {
+            try {
+                repeatedFactory.createDataSource(C.DATA_TYPE_MANIFEST).open(rootSpec)
+                fail("expected a repeated synthetic root refusal")
+            } catch (failure: HttpDataSource.InvalidResponseCodeException) {
+                assertSame(repeatFailure, failure)
+            }
+        }
+        assertEquals(
+            listOf(
+                hlsFailureMessage(HlsDataSourceStage.ROOT_MANIFEST, 403),
+                hlsFailureMessage(HlsDataSourceStage.ROOT_MANIFEST, 403),
+            ),
+            output,
+        )
+        assertTrue(output.none { it.contains(secretFixture) || it.contains("private.fixture") })
+
+        val successful = FakeDataSource("success")
+        val successFactory = NativeHlsDataSourceFactory(
+            media = DataSource.Factory { successful },
+            key = DataSource.Factory { successful },
+            rootManifestUri = root,
+            onHttpFailure = { stage, status, _ -> output += hlsFailureMessage(stage, status) },
+        )
+        output.clear()
+        assertEquals(0L, successFactory.createDataSource(C.DATA_TYPE_MANIFEST).open(rootSpec))
+        assertTrue(output.isEmpty())
+    }
+
     private class FakeDataSource(private val name: String) : DataSource {
+        var failure: HttpDataSource.InvalidResponseCodeException? = null
+
         override fun addTransferListener(transferListener: TransferListener) = Unit
 
-        override fun open(dataSpec: DataSpec): Long = 0L
+        override fun open(dataSpec: DataSpec): Long {
+            failure?.let { throw it }
+            return 0L
+        }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = -1
 
@@ -387,6 +1077,37 @@ class NativePlaybackPlanTest {
         override fun close() = Unit
 
         override fun toString(): String = "FakeDataSource($name)"
+    }
+
+    private fun observeFixtureExchange(authorization: HlsKeyUriAuthorization, url: String, status: Int) {
+        val client = OkHttpClient.Builder()
+            .addInterceptor(authorization.provenanceInterceptor())
+            .addInterceptor { chain -> fixtureResponse(chain.request(), status, "") }
+            .build()
+        val call = authorization.playlistCallFactory(client).newCall(Request.Builder().url(url).build())
+        call.execute().close()
+    }
+
+    private fun fixtureResponse(request: Request, status: Int, body: String): Response = Response.Builder()
+        .request(request)
+        .protocol(Protocol.HTTP_1_1)
+        .code(status)
+        .message("fixture")
+        .body(body.toResponseBody())
+        .build()
+
+    private class ResolvedUriDataSource(
+        private val resolvedUri: Uri,
+        private val onOpen: () -> Unit = {},
+    ) : DataSource {
+        override fun addTransferListener(transferListener: TransferListener) = Unit
+        override fun open(dataSpec: DataSpec): Long {
+            onOpen()
+            return 0L
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = -1
+        override fun getUri(): Uri = resolvedUri
+        override fun close() = Unit
     }
 
     @Test
@@ -496,7 +1217,11 @@ class NativePlaybackPlanTest {
         }
 
         tracker.onVideoSize(VideoSize(1920, 1080, 1f))
+        assertEquals("1080p", tracker.resolution.value)
+        tracker.onVideoSize(VideoSize(1280, 720, 1f))
+        assertEquals("720p", tracker.resolution.value)
         tracker.clear()
+        assertEquals("", tracker.resolution.value)
         assertNull(tracker.ratio.value)
     }
 
@@ -532,6 +1257,28 @@ class NativePlaybackPlanTest {
             NativePlaybackErrorReason.AUTH,
             playbackErrorReason(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 403),
         )
+    }
+
+    @Test
+    fun `playback timing messages contain only an allowlisted stage and monotonic duration`() {
+        assertEquals("resolution_ms=12", nativePlaybackDurationMessage(NativePlaybackTiming.RESOLUTION, 12))
+        assertEquals("first_frame_ms=0", nativePlaybackDurationMessage(NativePlaybackTiming.FIRST_FRAME, -1))
+        assertFalse(nativePlaybackDurationMessage(NativePlaybackTiming.PREPARE_SETUP, 4).contains("http"))
+    }
+
+    @Test
+    fun `video diagnostics distinguish multiple offers from a single low rendition without metadata`() {
+        assertEquals(
+            "video_tracks=1080,720,360 available_max=1080 selected=360",
+            nativeVideoTracksMessage(listOf(360, 1080, 720, 360, -1), 360),
+        )
+        assertEquals(
+            "video_tracks=360 available_max=360 selected=360",
+            nativeVideoTracksMessage(listOf(360), 360),
+        )
+        assertEquals("video_size=1920x1080", nativeVideoSizeMessage(1920, 1080))
+        assertEquals("video_size=0x0", nativeVideoSizeMessage(-1, 0))
+        assertFalse(nativeVideoTracksMessage(listOf(720), 720).contains("http"))
     }
 
     @Test

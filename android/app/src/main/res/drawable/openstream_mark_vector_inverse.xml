@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector form of design/logo/openstream-mark-inverse.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:pathData="M23.781,27.678 C32.324,17.496 46.324,13.745 58.813,18.291 C71.303,22.837 79.616,34.709 79.616,48 C79.616,61.291 71.303,73.163 58.813,77.709 C46.324,82.255 32.324,78.504 23.781,68.322"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="12.768" />
+    <path
+        android:fillColor="#FF4438"
+        android:pathData="M3.616,48 a12.768,12.768 0 1,1 25.536,0 a12.768,12.768 0 1,1 -25.536,0 Z" />
+</vector>

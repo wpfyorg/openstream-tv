@@ -2,7 +2,6 @@ package tv.own.owntv.providers.airtel
 
 import java.io.IOException
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -163,16 +162,39 @@ class AirtelCatalogSourceTest {
 
         val request = provider.requests.single()
         assertEquals("/app/v3/content/epg", request.url.encodedPath)
-        val zone = ZoneId.systemDefault()
+        // Airtel's guide day is an India calendar day: IST midnight to the next IST midnight,
+        // matching the Rust `web_epg` window and the other India sources. Computed for the day, not
+        // from the device's zone, so a device outside IST still requests the same window.
         assertEquals(
-            day.atStartOfDay(zone).toInstant().toEpochMilli().toString(),
+            day.atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli().toString(),
             request.url.queryParameter("startTime"),
         )
         assertEquals(
-            day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().toString(),
+            day.plusDays(1).atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli().toString(),
             request.url.queryParameter("endTime"),
         )
         assertEquals("MOBILITY", request.url.queryParameter("appId"))
+    }
+
+    @Test
+    fun `guide day boundaries are IST midnights independent of the device zone`() {
+        // Literal IST values, so the assertion cannot be satisfied by any device-zone midnight:
+        // 2026-12-04T00:00+05:30 == 2026-12-03T18:30Z, 2026-12-05T00:00+05:30 == 2026-12-04T18:30Z.
+        assertEquals(
+            1_796_322_600_000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 4)),
+        )
+        assertEquals(
+            1_796_409_000_000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 5)),
+        )
+        // One IST day, no DST: the end of a day is exactly 24h after its start.
+        assertEquals(
+            24L * 60L * 60L * 1000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 5)) -
+                airtelGuideDayStartMillis(LocalDate.of(2026, 12, 4)),
+        )
+        assertEquals("+05:30", AIRTEL_GUIDE_ZONE.id)
     }
 
     @Test

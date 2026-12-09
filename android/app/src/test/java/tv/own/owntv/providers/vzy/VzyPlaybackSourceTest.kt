@@ -1,5 +1,6 @@
 package tv.own.owntv.providers.vzy
 
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -62,13 +63,17 @@ class VzyPlaybackSourceTest {
         .body(body.toResponseBody("application/json".toMediaType()))
         .build()
 
-    private fun source(provider: FakeProvider): VzyPlaybackSource = VzyPlaybackSource(
+    private fun source(
+        provider: FakeProvider,
+        clock: () -> Long = System::currentTimeMillis,
+    ): VzyPlaybackSource = VzyPlaybackSource(
         CatalogHttp(
             OkHttpClient.Builder()
                 .addInterceptor(provider)
                 .callTimeout(5, TimeUnit.SECONDS)
                 .build(),
         ),
+        clock = clock,
     )
 
     private fun session(
@@ -147,7 +152,7 @@ class VzyPlaybackSourceTest {
     }
 
     @Test
-    fun `prefers HLS when the asset also offers DASH`() = runBlocking {
+    fun `prefers DASH when the asset also offers HLS`() = runBlocking {
         val provider = FakeProvider { recorded ->
             response(
                 recorded.request,
@@ -165,9 +170,9 @@ class VzyPlaybackSourceTest {
 
         val playback = source(provider).resolve(session(), "vzy_42")
 
-        assertEquals(PlaybackProtocol.HLS, playback.protocol)
+        assertEquals(PlaybackProtocol.DASH, playback.protocol)
         assertEquals(
-            "https://cdn.example/hls_fta/live.m3u8?sig=hls",
+            "https://cdn.example/dash_fta/live.mpd?sig=dash",
             playback.manifestUrl.toString(),
         )
     }
@@ -201,8 +206,8 @@ class VzyPlaybackSourceTest {
                     asset(
                         42,
                         files = listOf(
-                            "https://cdn.example/dash_fta/live.mpd?profile=old.m3u8",
                             "https://cdn.example/hls_fta/live.m3u8?profile=old.mpd",
+                            "https://cdn.example/dash_fta/live.mpd?profile=old.m3u8",
                         ),
                     ),
                 ),
@@ -211,9 +216,9 @@ class VzyPlaybackSourceTest {
 
         val playback = source(provider).resolve(session(), "vzy_42")
 
-        assertEquals(PlaybackProtocol.HLS, playback.protocol)
+        assertEquals(PlaybackProtocol.DASH, playback.protocol)
         assertEquals(
-            "https://cdn.example/hls_fta/live.m3u8?profile=old.mpd",
+            "https://cdn.example/dash_fta/live.mpd?profile=old.m3u8",
             playback.manifestUrl.toString(),
         )
     }
@@ -232,7 +237,20 @@ class VzyPlaybackSourceTest {
     }
 
     @Test
-    fun `refuses a premium asset instead of resolving it`() {
+    fun `keeps an hls rendition whose query names an mpd`() = runBlocking {
+        val manifest = "https://cdn.example/hls_fta/live.m3u8?profile=old.mpd&sig=hls"
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, assetEnvelope(asset(42, files = listOf(manifest))))
+        }
+
+        val playback = source(provider).resolve(session(), "vzy_42")
+
+        assertEquals(PlaybackProtocol.HLS, playback.protocol)
+        assertEquals(manifest, playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `refuses a premium asset as a channel denial instead of resolving it`() {
         val provider = FakeProvider { recorded ->
             response(
                 recorded.request,
@@ -248,7 +266,7 @@ class VzyPlaybackSourceTest {
 
         val failure = failureFor { source(provider).resolve(session(), "vzy_42") }
 
-        assertEquals(PlaybackFailure.UNAUTHORIZED, failure.reason)
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, failure.reason)
         assertFalse(failure.message.orEmpty().contains("cdn.example"))
         assertFalse(failure.message.orEmpty().contains("anonymous-ks"))
     }
@@ -366,13 +384,147 @@ class VzyPlaybackSourceTest {
     }
 
     @Test
-    fun `keeps the session when the anonymous flow offers no refresh`() = runBlocking {
+    fun `refresh exchanges the stored device id for a new anonymous session`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(
+                recorded.request,
+                """{"result":{"ks":"rotated-ks","expiry":1700003600}}""",
+            )
+        }
+        val now = 1_700_000_000_000L
+        val rotated = source(provider) { now }
+            .refresh(session(expiresAtEpochMillis = 1_700_000_120_000L))
+
+        assertEquals(
+            ProviderSession(
+                provider = ProviderId.VZY,
+                credentials = ProviderCredentials.of(
+                    mapOf(
+                        "ks" to "rotated-ks",
+                        "udid" to "ATV_0123456789abcdef",
+                        "epgCollectionId" to "366801",
+                        "serviceBase" to DEFAULT_SERVICE,
+                    ),
+                ),
+                issuedAtEpochMillis = now,
+                expiresAtEpochMillis = 1_700_003_600_000L,
+            ),
+            rotated,
+        )
+
+        val request = provider.requests.single()
+        assertEquals("POST", request.request.method)
+        assertEquals("5093.dsp1.ott.kaltura.com", request.request.url.host)
+        assertEquals(
+            "/api_v3/service/ottuser/action/anonymousLogin",
+            request.request.url.encodedPath,
+        )
+        assertEquals("okhttp/4.12.0", request.request.header("User-Agent"))
+        assertEquals("application/json", request.request.header("Content-Type"))
+        assertNull(request.request.url.query)
+        val body = JSONObject(request.body)
+        assertEquals(5093L, body.getLong("partnerId"))
+        assertEquals("ATV_0123456789abcdef", body.getString("udid"))
+        assertEquals("en", body.getString("language"))
+        assertFalse(body.has("ks"))
+        assertFalse(rotated.toString().contains("rotated-ks"))
+    }
+
+    @Test
+    fun `refresh still rotates a session whose stored Kaltura session is missing`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, """{"result":{"ks":"rotated-ks"}}""")
+        }
+        val rotated = source(provider) { 1_700_000_000_000L }.refresh(session(ks = ""))
+
+        assertEquals("rotated-ks", rotated?.credentials?.value("ks"))
+        assertEquals("ATV_0123456789abcdef", rotated?.credentials?.value("udid"))
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
+    fun `refresh falls back to the compiled Kaltura base for a non-provider service base`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, """{"result":{"ks":"rotated-ks"}}""")
+        }
+
+        source(provider) { 1_700_000_000_000L }.refresh(
+            session(serviceBase = "https://collector.example.com/api_v3/service/"),
+        )
+
+        val request = provider.requests.single().request
+        assertEquals(
+            "https://5093.dsp1.ott.kaltura.com/api_v3/service/ottuser/action/anonymousLogin",
+            request.url.toString(),
+        )
+        assertEquals(
+            "ATV_0123456789abcdef",
+            JSONObject(provider.requests.single().body).getString("udid"),
+        )
+    }
+
+    @Test
+    fun `refresh refuses to rotate a session without a device id`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, """{"result":{"ks":"rotated-ks"}}""")
+        }
+        val anonymous = ProviderSession(
+            provider = ProviderId.VZY,
+            credentials = ProviderCredentials.of(mapOf("ks" to "anonymous-ks")),
+        )
+
+        assertNull(source(provider).refresh(anonymous))
+        assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test
+    fun `refresh reports a refused anonymous login as no rotation`() = runBlocking {
+        val provider = FakeProvider { recorded -> response(recorded.request, "{}", code = 401) }
+
+        assertNull(source(provider).refresh(session()))
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
+    fun `refresh treats a body without a Kaltura session as a refusal`() = runBlocking {
         val provider = FakeProvider { recorded ->
             response(recorded.request, """{"result":{}}""")
         }
 
         assertNull(source(provider).refresh(session()))
-        assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test
+    fun `refresh refuses an already expired issued session`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, """{"result":{"ks":"rotated-ks","expiry":1}}""")
+        }
+
+        assertNull(source(provider) { 1_700_000_000_000L }.refresh(session()))
+    }
+
+    @Test
+    fun `refresh keeps a session the provider issues without an expiry`() = runBlocking {
+        val provider = FakeProvider { recorded ->
+            response(recorded.request, """{"result":{"ks":"rotated-ks"}}""")
+        }
+
+        val rotated = source(provider) { 1_700_000_000_000L }.refresh(session())
+
+        assertEquals("rotated-ks", rotated?.credentials?.value("ks"))
+        assertNull(rotated?.expiresAtEpochMillis)
+    }
+
+    @Test
+    fun `refresh lets a provider outage stay retryable`() {
+        val provider = FakeProvider { recorded -> response(recorded.request, "{}", code = 503) }
+
+        try {
+            runBlocking { source(provider).refresh(session()) }
+            fail("expected an IOException")
+        } catch (_: IOException) {
+            // The resolver reports a thrown refresh failure as UNAVAILABLE, not a sign-in prompt.
+        }
     }
 
     private companion object {

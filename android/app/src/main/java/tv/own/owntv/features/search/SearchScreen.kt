@@ -44,7 +44,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -131,6 +134,7 @@ private sealed interface Entry {
     val key: String
     data class Heading(val text: String, override val key: String) : Entry
     data class Channel(val row: ChannelSearchResult) : Entry { override val key = "c${row.channel.id}" }
+    data class AddonChannel(val channel: ChannelEntity) : Entry { override val key = "a${channel.id}" }
     data class Movie(val movie: MovieEntity) : Entry { override val key = "m${movie.id}" }
     data class Series(val series: SeriesEntity) : Entry { override val key = "s${series.id}" }
     data class Programme(val found: ProgrammeSearchResult) : Entry {
@@ -152,6 +156,8 @@ private const val ALL_TAB_CHANNELS = 4
 fun SearchScreen(
     /** OK on a result goes to it: the channel in Live TV, the movie in Movies, the series on its page. */
     onGoToChannel: (ChannelEntity) -> Unit,
+    /** Explicit OK on an ephemeral add-on row tunes through Live's authorized add-on path. */
+    onOpenAddonChannel: (ChannelEntity) -> Unit,
     onGoToMovie: (MovieEntity) -> Unit,
     onOpenSeries: (SeriesEntity) -> Unit,
     onChildFocused: () -> Unit,
@@ -194,10 +200,21 @@ fun SearchScreen(
 
     val searching = query.trim().length >= 2
     val showingResults = searching || intent != null
-    val shown = if (searching) results.only(kinds) else curated
+    val addonMode by liveVm.addonPlaylistSelected.collectAsStateWithLifecycle()
+    val addonRows by liveVm.addonSearchRows.collectAsStateWithLifecycle()
+    val scoped = if (addonMode) SearchResults(movies = results.movies, series = results.series) else results
+    val rawShown = if (searching) scoped.only(kinds) else curated
+    // While Add-on channels is the selected source, global Search's channel rows are exclusively
+    // the currently authorized cached projection; never mix in Room/provider channel identities.
+    val shown = rawShown
+    val matches = remember(addonRows, addonMode, query) {
+        if (addonMode && searching) addonSearchMatches(addonRows, query) else emptyList()
+    }
+    val addonSearch = if (kinds.isEmpty() || SearchKind.LIVE in kinds) matches else emptyList()
     // One filter button on lists that kind alone, uncapped; otherwise the kinds are grouped under headings.
     val singleKind = searching && kinds.size == 1
-    val entries = searchEntries(shown, grouped = !singleKind, capChannels = searching && !singleKind)
+    val entries = searchEntries(shown, grouped = !singleKind, capChannels = searching && !singleKind) +
+        addonSearch.map { Entry.AddonChannel(it) }
     // ▼ from the field and ▲ out of the results land on the first button that is on, else the first.
     val filterEntry = filterFocus.getValue(kinds.minOrNull() ?: SearchKind.entries.first())
     var filterFocused by remember { mutableStateOf<SearchKind?>(null) }
@@ -208,7 +225,8 @@ fun SearchScreen(
     // The preview plays only while the user is on a channel row (or its schedule), never just because
     // a channel is the first result under the field.
     var listHasFocus by remember { mutableStateOf(false) }
-    val activeChannel = active?.channel()?.takeIf { showingResults && listHasFocus }
+    val activeChannel = active?.channel()?.takeIf { showingResults && listHasFocus && !liveVm.isAddonRow(it) }
+    val paneChannel by liveVm.paneChannel.collectAsStateWithLifecycle()
     val previewOn = previewEnabled && livePreviewSetting
 
     // A channel shows Live TV's preview: the same guide lookup, and the same 700 ms settle before playing.
@@ -239,6 +257,23 @@ fun SearchScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val firstResultIndex = entries.indexOfFirst { it.isResult() }
+    fun enterResults() {
+        val first = entries.getOrNull(firstResultIndex)
+        if (first == null) {
+            val fallback = if (searching) filterEntry else jumpFocus
+            runCatching { fallback.requestFocus() }
+            return
+        }
+        val target = requesterFor(first.key)
+        if (runCatching { target.requestFocus() }.getOrDefault(false)) return
+        scope.launch {
+            // Lazy rows only acquire a focus target when composed. A heading is not a target.
+            listState.scrollToItem(firstResultIndex)
+            withFrameNanos { }
+            runCatching { target.requestFocus() }
+        }
+    }
     DisposableEffect(onEntryHook) {
         onEntryHook?.invoke { runCatching { fieldFocus.requestFocus() }.getOrDefault(false) }
         onDispose { onEntryHook?.invoke(null) }
@@ -270,9 +305,10 @@ fun SearchScreen(
 
     val goTo: (Entry) -> Unit = { e ->
         vm.lastFocusKey = e.key
-        vm.rememberCurrentQuery()
+        if (e !is Entry.AddonChannel) vm.rememberCurrentQuery()
         when (e) {
             is Entry.Channel -> onGoToChannel(e.row.channel)
+            is Entry.AddonChannel -> onOpenAddonChannel(e.channel)
             is Entry.Programme -> onGoToChannel(e.found.channel)
             is Entry.Movie -> onGoToMovie(e.movie)
             is Entry.Series -> onOpenSeries(e.series)
@@ -291,7 +327,7 @@ fun SearchScreen(
         // Title band: "Search" + "“sky” · 12 results".
         val titleModifier = Modifier.padding(start = fx(84), top = 52.mpx).width(fx(826))
         if (showingResults) {
-            val total = shown.channels.size + shown.movies.size + shown.series.size + shown.programmes.size
+            val total = shown.channels.size + addonSearch.size + shown.movies.size + shown.series.size + shown.programmes.size
             VodHeader(
                 section = stringResource(R.string.search_title),
                 category = if (searching) stringResource(R.string.search_query_quoted, query.trim()) else intent?.displayLabel().orEmpty(),
@@ -306,8 +342,8 @@ fun SearchScreen(
             query = query,
             onQueryChange = vm::setQuery,
             fieldFocus = fieldFocus,
-            // ▼ lands on a filter button that is on, not whichever one is nearest below.
             focusDown = if (searching) filterEntry else if (!showingResults) jumpFocus else FocusRequester.Default,
+            onNavigateDown = ::enterResults,
             modifier = Modifier.padding(start = listX, top = 118.mpx).width(listW),
         )
 
@@ -321,7 +357,7 @@ fun SearchScreen(
                 modifier = Modifier.padding(start = listX, top = 192.mpx).width(listW),
             )
             LauncherCard(Modifier.padding(start = panelX, top = 200.mpx).width(panelW))
-        } else if (shown.isEmpty) {
+        } else if (shown.isEmpty && addonSearch.isEmpty()) {
             NothingFound(
                 title = if (searching) stringResource(R.string.search_nothing_found, query.trim())
                 else stringResource(R.string.search_nothing_in_list, intent?.displayLabel().orEmpty()),
@@ -335,18 +371,25 @@ fun SearchScreen(
                 SearchKind.entries.forEach { k ->
                     StageTab(
                         label = k.label(),
-                        count = localizedInteger(results.count(k)),
+                        count = localizedInteger(scoped.count(k) + if (k == SearchKind.LIVE) matches.size else 0),
                         selected = k in kinds,
                         onClick = { vm.toggleKind(k) },
                         modifier = Modifier
                             .focusRequester(filterFocus.getValue(k))
+                            .focusProperties { up = fieldFocus }
+                            .onPreviewKeyEvent { event ->
+                                if (event.key != Key.DirectionDown || firstResultIndex < 0) false else {
+                                    if (event.type == KeyEventType.KeyUp) enterResults()
+                                    true
+                                }
+                            }
                             .onFocusChanged { if (it.isFocused) filterFocused = k else if (filterFocused == k) filterFocused = null },
                     )
                 }
             }
         }
 
-        if (showingResults && !shown.isEmpty) {
+        if (showingResults && (!shown.isEmpty || addonSearch.isNotEmpty())) {
             val sep = dotSeparator()
             LazyColumn(
                 state = listState,
@@ -391,6 +434,16 @@ fun SearchScreen(
                             },
                             modifier = rowModifier.padding(top = 10.mpx),
                         )
+                        is Entry.AddonChannel -> {
+                            val ch = e.channel
+                            val name = ProviderTags.parse(ch.name)
+                            SearchRow(
+                                title = name.name, line = AnnotatedString(""), tags = name.tags, mark = null,
+                                onClick = { goTo(e) },
+                                leading = { LivePlate(ch.displayLogoUrl, 76.mpx, 54.mpx, addonArtwork = true) },
+                                modifier = rowModifier,
+                            )
+                        }
                         is Entry.Channel -> {
                             val ch = e.row.channel
                             val name = ProviderTags.parse(ch.name)
@@ -448,9 +501,10 @@ fun SearchScreen(
                 activeCh != null -> LiveStagePane(
                     channel = activeCh,
                     channelName = ProviderTags.parse(activeCh.name).name,
-                    nowNext = nowNext,
-                    previewEngine = liveVm.previewEngine,
-                    showVideo = previewOn,
+                    nowNext = if (active is Entry.AddonChannel) null else nowNext,
+                    vm = liveVm,
+                    requestedChannelId = paneChannel?.id?.takeIf { it == activeChannel?.id },
+                    showVideo = previewOn && active !is Entry.AddonChannel,
                     singleSessionBlocked = singleSessionBlocked,
                     modifier = panelModifier,
                 )
@@ -471,11 +525,11 @@ fun SearchScreen(
             val onFilter = filterFocused
             if (onFilter != null) {
                 add(stringResource(R.string.common_ok) to stringResource(if (onFilter in kinds) R.string.content_key_unselect else R.string.content_key_select))
-            } else if (showingResults && !shown.isEmpty) {
+            } else if (showingResults && (!shown.isEmpty || addonSearch.isNotEmpty())) {
                 add(
                     stringResource(R.string.common_ok) to stringResource(
                         when (active) {
-                            is Entry.Channel, is Entry.Programme -> R.string.search_go_to_channel
+                            is Entry.Channel, is Entry.AddonChannel, is Entry.Programme -> R.string.search_go_to_channel
                             is Entry.Series -> R.string.search_open_series
                             else -> R.string.search_go_to_movie
                         },
@@ -494,11 +548,12 @@ fun SearchScreen(
     }
 }
 
-private fun Entry.isResult() = this is Entry.Channel || this is Entry.Programme || this is Entry.Movie || this is Entry.Series
+private fun Entry.isResult() = this is Entry.Channel || this is Entry.AddonChannel || this is Entry.Programme || this is Entry.Movie || this is Entry.Series
 
 /** The channel a row is about — its own, or the one showing the programme. */
 private fun Entry.channel(): ChannelEntity? = when (this) {
     is Entry.Channel -> row.channel
+    is Entry.AddonChannel -> channel
     is Entry.Programme -> found.channel
     else -> null
 }

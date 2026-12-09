@@ -922,6 +922,8 @@ fun StageFieldRow(
      * reaches it once editing has ended. Ending never submits anything by itself.
      */
     actionFocus: FocusRequester? = null,
+    /** Open the real Android IME immediately when this field is first composed. */
+    autoEdit: Boolean = false,
 ) {
     val a = stageAccent
     val panel = LocalSettingsPanel.current
@@ -938,6 +940,9 @@ fun StageFieldRow(
         keyboard?.hide()
         runCatching { (actionFocus ?: rowFocus).requestFocus() }
         onDone()
+    }
+    androidx.compose.runtime.LaunchedEffect(autoEdit) {
+        if (autoEdit) editing = true
     }
     androidx.compose.runtime.LaunchedEffect(editing) {
         if (editing) {

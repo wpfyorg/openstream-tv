@@ -24,7 +24,7 @@ import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.core.settings.SettingsRepository
 
 /** Manage standalone EPG (XMLTV) sources: list, add (auto-sync), edit, re-sync, delete. */
-class EpgSourcesViewModel(
+class EpgSourcesViewModel internal constructor(
     private val store: EpgSourceStore,
     private val epgRepository: EpgRepository,
     private val sourceRepository: SourceRepository,
@@ -34,6 +34,7 @@ class EpgSourcesViewModel(
     private val epgSyncScheduler: EpgSyncScheduler,
     private val liveEpgReader: LiveEpgReader,
     private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    internal val addonGuides: tv.own.owntv.features.addons.AddonPresetGuides,
 ) : ViewModel() {
 
     /** An existing playlist's EPG feed, offered as a one-tap "fill from playlist" option. */
@@ -67,6 +68,31 @@ class EpgSourcesViewModel(
         }
     }
 
+    internal fun activatePreset(
+        preset: tv.own.owntv.features.addons.AddonGuidePreset,
+        profileId: Long,
+        name: String,
+        autoRefresh: EpgRefresh,
+    ) {
+        viewModelScope.launch { addonGuides.activate(profileId, preset, name, autoRefresh) }
+    }
+
+    internal fun resyncPreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.resync(record) }
+    }
+
+    internal fun cancelPreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.cancel(record) }
+    }
+
+    internal fun removePreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.remove(record) }
+    }
+
+    internal fun setPresetRefresh(record: tv.own.owntv.features.addons.AddonGuideSubscription, refresh: EpgRefresh) {
+        viewModelScope.launch { addonGuides.setRefresh(record, refresh) }
+    }
+
     /**
      * Move [source] one place up or down the list: its guide priority. Live TV's cached now/next
      * came from the old order, so it is dropped; the Guide drops its rows itself the next time it
@@ -81,6 +107,8 @@ class EpgSourcesViewModel(
 
     fun resync(source: EpgSource) {
         viewModelScope.launch {
+            if (addonGuides.resyncLegacy(source.id, source.url)) return@launch
+            if (store.getAll().none { it.id == source.id && it.url == source.url }) return@launch
             val base = epgDao.countForSources(listOf(source.id))
             epgSyncScheduler.enqueueSync(source.id, "manual_resync", base)
         }

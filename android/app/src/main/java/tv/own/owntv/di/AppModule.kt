@@ -1,5 +1,7 @@
 package tv.own.owntv.di
 
+import kotlinx.coroutines.flow.first
+
 import tv.own.owntv.features.sports.SportsPlayback
 import tv.own.owntv.features.pip.PictureInPicture
 import tv.own.owntv.features.sports.SportsSettingsViewModel
@@ -28,6 +30,7 @@ import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.profiles.ProfileGateSessionViewModel
 import tv.own.owntv.features.profiles.ProfilesViewModel
 import tv.own.owntv.features.providers.ProviderManagerViewModel
+import tv.own.owntv.features.providers.ProviderTransferViewModel
 import tv.own.owntv.features.search.SearchViewModel
 import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.features.settings.LocalAutoSyncViewModel
@@ -79,6 +82,28 @@ val appModule = module {
     single<kotlinx.coroutines.CoroutineScope> {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     }
+    // The one authority for the header pill, picker, Live TV, Guide and Settings. Playlist/All
+    // selections go through the existing defaultSourceId; providers through the session boundary;
+    // the cached add-on list is remembered per active adult profile without inventing an id.
+    single {
+        tv.own.owntv.features.sources.SourceSelectionStore(
+            activeProfileId = get<tv.own.owntv.core.settings.SettingsRepository>().activeProfileId,
+            adultProfileId = { get<tv.own.owntv.features.addons.AddonPlaylistRepository>().activeAdultProfileId() },
+            addonCached = { profile -> get<tv.own.owntv.features.addons.AddonPlaylistRepository>().load(profile) != null },
+            setDefaultSource = { id -> get<tv.own.owntv.core.settings.SettingsRepository>().setDefaultSource(id) },
+            currentDefaultSource = { get<tv.own.owntv.core.settings.SettingsRepository>().defaultSourceId.first() },
+            switchProvider = { provider ->
+                val sessions = get<tv.own.owntv.providers.ProviderSessionManager>()
+                sessions.switchActive(provider)
+                check(sessions.state.value.activeProvider == provider)
+            },
+            providerSourceId = { provider ->
+                get<tv.own.owntv.core.database.dao.SourceDao>().getAllOnce()
+                    .firstOrNull { tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == provider }?.id
+            },
+            scope = get(),
+        )
+    }
     viewModelOf(::HomeViewModel)
     viewModelOf(::SetupViewModel)
     viewModelOf(::DisplaySizeViewModel)
@@ -118,6 +143,11 @@ val appModule = module {
             get(),
             get(),
             get(),
+            addonPlaylists = get(),
+            iptvOrgFeed = get(),
+            iptvOrgCountries = get(),
+            jioPlans = get(),
+            sourceSelection = get(),
         )
     }
     viewModelOf(::MovieViewModel)
@@ -169,6 +199,7 @@ val appModule = module {
             importer = get(),
             sourceEditor = get(),
             providerSessions = get(),
+            sourceSelection = get(),
         )
     }
     viewModelOf(::LocalSyncViewModel)
@@ -181,7 +212,7 @@ val appModule = module {
     viewModelOf(::FolderSubtitleViewModel)
     viewModelOf(::DownloadsViewModel)
     viewModelOf(::RecordingsViewModel)
-    // 22 constructor parameters — spelled out like LiveViewModel, at the edge of what viewModelOf generates.
+    // 26 constructor parameters — spelled out like LiveViewModel, at the edge of what viewModelOf generates.
     viewModel {
         EpgViewModel(
             get(),
@@ -208,6 +239,9 @@ val appModule = module {
             get(),
             get(),
             get(),
+            get(),
+            get(),
+            jioPlans = get(),
         )
     }
     viewModelOf(::CustomizeViewModel)
@@ -217,6 +251,7 @@ val appModule = module {
     // adapters registered so far — and any registered later — so adding a provider never touches
     // this binding, and the manager never sees a concrete adapter class.
     viewModel { ProviderManagerViewModel(get(), getAll<tv.own.owntv.providers.ProviderAdapter>()) }
+    viewModel { ProviderTransferViewModel(get(), get()) }
     viewModelOf(::BackupViewModel)
     viewModelOf(::EpgSourcesViewModel)
     viewModelOf(::ChannelNameCleanupViewModel)

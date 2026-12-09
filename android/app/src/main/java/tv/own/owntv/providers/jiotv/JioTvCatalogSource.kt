@@ -56,6 +56,7 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
 internal class JioTvCatalogSource(
     private val http: CatalogHttp,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val planReader: JioTvPlanReader? = null,
 ) : ProviderCatalogSource {
 
     override val provider: ProviderId = ProviderId.JIOTV
@@ -64,7 +65,11 @@ internal class JioTvCatalogSource(
         require(session.provider == provider) { "JioTV catalogue needs a JioTV session" }
         val builder = Request.Builder().url(CHANNELS_API_URL)
         jioAuthHeaders(session).forEach { (name, value) -> builder.header(name, value) }
-        return parseChannels(http.read(builder.build()))
+        val channels = parseChannels(http.read(builder.build()))
+        // Positive plan evidence is advisory and must never make a catalogue read fail. The
+        // plans endpoint is the only additional account-scoped request; no channel probing occurs.
+        planReader?.refresh(session)
+        return channels
     }
 
     override suspend fun guide(

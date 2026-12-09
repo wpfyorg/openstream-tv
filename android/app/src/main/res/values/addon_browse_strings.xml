@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_addons_tv_channels">Add-on channels</string>
+    <string name="ost_addons_entertainment">Add-on entertainment</string>
+    <string name="ost_addons_entertainment_no_sources">No installed add-ons offer movie, series, or mixed catalogues. Add a source in Settings → Add-ons.</string>
+    <string name="ost_addons_tv_no_sources">No installed add-ons offer a Live TV catalogue. Add a TV source in Settings → Add-ons.</string>
+    <string name="ost_addons_catalog_genre">Genre</string>
+    <string name="ost_addons_catalog_all_genres">All genres</string>
+    <string name="ost_addons_catalog_choose_genre">Choose a genre</string>
+    <string name="ost_addons_catalog_required_search">Search this catalogue to see its items.</string>
+    <string name="ost_addons_catalog_page_range">%1$d–%2$d of %3$d</string>
+    <string name="ost_addons_catalog_previous_page">Previous page</string>
+    <string name="ost_addons_catalog_next_page">Next page</string>
+    <string name="ost_addons_combined_title">All add-on channels</string>
+    <string name="ost_addons_playlist_title">Add-on channels playlist</string>
+    <string name="ost_live_tv_sources_picker">Sources</string>
+    <string name="ost_addons_process_channels">Process channels</string>
+    <string name="ost_addons_process_progress">Checking catalogues: %1$d of %2$d</string>
+    <string name="ost_addons_playlist_hint">Process your installed TV add-ons to build one playlist. Streams are requested only when you select a channel.</string>
+    <string name="ost_addons_combined_summary">Every installed source’s live channels in one list.</string>
+    <string name="ost_addons_combined_search_hint">Filter channels</string>
+    <string name="ost_addons_combined_empty">No add-on channels could be collected from the installed sources.</string>
+    <string name="ost_addons_combined_coverage">Sources included: %1$d of %2$d</string>
+    <string name="ost_addons_combined_partial">Partial list: %1$s</string>
+    <string name="ost_addons_combined_partial_failed">%1$d failed</string>
+    <string name="ost_addons_combined_partial_capped">%1$d capped</string>
+    <string name="ost_addons_combined_partial_route_limited">%1$d sources with unavailable entries</string>
+    <string name="ost_addons_combined_partial_unpageable">%1$d not fully paged</string>
+    <string name="ost_addons_combined_partial_search">%1$d need search</string>
+    <string name="ost_addons_combined_partial_unsupported">%1$d unsupported filter</string>
+    <string name="ost_addons_combined_sources">Sources</string>
+    <string name="ost_addons_combined_auto">Auto</string>
+    <string name="ost_addons_combined_auto_desc">Plays the first source that offers a playable stream.</string>
+    <string name="ost_addons_combined_other_route">via the mixed catalogue route</string>
+    <string name="ost_addons_combined_no_streams">No source returned a playable stream for this channel.</string>
+</resources>

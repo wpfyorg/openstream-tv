@@ -159,8 +159,12 @@ internal class CatalogHttp(
         return buffer
     }
 
-    /** A fixed, safe failure this class itself decided to report. */
-    private class CatalogFailure(
+    /**
+     * A fixed, safe failure this class itself decided to report. Internal so the add-on transport
+     * can read the safe HTTP status integer for an opaque authorization-denied classification —
+     * never a message, header, URL or body from the source.
+     */
+    internal class CatalogFailure(
         message: String,
         val status: Int? = null,
         val category: String = CATEGORY_IO,

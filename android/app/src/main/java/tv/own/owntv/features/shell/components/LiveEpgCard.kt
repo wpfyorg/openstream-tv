@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import tv.own.owntv.R
 import tv.own.owntv.ui.format.rememberSystemTimeFormatter
+import tv.own.owntv.ui.theme.mpx
 import tv.own.owntv.core.live.EpgNowNext
 
 /** Which pair of slots a [LiveEpgCard] is describing: what is on air now, or what was on air
@@ -225,4 +227,151 @@ private fun SlotLabel(text: String, color: Color) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(bottom = 1.dp),
     )
+}
+
+/**
+ * The Final Player's Now Playing header: the programme title, its time range and remaining
+ * minutes, a read-only programme progress row, its synopsis, and the next programme.
+ *
+ * This is the live guide data the player already owns, laid out for the panel that replaced the
+ * top-bar guide card. It never draws a fake timeline: when the guide has no span, the progress row
+ * is omitted. While an archive is on screen, [archive] is the programme being watched and [epg]'s
+ * current row is shown on the right as "Live now", so a 10:00 archive does not read as 10:00 today.
+ */
+@Composable
+fun LiveNowPlayingHeader(
+    epg: EpgNowNext?,
+    archive: EpgNowNext?,
+    atMs: Long?,
+    channelName: String,
+    modifier: Modifier = Modifier,
+    /** False when the panel draws a scrubbable timeline below this header; avoids two bars. */
+    showProgress: Boolean = true,
+) {
+    val primary = archive?.now ?: epg?.now
+    val next = if (archive == null) epg?.next else null
+    val liveNow = if (archive != null) epg?.now else null
+    // Minute precision only; a 20 s tick keeps "12 min left" honest without a per-frame wake.
+    var wallNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(20_000); wallNow = System.currentTimeMillis() } }
+    val nowMs = if (archive != null) (atMs ?: wallNow) else wallNow
+    val formatTime = rememberSystemTimeFormatter()
+    val accent = tv.own.owntv.ui.theme.stageAccent.accent
+
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    primary?.title?.takeIf { it.isNotBlank() } ?: channelName,
+                    style = tv.own.owntv.ui.theme.stageText(40, 700),
+                    color = hudInk,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detail = primary?.let { entry ->
+                    val span = stringResource(
+                        R.string.content_live_time_range,
+                        formatTime(entry.startMs),
+                        formatTime(entry.stopMs),
+                    )
+                    val remaining = ((entry.stopMs - nowMs) / 60_000L).toInt()
+                    if (remaining in 1..600) {
+                        stringResource(R.string.content_live_time_remaining, span, remaining)
+                    } else {
+                        span
+                    }
+                }
+                if (detail != null) {
+                    Text(
+                        detail,
+                        style = tv.own.owntv.ui.theme.stageText(22, 400),
+                        color = hudInk.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.mpx),
+                    )
+                }
+            }
+            val side = next ?: liveNow
+            if (side != null) {
+                Column(
+                    Modifier.padding(start = 32.mpx).widthIn(max = 420.mpx),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(
+                        if (next != null) stringResource(R.string.content_live_next) else stringResource(R.string.content_live_now),
+                        style = tv.own.owntv.ui.theme.stageText(13, 700).copy(letterSpacing = 1.4.sp),
+                        color = if (next != null) hudInk.copy(alpha = 0.55f) else accent,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        side.title,
+                        style = tv.own.owntv.ui.theme.stageText(26, 600),
+                        color = hudInk,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.mpx),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.content_live_time_range,
+                            formatTime(side.startMs),
+                            formatTime(side.stopMs),
+                        ),
+                        style = tv.own.owntv.ui.theme.stageText(20, 400),
+                        color = hudInk.copy(alpha = 0.60f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        primary?.takeIf { showProgress }?.let { entry ->
+            val span = (entry.stopMs - entry.startMs).toFloat()
+            if (span > 0f) {
+                val progress = ((nowMs - entry.startMs) / span).coerceIn(0f, 1f)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 14.mpx),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        formatTime(entry.startMs),
+                        style = tv.own.owntv.ui.theme.stageText(20, 400),
+                        color = hudInk.copy(alpha = 0.62f),
+                        maxLines = 1,
+                    )
+                    Box(
+                        Modifier.weight(1f).padding(horizontal = 14.mpx).height(6.mpx)
+                            .clip(RoundedCornerShape(3.mpx)).background(hudInk.copy(alpha = 0.22f)),
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(progress).height(6.mpx)
+                                .clip(RoundedCornerShape(3.mpx)).background(accent),
+                        )
+                        Box(Modifier.fillMaxWidth(progress), contentAlignment = Alignment.CenterEnd) {
+                            Box(Modifier.size(18.mpx).clip(RoundedCornerShape(9.mpx)).background(accent))
+                        }
+                    }
+                    Text(
+                        formatTime(entry.stopMs),
+                        style = tv.own.owntv.ui.theme.stageText(20, 400),
+                        color = hudInk.copy(alpha = 0.62f),
+                        maxLines = 1,
+                    )
+                }
+            }
+            entry.description?.takeIf { it.isNotBlank() }?.let { synopsis ->
+                Text(
+                    synopsis,
+                    style = tv.own.owntv.ui.theme.stageText(22, 400),
+                    color = hudInk.copy(alpha = 0.78f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 12.mpx),
+                )
+            }
+        }
+    }
 }

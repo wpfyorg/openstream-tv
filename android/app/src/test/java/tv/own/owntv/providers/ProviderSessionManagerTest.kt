@@ -51,6 +51,93 @@ class ProviderSessionManagerTest {
     private fun management(repository: FakeRepository) = ProviderSessionManager(repository)
 
     @Test
+    fun `importing sessions is one write and never changes the active provider`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        val writesBefore = repository.writeCount
+
+        val imported = manager.importSessions(
+            listOf(
+                session(ProviderId.JIOTV_PLUS, activeToken = "plus-token"),
+                session(ProviderId.TATA_PLAY, activeToken = "tata-token"),
+            ),
+        )
+
+        assertTrue(imported is ProviderSessionMutation.Applied)
+        assertEquals(writesBefore + 1, repository.writeCount)
+        assertEquals(ProviderId.JIOTV, manager.activeProvider())
+        assertEquals("plus-token", manager.session(ProviderId.JIOTV_PLUS)?.credentials?.value("accessToken"))
+        assertEquals("tata-token", manager.session(ProviderId.TATA_PLAY)?.credentials?.value("accessToken"))
+    }
+
+    @Test
+    fun `import refuses an existing session unless replacement is explicit`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV, activeToken = "working"), makeActive = true)
+        val writesBefore = repository.writeCount
+
+        val refused = manager.importSessions(
+            listOf(session(ProviderId.JIOTV, activeToken = "imported")),
+        )
+        assertEquals(
+            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.EXISTING_SESSION),
+            refused,
+        )
+        assertEquals(writesBefore, repository.writeCount)
+        assertEquals("working", manager.session(ProviderId.JIOTV)?.credentials?.value("accessToken"))
+
+        val replaced = manager.importSessions(
+            listOf(session(ProviderId.JIOTV, activeToken = "imported")),
+            replaceExisting = true,
+        )
+        assertTrue(replaced is ProviderSessionMutation.Applied)
+        assertEquals("imported", manager.session(ProviderId.JIOTV)?.credentials?.value("accessToken"))
+        assertEquals(ProviderId.JIOTV, manager.activeProvider())
+    }
+
+    @Test
+    fun `an invalid import list writes nothing`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        val before = repository.stored
+        val writesBefore = repository.writeCount
+
+        val duplicate = manager.importSessions(
+            listOf(session(ProviderId.JIOTV_PLUS), session(ProviderId.JIOTV_PLUS)),
+        )
+        val empty = manager.importSessions(emptyList())
+
+        assertEquals(
+            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.INVALID_SESSION),
+            duplicate,
+        )
+        assertEquals(
+            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.INVALID_SESSION),
+            empty,
+        )
+        assertEquals(writesBefore, repository.writeCount)
+        assertEquals(before, repository.stored)
+    }
+
+    @Test
+    fun `a failed import write leaves the previous snapshot intact`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        val before = repository.stored
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+
+        val result = manager.importSessions(listOf(session(ProviderId.JIOTV_PLUS)))
+
+        assertTrue(result is ProviderSessionMutation.Rejected)
+        assertNull(manager.session(ProviderId.JIOTV_PLUS))
+        assertEquals(before, repository.stored)
+    }
+
+    @Test
     fun `provider sessions are independent and switching changes only the active provider`() = runBlocking {
         val repository = FakeRepository()
         val manager = management(repository)
@@ -176,10 +263,12 @@ class ProviderSessionManagerTest {
 
         repository.failWrite = SessionWriteFailure.IO_ERROR
         repository.applyBeforeFailure = true
-        manager.storeSession(session(ProviderId.FASTWAY), makeActive = true)
+        val result = manager.storeSession(session(ProviderId.FASTWAY), makeActive = true)
 
         // The write reported failure but the new snapshot is what a restart would load; memory
-        // must show that, not the pre-write state it would otherwise drift from.
+        // must show that, not the pre-write state it would otherwise drift from. The read-back
+        // also proves the mutation landed, so it must not be reported as a clean failure.
+        assertTrue(result is ProviderSessionMutation.Applied)
         assertEquals(ProviderId.FASTWAY, manager.activeProvider())
         assertEquals(ProviderId.FASTWAY, manager.state.value.activeProvider)
         assertEquals(setOf(ProviderId.JIOTV, ProviderId.FASTWAY), repository.stored?.sessions?.keys)
@@ -501,6 +590,41 @@ class ProviderSessionManagerTest {
         assertEquals(ProviderId.JIOTV, repository.stored?.activeProvider)
         assertEquals(1, repository.writeCount)
         assertNull(manager.state.value.restoreFailure)
+    }
+
+    @Test
+    fun `a failed logout write with an unreadable read-back is not reported as applied`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+        repository.failRead = SessionReadFailure.UNREADABLE_DATA
+
+        val result = manager.logout(ProviderId.JIOTV)
+
+        // The intended logout is empty, and reconciliation maps an unreadable record to empty. That
+        // is not proof the store was emptied, so the caller must still see the write failure.
+        assertTrue(result is ProviderSessionMutation.Rejected)
+        assertEquals(
+            ProviderSessionMutationFailure.WRITE_FAILED,
+            (result as ProviderSessionMutation.Rejected).failure,
+        )
+        assertNull(manager.session(ProviderId.JIOTV))
+    }
+
+    @Test
+    fun `a failed logout write with a genuinely empty read-back is applied`() = runBlocking {
+        val repository = FakeRepository()
+        val manager = management(repository)
+        manager.storeSession(session(ProviderId.JIOTV), makeActive = true)
+        repository.stored = null
+        repository.failWrite = SessionWriteFailure.IO_ERROR
+
+        val result = manager.logout(ProviderId.JIOTV)
+
+        assertTrue(result is ProviderSessionMutation.Applied)
+        assertNull(manager.activeProvider())
+        assertTrue(manager.authenticatedProviders().isEmpty())
     }
 
     @Test

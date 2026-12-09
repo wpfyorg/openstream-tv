@@ -57,6 +57,10 @@ import tv.own.owntv.core.settings.SubtitleStyle
 import tv.own.owntv.core.theme.AccentColor
 import tv.own.owntv.core.theme.ThemeMode
 import tv.own.owntv.core.theme.UiZoom
+import tv.own.owntv.features.sources.SourceInventoryItem
+import tv.own.owntv.features.sources.SourceSelectionRef
+import tv.own.owntv.features.sources.SourceSelectionStore
+import tv.own.owntv.features.sources.buildSourceInventory
 
 /** Manage IPTV sources (list / add / re-sync / delete) for the active profile. */
 class SettingsViewModel(
@@ -96,6 +100,7 @@ class SettingsViewModel(
     private val importer: SourceImporter,
     private val sourceEditor: SourceEditor,
     private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    private val sourceSelection: SourceSelectionStore,
 ) : ViewModel() {
     companion object {
         private const val TAG = "OwnTVHome"
@@ -196,6 +201,57 @@ class SettingsViewModel(
     val sources: StateFlow<List<SourceEntity>> = loadedSources
         .map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Signed-in native providers, the cached add-on row, and each ordinary playlist by its own id. */
+    val inventory: StateFlow<List<SourceInventoryItem>> = combine(
+        loadedSources,
+        providerSessions.state,
+        settings.defaultSourceId,
+        sourceSelection.addonSelected,
+        sourceSelection.addonAvailable,
+    ) { sources, sessions, defaultId, addonSelected, addonAvailable ->
+        buildSourceInventory(
+            signedInProviders = sessions.authenticated.map { it.provider },
+            activeProvider = sessions.activeProvider,
+            sources = sources.orEmpty(),
+            defaultSourceId = defaultId,
+            addonAvailable = addonAvailable,
+            addonSelected = addonSelected,
+            includeAll = true,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    internal enum class ActivationPhase { SWITCHING, CONFIRMED, FAILED }
+
+    internal data class SourceActivation(val ref: SourceSelectionRef, val phase: ActivationPhase)
+
+    private val _sourceActivation = MutableStateFlow<SourceActivation?>(null)
+    internal val sourceActivation = _sourceActivation.asStateFlow()
+
+    /** Confirm against the shared inventory, not merely that the selection request returned. */
+    fun selectSource(ref: SourceSelectionRef) {
+        if (_sourceActivation.value?.phase == ActivationPhase.SWITCHING) return
+        _sourceActivation.value = SourceActivation(ref, ActivationPhase.SWITCHING)
+        viewModelScope.launch {
+            val confirmed = try {
+                kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                    sourceSelection.select(ref)
+                    inventory.first { items -> items.any { it.ref == ref && it.active } }
+                    true
+                } == true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                _sourceActivation.value = null
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            _sourceActivation.value = SourceActivation(ref, if (confirmed) ActivationPhase.CONFIRMED else ActivationPhase.FAILED)
+        }
+    }
+
+    fun refreshAddonAvailability() {
+        viewModelScope.launch { sourceSelection.refreshAddonAvailability() }
+    }
 
     /**
      * Subscription expiry per source id — the "Expires …" note in the Manage-sources row.

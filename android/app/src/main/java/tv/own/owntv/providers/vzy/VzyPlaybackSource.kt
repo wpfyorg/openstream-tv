@@ -11,6 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import tv.own.owntv.providers.ProviderCredentials
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.catalog.CatalogHttp
@@ -32,16 +33,18 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * No DRM is attached: the verified free renditions are clear `hls_fta`/`dash_fta` media, and the
  * Rust resolver forwards no license for them.
  *
- * HLS wins when the asset has both, matching the live route; DASH is used only when no HLS
- * rendition exists. The manifest URL keeps every provider query parameter exactly as returned, and
- * the only headers handed to the CDN are the user agent and accept header the Rust proxy sends.
- * Nothing here logs, and [NativePlayback] never renders the URL or headers.
+ * Keep native DASH-first playback when both clear renditions exist; HLS-only assets still play. The manifest URL keeps every provider query parameter exactly as returned, and the only
+ * headers handed to the CDN are the user agent and accept header the Rust proxy sends. Nothing
+ * here logs, and [NativePlayback] never renders the URL or headers.
  *
- * The anonymous Kaltura flow has no credential rotation separate from a fresh anonymous login, so
- * [refresh] keeps the default: the session is preserved and the lifecycle owner decides what to do.
+ * The anonymous Kaltura flow has no separate refresh token, but `Client::ensure_session` in
+ * `src/vzy.rs` still re-runs `anonymousLogin` for the persisted device id when the stored KS is
+ * stale. [refresh] is that same bounded exchange, so a denied or expired anonymous session recovers
+ * without a new bootstrap and without touching the persisted installation identity.
  */
 internal class VzyPlaybackSource(
     private val http: CatalogHttp,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ProviderPlaybackSource {
 
     override val provider: ProviderId = ProviderId.VZY
@@ -50,7 +53,7 @@ internal class VzyPlaybackSource(
         require(session.provider == provider) { "VZY playback needs a VZY session" }
         val assetId = assetId(channelId)
             ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
-        if (session.isExpiredAt(System.currentTimeMillis())) {
+        if (session.isExpiredAt(clock())) {
             throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
         }
 
@@ -69,9 +72,11 @@ internal class VzyPlaybackSource(
         val asset = root.optJSONObject(KEY_RESULT)
             ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         if (!asset.isFree()) {
-            // The anonymous session may only ever play the free tier; asking for anything else is
-            // a refused entitlement rather than a temporary failure.
-            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+            // The anonymous session may only ever play the free tier, so an asset that is no longer
+            // free is a channel refusal, not a broken login: Rust answers `asset … is not in the
+            // free tier` and offers no re-authentication for it. UNAUTHORIZED would spend the
+            // resolver's one anonymous re-login on a refusal that can never succeed.
+            throw PlaybackResolutionException(PlaybackFailure.CHANNEL_DENIED)
         }
 
         var hls: HttpUrl? = null
@@ -87,14 +92,83 @@ internal class VzyPlaybackSource(
                 dash = parsed
             }
         }
-        val manifest = hls ?: dash
+        val manifest = dash ?: hls
             ?: throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
         return NativePlayback(
             manifestUrl = manifest,
-            protocol = if (hls != null) PlaybackProtocol.HLS else PlaybackProtocol.DASH,
+            protocol = if (dash != null) PlaybackProtocol.DASH else PlaybackProtocol.HLS,
             headers = MEDIA_HEADERS,
         )
     }
+
+    /**
+     * One replacement anonymous session after the provider denies the stored `ks`.
+     *
+     * This mirrors `Client::ensure_session` -> `anonymous_login` in `src/vzy.rs`: the persisted
+     * device id is exchanged for a new anonymous Kaltura session at the already-allowlisted service
+     * base, with no second DMS bootstrap (Rust bootstraps once per process, not per login). A
+     * provider refusal or an unusable answer is `null`, which the resolver reports as the sanitized
+     * denial it already has; a transport or parse failure is thrown so the caller sees a retryable
+     * availability problem. Nothing is persisted here — the resolver commits the returned session
+     * under compare-and-replace.
+     */
+    override suspend fun refresh(session: ProviderSession): ProviderSession? {
+        require(session.provider == provider) { "VZY playback needs a VZY session" }
+        val credentials = session.credentials
+        val deviceId = credentials.value(CRED_DEVICE_ID)?.trim().orEmpty()
+        // Without the device identity there is no anonymous login to repeat; the session cannot be
+        // rotated by this source.
+        if (deviceId.isEmpty()) return null
+        val serviceBase = allowedServiceBase(credentials.value(CRED_SERVICE_BASE).orEmpty())
+            ?: DEFAULT_SERVICE_BASE
+        val request = Request.Builder()
+            .url(serviceBase.newBuilder().addPathSegments(ANONYMOUS_LOGIN_PATH).build())
+            .header(HEADER_USER_AGENT, USER_AGENT)
+            .header(HEADER_CONTENT_TYPE, JSON_CONTENT_TYPE)
+            .post(loginPayload(deviceId).toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val body = try {
+            http.read(request)
+        } catch (failure: CatalogHttp.CatalogFailure) {
+            // A refused anonymous login leaves the stored session exactly as it is; the resolver
+            // turns this null into the denial it already holds. Anything else is retryable.
+            if (failure.status == STATUS_UNAUTHORIZED_INT || failure.status == STATUS_FORBIDDEN_INT) {
+                return null
+            }
+            throw failure
+        }
+        val result = try {
+            JSONObject(body).optJSONObject(KEY_RESULT)
+        } catch (_: JSONException) {
+            throw IOException(REFRESH_FAILED)
+        } ?: return null
+        val refreshedKs = (result.opt(KEY_KS) as? String)?.trim().orEmpty()
+        // A 200 without a KS is how the endpoint says no anonymous session was issued.
+        if (refreshedKs.isEmpty()) return null
+        val now = clock()
+        val expirySeconds = result.optLong(KEY_EXPIRY, NO_EXPIRY)
+        val expiresAt = if (expirySeconds > NO_EXPIRY) {
+            val millis = expirySeconds * MILLIS_PER_SECOND
+            // An already expired session is not a rotation this source can offer.
+            if (millis <= now) return null
+            millis
+        } else {
+            null
+        }
+        val rotated = credentials.asMap().toMutableMap().apply { put(CRED_KS, refreshedKs) }
+        return ProviderSession(
+            provider = provider,
+            credentials = ProviderCredentials.of(rotated),
+            account = session.account,
+            issuedAtEpochMillis = now,
+            expiresAtEpochMillis = expiresAt,
+        )
+    }
+
+    private fun loginPayload(deviceId: String): JSONObject = JSONObject()
+        .put(KEY_PARTNER_ID, PARTNER_ID)
+        .put(KEY_UDID, deviceId)
+        .put(KEY_LANGUAGE, LANGUAGE_ENGLISH)
 
     private fun access(session: ProviderSession): Access {
         val ks = session.credentials.value(CRED_KS)?.trim().orEmpty()
@@ -193,12 +267,24 @@ internal class VzyPlaybackSource(
             "https://5093.dsp1.ott.kaltura.com/api_v3/service/".toHttpUrl()
 
         const val ASSET_GET_PATH = "asset/action/get"
+        const val ANONYMOUS_LOGIN_PATH = "ottuser/action/anonymousLogin"
         const val API_VERSION = "11.0.2.1"
         const val USER_AGENT = "okhttp/4.12.0"
         const val CHANNEL_PREFIX = "vzy_"
+        const val PARTNER_ID = 5093L
+        const val LANGUAGE_ENGLISH = "en"
+        const val REFRESH_FAILED = "vzy: anonymous session refresh failed"
 
         const val CRED_KS = "ks"
+        const val CRED_DEVICE_ID = "udid"
         const val CRED_SERVICE_BASE = "serviceBase"
+
+        const val KEY_PARTNER_ID = "partnerId"
+        const val KEY_UDID = "udid"
+        const val KEY_LANGUAGE = "language"
+        const val KEY_EXPIRY = "expiry"
+        const val NO_EXPIRY = 0L
+        const val MILLIS_PER_SECOND = 1000L
 
         const val KEY_ID = "id"
         const val KEY_ASSET_REFERENCE_TYPE = "assetReferenceType"

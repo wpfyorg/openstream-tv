@@ -276,7 +276,7 @@ class JioTvPlusAdapterTest {
 
         val result = adapter.verifyOtp(started.continuation, "0000")
 
-        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_UNAVAILABLE), result)
     }
 
     @Test
@@ -289,7 +289,7 @@ class JioTvPlusAdapterTest {
 
         val result = adapter.verifyOtp(started.continuation, "0000")
 
-        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE), result)
     }
 
     @Test
@@ -309,6 +309,18 @@ class JioTvPlusAdapterTest {
 
         assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.OTP_REJECTED), result)
         assertEquals(2, provider.requests.size)
+    }
+
+    @Test
+    fun `exchange refusal after successful verification is not an OTP or network error`() = runBlocking {
+        provider.reply(200, JSONObject().put("identifier", "challenge-zero").toString())
+        provider.reply(200, verifiedBody())
+        provider.reply(403, "{}")
+        val adapter = adapter()
+        val started = adapter.requestOtp("9120031376") as ProviderLoginResult.Continue
+        val result = adapter.verifyOtp(started.continuation, "0000")
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE), result)
+        assertEquals(3, provider.requests.size)
     }
 
     @Test
@@ -438,7 +450,7 @@ class JioTvPlusAdapterTest {
 
         val result = adapter.verifyOtp(started.continuation, "0000")
 
-        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE), result)
     }
 
     @Test
@@ -466,7 +478,7 @@ class JioTvPlusAdapterTest {
 
         val result = adapter.verifyOtp(started.continuation, "0000")
 
-        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.SESSION_REJECTED), result)
+        assertEquals(ProviderLoginResult.Failed(ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE), result)
     }
 
     @Test

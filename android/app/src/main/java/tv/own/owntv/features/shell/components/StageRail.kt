@@ -1,7 +1,6 @@
 package tv.own.owntv.features.shell.components
 
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.background
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -49,6 +49,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
@@ -264,13 +265,18 @@ fun StageRail(
                     true
                 }
                 .focusGroup()
-                .stageGlass(if (shown) 34.mpx else 42.mpx, overContent = true)
+                // In compact mode the icons float over the scene. Keep the glass only
+                // behind expanded labels, where it protects their contrast.
+                .then(if (shown) Modifier.stageGlass(34.mpx, overContent = true) else Modifier)
                 // The open rail keeps the capsule's vertical sizes (16 padding, 58 rows, the same gaps), so
                 // opening and closing only change the width: the rail never grows or shrinks in height.
                 .padding(horizontal = if (shown) 16.mpx else 0.mpx, vertical = 16.mpx)
-                // While it widens, the rows are laid out at the open rail's width and clipped to the
-                // current one, so the icons are never squeezed in a rail still too narrow for them.
-                .clipToBounds()
+                // Reveal expanded labels horizontally without shaving off the bottom avatar's
+                // focus ring. The compact rail has no oversized labels to clip at all.
+                .then(if (shown) Modifier.drawWithContent {
+                    val halo = 24.mpx.toPx()
+                    clipRect(top = -halo, bottom = this.size.height + halo) { this@drawWithContent.drawContent() }
+                } else Modifier)
                 .layout { measurable, constraints ->
                     val innerWidth = if (shown) (namesWidth - 32.mpx).roundToPx().coerceAtLeast(0) else null
                     val placeable = measurable.measure(

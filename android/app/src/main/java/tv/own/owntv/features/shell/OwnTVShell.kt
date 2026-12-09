@@ -159,20 +159,23 @@ fun OwnTVShell(
     var showAvatarPicker by remember { mutableStateOf(false) }
     var showAvatarChooser by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
-    var showRoomPlaylistPicker by remember { mutableStateOf(false) }
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
     // does not close a film that is playing.
     val shellVm = org.koin.androidx.compose.koinViewModel<ShellViewModel>()
-    val providerManagerVm = org.koin.androidx.compose.koinViewModel<tv.own.owntv.features.providers.ProviderManagerViewModel>()
-    val providerManagerState by providerManagerVm.state.collectAsStateWithLifecycle()
+    val inventory by shellVm.inventory.collectAsStateWithLifecycle()
     var playerMode by shellVm.playerMode
     // Deep-link: the Guide's "Add EPG" button switches to Settings and opens EPG Sources → add.
     var openEpgAdd by remember { mutableStateOf(false) }
+    var openSetupAddons by remember { mutableStateOf(false) }
     // Setup's "Add a TV guide" lands on the same page once the shell is up.
     LaunchedEffect(Unit) {
         if (PendingShellRequest.addEpg) {
             PendingShellRequest.addEpg = false
             openEpgAdd = true
+            onSelectSection(MainSection.SETTINGS)
+        } else if (PendingShellRequest.addons) {
+            PendingShellRequest.addons = false
+            openSetupAddons = true
             onSelectSection(MainSection.SETTINGS)
         }
     }
@@ -467,6 +470,27 @@ fun OwnTVShell(
     }
     val historyChannels = remember(historyEntries) { historyEntries.map { it.channel } }
     val historyWatchedAt = remember(historyEntries) { historyEntries.associate { it.channel.id to it.watchedAt } }
+    // Fullscreen history is scoped to the active profile/source and rechecked against current parental
+    // and customization eligibility. The HUD gets channel identity/art only, never stream URLs.
+    val recentHudChannels by produceState(emptyList<tv.own.owntv.core.database.entity.ChannelEntity>(), playerMode, zapSource, activeProfileId, activePlaylistId, previewChannel?.id) {
+        if (playerMode != PlayerMode.FULLSCREEN || zapSource != MainSection.LIVE_TV || activeProfileId == null) {
+            value = emptyList()
+        } else {
+            value = runCatching {
+                liveVm.historyChannels(8).map { it.channel }
+                    .filter { liveVm.isVisibleToActiveProfile(it) }
+                    .distinctBy { it.id }
+                    .take(6)
+            }.getOrDefault(emptyList())
+        }
+    }
+    val selectRecentHudChannel: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit = { channel ->
+        scope.launch {
+            if (liveVm.isVisibleToActiveProfile(channel)) {
+                liveVm.ensurePlayingByIdAsync(channel.id)
+            }
+        }
+    }
     val historyNowPlaying = overlayNowPlaying // one shared map; the history rail adds to it below
     LaunchedEffect(historyChannels) { liveVm.ensureNowPlaying(historyChannels) }
     // The single most-recent resumable item, surfaced as a shared top-bar "Continue" chip.
@@ -782,7 +806,7 @@ fun OwnTVShell(
     val nowPlayingRail = when (playerMode) {
         PlayerMode.MINI, PlayerMode.AUDIO -> tv.own.owntv.features.shell.components.NowPlayingRail(
             // Only a live channel has a logo to show; a movie or an episode falls back to the play mark.
-            logoUrl = if (zapSource == MainSection.LIVE_TV) previewChannel?.displayLogoUrl else null,
+            logoUrl = if (zapSource == MainSection.LIVE_TV) previewChannel?.takeUnless(liveVm::isAddonRow)?.displayLogoUrl else null,
             audioMode = playerMode == PlayerMode.AUDIO,
             playing = dockedPlaying,
         )
@@ -824,29 +848,35 @@ fun OwnTVShell(
         railIdleHidden -> tv.own.owntv.features.shell.components.RailState.HIDDEN
         else -> tv.own.owntv.features.shell.components.RailState.CAPSULE
     }
-    // The playlist chip reflects the active filter: "All playlists" when none is chosen (id <= 0), the
-    // chosen playlist's name otherwise. With a single visible playlist there's nothing to switch, so
-    // just its name. Provider rows are filtered by the active provider: a signed-out provider's
-    // retained row must not become the pill, the subtitle or the default filter again.
-    val signedInProviders = providerManagerState.rows.filter { it.signedIn }
-    val activeProviderRow = signedInProviders.firstOrNull { it.active }
-    val visiblePlaylists = playlists.filter {
-        tv.own.owntv.providers.sync.isProviderSourceVisible(it.url, activeProviderRow?.provider)
-    }
-    val activeVisiblePlaylist = visiblePlaylists.firstOrNull { it.id == activePlaylistId }
+    // The source pill and picker read the one inventory: signed-in providers, the cached add-on
+    // channels, ordinary playlists and All. A provider's synthetic Room projection never becomes a
+    // second playlist, and a selected add-on keeps its label on Home and Settings too.
+    val visiblePlaylists = playlists
+    val addonPlaylistSelected by liveVm.addonPlaylistSelected.collectAsStateWithLifecycle()
+    val addonEligible = tv.own.owntv.features.addons.addonAdultProfileId() != null
+    val selectableSources = inventory.filter { it.kind != tv.own.owntv.features.sources.SourceInventoryKind.ALL }
+    // An add-ons-only setup still needs a way to make its one cached source active.
+    val canSelectAddon = selectableSources.any { it.kind == tv.own.owntv.features.sources.SourceInventoryKind.ADDON }
+    val playlistInteractive = selectableSources.size > 1 || canSelectAddon
     val ordinaryVisiblePlaylists = visiblePlaylists.filter {
         tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
     }
-    // The label follows the actual filter. An active provider only names the pill while it is the
-    // selected source; if the user chose All or an ordinary playlist, that choice must be shown.
+    val activeInventory = inventory.firstOrNull { it.active }
     val playlistLabel = when {
-        activeVisiblePlaylist != null -> activeVisiblePlaylist.name
-        activeProviderRow != null && (visiblePlaylists.size <= 1 || ordinaryVisiblePlaylists.isEmpty()) ->
-            tv.own.owntv.features.providers.providerName(activeProviderRow.provider)
-        activePlaylistId <= 0L && visiblePlaylists.size > 1 -> stringResource(R.string.content_all_playlists)
-        activeProviderRow != null -> tv.own.owntv.features.providers.providerName(activeProviderRow.provider)
-        visiblePlaylists.size <= 1 -> visiblePlaylists.firstOrNull()?.name ?: sourceSummary ?: noSourceLabel
-        else -> noSourceLabel
+        addonPlaylistSelected -> stringResource(R.string.ost_addons_tv_channels)
+        activeInventory?.kind == tv.own.owntv.features.sources.SourceInventoryKind.PROVIDER ->
+            activeInventory.provider?.let { tv.own.owntv.features.providers.providerName(it) } ?: noSourceLabel
+        activeInventory?.kind == tv.own.owntv.features.sources.SourceInventoryKind.PLAYLIST -> activeInventory.name ?: noSourceLabel
+        selectableSources.size <= 1 -> selectableSources.firstOrNull()?.let { item ->
+            if (item.kind == tv.own.owntv.features.sources.SourceInventoryKind.PROVIDER) {
+                item.provider?.let { tv.own.owntv.features.providers.providerName(it) }
+            } else {
+                item.name
+            }
+        } ?: sourceSummary ?: noSourceLabel
+        inventory.any { it.kind == tv.own.owntv.features.sources.SourceInventoryKind.ALL } ->
+            stringResource(R.string.content_all_playlists)
+        else -> sourceSummary ?: noSourceLabel
     }
     // OK on the rail item moves focus INTO the window (it is not a section and navigates nowhere).
     val enterNowPlaying = {
@@ -911,7 +941,7 @@ fun OwnTVShell(
             }
             RemoteShortcutAction.OPEN_PLAYLIST_SWITCHER -> {
                 if (playerMode == PlayerMode.FULLSCREEN) dockPlayer()
-                if (signedInProviders.size > 1 || visiblePlaylists.size > 1) showPlaylistPicker = true
+                if (playlistInteractive) showPlaylistPicker = true
             }
             RemoteShortcutAction.CONTINUE_LAST_WATCHED -> continueLastWatched()
             RemoteShortcutAction.FOCUS_NOW_PLAYING -> enterNowPlaying()
@@ -1032,7 +1062,6 @@ fun OwnTVShell(
             playerMode == PlayerMode.FULLSCREEN -> exitPlayer()
             showAvatarPicker -> showAvatarPicker = false
             showPlaylistPicker -> showPlaylistPicker = false
-            showRoomPlaylistPicker -> showRoomPlaylistPicker = false
             showExit -> showExit = false
             // Settings is reached through More now, so Back out of its root goes back there — one
             // level out, not two. `SettingsScreen` passes its own `onBack` for the same purpose, but
@@ -1063,7 +1092,7 @@ fun OwnTVShell(
     var shortcutLongFired by remember { mutableStateOf(false) }
     var shortcutHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
-        !showPlaylistPicker && !showRoomPlaylistPicker
+        !showPlaylistPicker
     // Media keys (the third way in) act on the docked window wherever focus is — but only if nothing nearer
     // claimed them first, which is why this is a bubbling handler: a focused browse list still gets its
     // CH+/CH− paging, and the full-screen HUD still owns zapping.
@@ -1323,7 +1352,7 @@ fun OwnTVShell(
                                 .focusGroup(),
                         )
 
-                        selectedSection == MainSection.SETTINGS -> tv.own.owntv.features.settings.lock.SettingsPinGate(onDismiss = { settingsStart = null; openEpgAdd = false; restoreFocus = true; onSelectSection(shellVm.sectionToLeaveLockedSettings()) }) { SettingsScreen(
+                        selectedSection == MainSection.SETTINGS -> tv.own.owntv.features.settings.lock.SettingsPinGate(onDismiss = { settingsStart = null; openEpgAdd = false; openSetupAddons = false; restoreFocus = true; onSelectSection(shellVm.sectionToLeaveLockedSettings()) }) { SettingsScreen(
                             themeMode = themeMode,
                             uiZoomPercent = uiZoomPercent,
                             onSetZoom = onSetZoom,
@@ -1334,8 +1363,11 @@ fun OwnTVShell(
                             onBack = { restoreFocus = true; onSelectSection(MainSection.MORE) },
                             openEpgAdd = openEpgAdd,
                             onEpgAddConsumed = { openEpgAdd = false },
+                            openAddons = openSetupAddons && addonEligible,
+                            onAddonsConsumed = { openSetupAddons = false },
                             start = settingsStart,
                             onStartConsumed = { settingsStart = null },
+                            onOpenLiveTv = { restoreFocus = false; onSelectSection(MainSection.LIVE_TV) },
                             onOpenSportsTeam = { t ->
                                 sportsMatchRequests.pendingTeam.value = t
                                 onSelectSection(MainSection.SPORTS)
@@ -1429,6 +1461,11 @@ fun OwnTVShell(
                                 searchReturn = MainSection.LIVE_TV
                                 onSelectSection(MainSection.LIVE_TV)
                             },
+                            onOpenAddonChannel = { ch ->
+                                // Explicit OK tunes the cached ephemeral row through Live's add-on-aware path;
+                                // never feed its negative projection ID into Room reveal/search.
+                                if (liveVm.watchAddonSearchResult(ch)) openFullscreen(MainSection.LIVE_TV)
+                            },
                             onGoToMovie = { movie ->
                                 restoreFocus = false
                                 movieVm.revealMovie(movie)
@@ -1456,6 +1493,10 @@ fun OwnTVShell(
                             liveMode = true,
                             onEntryHook = { guideEntry = it },
                             onListView = { liveVm.setLiveView(tv.own.owntv.core.settings.SettingsRepository.LiveView.LIST) },
+                            onOpenSources = if (playlistInteractive) { { showPlaylistPicker = true } } else null,
+                            onOpenAddonChannels = if (addonEligible) {
+                                { liveVm.setLiveView(tv.own.owntv.core.settings.SettingsRepository.LiveView.LIST) }
+                            } else null,
                             restoreFocus = restoreFocus,
                             onRestored = { restoreFocus = false },
                             modifier = Modifier
@@ -1467,6 +1508,11 @@ fun OwnTVShell(
                         selectedSection == MainSection.LIVE_TV -> LiveScreen(
                             onFullscreen = { openFullscreen() },
                             onOpenGuide = { liveVm.setLiveView(tv.own.owntv.core.settings.SettingsRepository.LiveView.GUIDE) },
+                            onAddEpg = { openEpgAdd = true; onSelectSection(MainSection.SETTINGS) },
+                            onOpenAddonSettings = if (addonEligible) {
+                                { openSetupAddons = true; onSelectSection(MainSection.SETTINGS) }
+                            } else null,
+                            onOpenSources = if (playlistInteractive) { { showPlaylistPicker = true } } else null,
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
                             previewEnabled = playerMode == PlayerMode.NONE,
                             restoreFocus = restoreFocus,
@@ -1520,6 +1566,12 @@ fun OwnTVShell(
                             previewEnabled = playerMode == PlayerMode.NONE,
                             onEntryHook = { guideEntry = it },
                             onAddEpg = { openEpgAdd = true; onSelectSection(MainSection.SETTINGS) },
+                            onOpenAddonChannels = if (addonEligible) {
+                                {
+                                    liveVm.setLiveView(tv.own.owntv.core.settings.SettingsRepository.LiveView.LIST)
+                                    onSelectSection(MainSection.LIVE_TV)
+                                }
+                            } else null,
                             restoreFocus = restoreFocus,
                             onRestored = { restoreFocus = false },
                             modifier = Modifier
@@ -1554,8 +1606,8 @@ fun OwnTVShell(
                 },
                 audioBar = audioBarContent,
                 playlistLabel = playlistLabel,
-                playlistInteractive = signedInProviders.size > 1 || visiblePlaylists.size > 1,
-                onPlaylistClick = { if (signedInProviders.size > 1 || visiblePlaylists.size > 1) showPlaylistPicker = true },
+                playlistInteractive = playlistInteractive,
+                onPlaylistClick = { if (playlistInteractive) showPlaylistPicker = true },
                 // Out of reach from deep in a list: from the rail or on Home only.
                 pillsFocusable = focusedLayer == ShellLayer.SIDEBAR || clusterFocused || selectedSection == MainSection.HOME,
                 weatherInfo = weatherInfo,
@@ -1950,25 +2002,16 @@ fun OwnTVShell(
                             val epg by liveVm.nowNext.collectAsStateWithLifecycle()
                             val archiveEpg by liveVm.archiveNowNext.collectAsStateWithLifecycle()
                             val watching by liveVm.watchingWallMs.collectAsStateWithLifecycle()
-                            // Stacked: what was on air at the replayed moment, then what is on air now.
-                            // The live row is dimmed while an archive plays — it is context, not the
-                            // thing being watched — and returns to full strength back at the live edge.
-                            androidx.compose.foundation.layout.Column(
-                                horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(7.dp),
-                            ) {
-                                if (watching != null) {
-                                    tv.own.owntv.features.shell.components.LiveEpgCard(
-                                        epg = archiveEpg,
-                                        variant = tv.own.owntv.features.shell.components.EpgCardVariant.ARCHIVE,
-                                        atMs = watching,
-                                    )
-                                }
-                                tv.own.owntv.features.shell.components.LiveEpgCard(
-                                    epg = epg,
-                                    modifier = if (watching == null) Modifier else Modifier.alpha(0.55f),
-                                )
-                            }
+                            // The Final Player's Now Playing header: what was on air at the replayed
+                            // moment is the title, and the live edge's current programme is the side
+                            // column. At the live edge the guide's own now/next pair is the header.
+                            tv.own.owntv.features.shell.components.LiveNowPlayingHeader(
+                                epg = epg,
+                                archive = archiveEpg.takeIf { watching != null },
+                                atMs = watching,
+                                channelName = previewChannel?.name.orEmpty(),
+                                showProgress = !(isTunedLive && canRewindLive),
+                            )
                         }
                     } else null,
                     matchLine = matchSession?.takeIf { sportsConfig.scoreInInfoBar }?.let { s ->
@@ -1982,6 +2025,8 @@ fun OwnTVShell(
                     sources = previewChannel?.takeIf { isTunedLive }?.let { ch ->
                         tv.own.owntv.player.HudSources(load = { channelVersions.of(ch) }, playingId = ch.id, onPick = liveVm::ensurePlaying)
                     },
+                    recentLiveChannels = recentHudChannels,
+                    onSelectRecentLiveChannel = selectRecentHudChannel,
                     modifier = Modifier.fillMaxSize(),
                 )
                 goalToast?.let { a ->
@@ -2204,59 +2249,24 @@ fun OwnTVShell(
                 onDismiss = { showAvatarChooser = false },
             )
     }
-    if (showRoomPlaylistPicker) {
-        tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showRoomPlaylistPicker = false }, stageLayout = true) {
-            tv.own.owntv.features.shell.components.StageRoomPlaylistMenu(
-                playlists = visiblePlaylists,
-                activeId = activePlaylistId,
-                pillLabel = playlistLabel,
-                pillBounds = playlistPillBounds,
-                onSelect = shellVm::setActivePlaylist,
-                onResync = {
-                    shellVm.resync(
-                        visiblePlaylists.filter {
-                            tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
-                        },
-                    )
-                },
-                onDismiss = { showRoomPlaylistPicker = false },
-            )
-        }
+    LaunchedEffect(showPlaylistPicker) {
+        if (showPlaylistPicker) shellVm.refreshAddonAvailability()
     }
     if (showPlaylistPicker) {
+        val sourceSwitchFailed = stringResource(R.string.ost_sources_switch_failed)
         tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showPlaylistPicker = false }, stageLayout = true) {
-            if (signedInProviders.size > 1) {
-                tv.own.owntv.features.shell.components.StagePlaylistMenu(
-                    providers = signedInProviders,
-                    activeProvider = activeProviderRow?.provider,
-                    pillLabel = playlistLabel,
-                    pillBounds = playlistPillBounds,
-                    onSelect = providerManagerVm::setActive,
-                    // Keep ordinary/library playlists reachable even with several providers signed in.
-                    onOpenRoomPlaylists = if (ordinaryVisiblePlaylists.isNotEmpty()) {
-                        { showPlaylistPicker = false; showRoomPlaylistPicker = true }
-                    } else {
-                        null
-                    },
-                    onDismiss = { showPlaylistPicker = false },
-                )
-            } else {
-                tv.own.owntv.features.shell.components.StageRoomPlaylistMenu(
-                    playlists = visiblePlaylists,
-                    activeId = activePlaylistId,
-                    pillLabel = playlistLabel,
-                    pillBounds = playlistPillBounds,
-                    onSelect = shellVm::setActivePlaylist,
-                    onResync = {
-                        shellVm.resync(
-                            visiblePlaylists.filter {
-                                tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == null
-                            },
-                        )
-                    },
-                    onDismiss = { showPlaylistPicker = false },
-                )
-            }
+            tv.own.owntv.features.shell.components.StageSourceInventoryMenu(
+                items = inventory,
+                pillLabel = playlistLabel,
+                pillBounds = playlistPillBounds,
+                onSelect = { ref -> shellVm.selectSource(ref) { localSubToast.show(sourceSwitchFailed) } },
+                onResync = {
+                    shellVm.resync(
+                        ordinaryVisiblePlaylists,
+                    )
+                },
+                onDismiss = { showPlaylistPicker = false },
+            )
         }
     }
 

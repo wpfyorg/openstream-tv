@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_help_language">
+        <item quantity="one">OpenStream TV’deki tüm menülerin ve iletilerin dili. <xliff:g id="count">%1$d</xliff:g> dil; siz seçene kadar TV’nin kendi dilini izler.</item>
+        <item quantity="other">OpenStream TV’deki tüm menülerin ve iletilerin dili. <xliff:g id="count">%1$d</xliff:g> dil; siz seçene kadar TV’nin kendi dilini izler.</item>
+    </plurals>
+    <string name="app_icon_restart_message">Yeni bir simge ve logo seçtiniz. OpenStream TV yeniden başlatıldığında geçerli olur.</string>
+    <string name="app_icon_restart_title">OpenStream TV yeniden başlatılsın mı?</string>
+    <string name="auto_start_notification_text">TV uyandığında OpenStream TV açılır</string>
+    <string name="common_own_tv_user">OpenStream TV Kullanıcısı</string>
+    <string name="companion_add_page_title">OpenStream TV — Kaynak ekle</string>
+    <string name="companion_backup_description">Bir OpenStream TV yedekleme dosyası (.own veya eski bir .json dosyası) seçip Gönder düğmesine basın. Dosya TV\'ye aktarılır — uzaktan kumandayı alın ve orada nelerin geri yükleneceğini seçin.</string>
+    <string name="companion_backup_page_title">OpenStream TV — Yedeklemeyi geri yükle</string>
+    <string name="companion_download_description">TV\'niz bir OpenStream TV yedekleme dosyası hazırladı. Bu cihaza (owntv-backup.own) kaydetmek için düğmeye dokunun. Dosyayı güvenli bir yerde saklayın — daha sonra bu dosyadan geri yükleme yapabilirsiniz.</string>
+    <string name="companion_download_page_title">OpenStream TV — Yedeklemeyi indir</string>
+    <string name="companion_edit_page_title">OpenStream TV — Kaynağı düzenle</string>
+    <string name="companion_image_page_title">OpenStream TV — Arka plan görseli</string>
+    <string name="companion_pin_page_title">OpenStream TV — PIN Girin</string>
+    <string name="companion_saved_page_title">OpenStream TV — Gönderildi</string>
+    <string name="content_epg_own_player">OpenStream TV oynatıcısı</string>
+    <string name="content_exit_owntv">OpenStream TV\'den çıkılsın mı?</string>
+    <string name="content_storage_folder_fallback">İndirme klasörünüz şu anda kullanılamıyor; geri gelene kadar indirmeler OpenStream TV\'nin kendi klasörüne kaydediliyor.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g>, OpenStream TV her ikisinde de açıkken bu cihazla kendiliğinden eşitlemek istiyor. Yalnızca bu cihazda izin verdikleriniz gelir ve iki cihazdan biri onu kapatabilir.</string>
+    <string name="local_auto_sync_listen_description">Açık: eşleştirilmiş cihazlar, OpenStream TV burada açıkken bununla eşitleme yapabilir. Kapalı: yalnızca eşitleme modu açıkken.</string>
+    <string name="local_sync_browser_body">Bu adres, diğer cihazınızdaki OpenStream TV uygulaması içindir. Orada Yerel eşitlemeyi açın ve listeden bu cihazı seçin.</string>
+    <string name="local_sync_browser_title">OpenStream TV yerel eşitleme</string>
+    <string name="local_sync_error_unreachable">Bu cihaza ulaşılamadı. O cihazda OpenStream TV → Daha fazla → Yerel eşitleme yolunu açıp Eşitleme modunu açın. Her iki cihaz da aynı Wi-Fi ağında olmalıdır.</string>
+    <string name="player_trailer_blocked_title">Bu fragman OpenStream TV’de oynatılamıyor</string>
+    <string name="recording_failed_drm">Bu kanal DRM korumalı olduğundan izlenebilir ancak kaydedilemez. Bu koruma OpenStream TV\'den değil, sağlayıcınızdan geliyor.</string>
+    <string name="recovery_title">OpenStream TV veritabanını açamadı</string>
+    <string name="settings_app_icon_sheet_mobile">OpenStream TV’nin ana ekranınızda nasıl göründüğü. Uygulama bir kez yeniden başlar.</string>
+    <string name="settings_app_icon_summary">OpenStream TV simgesinin ve logosunun rengi</string>
+    <string name="settings_app_startup_description">OpenStream TV başlatıldığında açılacak bölüm</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description">Bu cihaz Android <xliff:g id="android_version">%1$s</xliff:g> sürümüyle çalışıyor. Android 12\'den önceki sürümlerde TV, OpenStream TV\'ye hangi yenileme hızlarına sorunsuz geçebileceğini bildiremez; bu yüzden hızı değiştirmek ekranın bir iki saniyeliğine kararmasına neden olabilir — bazen bir program sırasında birden fazla kez.\n\nBurada otomatik yenileme hızını kapalı bırakmanızı öneririz. TV\'niz sorunsuz geçiş yapıyorsa açıp deneyin: istediğiniz zaman geri değiştirebilirsiniz.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description_mobile">Bu cihaz Android <xliff:g id="android_version">%1$s</xliff:g> sürümüyle çalışıyor. Android 12\'den önceki sürümlerde cihaz, OpenStream TV\'ye hangi yenileme hızlarına sorunsuz geçebileceğini bildiremez; bu yüzden hızı değiştirmek ekranın bir iki saniyeliğine kararmasına neden olabilir — bazen bir program sırasında birden fazla kez.\n\nBurada otomatik yenileme hızını kapalı bırakmanızı öneririz. Ekranınız sorunsuz geçiş yapıyorsa açıp deneyin: istediğiniz zaman geri değiştirebilirsiniz.</string>
+    <string name="settings_auto_start_boot_description">TV açıldığında OpenStream TV’yi aç</string>
+    <string name="settings_auto_start_wake_description">TV uyku modundan çıktığında OpenStream TV’yi aç</string>
+    <string name="settings_catchup_player_internal">OpenStream TV oynatıcı</string>
+    <string name="settings_dns_toggle_description">Tüm OpenStream TV alan adı sorguları özel bir DNS sunucusu üzerinden çözümlenir.</string>
+    <string name="settings_ffmpeg_audio_description">Açık: ExoPlayer, cihazın kod çözücüsü olmayan sesleri de (ör. DTS, TrueHD veya MP2) çözebilir. Cihazın kendi kod çözücüleri yine önceliklidir. Kapalı: ExoPlayer yalnızca cihazın kod çözücülerini kullanır. mpv her zaman FFmpeg ile çözer. Değiştirmek OpenStream TV uygulamasını yeniden başlatır.</string>
+    <string name="settings_ffmpeg_audio_restart_message">Ses kod çözücüsü OpenStream TV yeniden başladıktan sonra değişir.</string>
+    <string name="settings_help_app_icon">TV’nizin ana ekranındaki OpenStream TV simgesi. Başlatıcının değişikliği göstermesi biraz sürebilir.</string>
+    <string name="settings_help_auto_start_boot">TV açıldıktan sonra OpenStream TV’yi Uygulama başlangıcı ayarında seçilen ekranda kendiliğinden açar. Android bir uygulamanın kendiliğinden açılmasına yalnızca diğer uygulamaların üzerinde gösterilebiliyorsa izin verir; bu yüzden bunu açtığınızda o iznin ekranı açılır. Bazı TV’ler bu izni sunmaz ve orada otomatik başlatma çalışamaz.</string>
+    <string name="settings_help_auto_start_wake">TV uyku modundan her çıktığında OpenStream TV’yi açar; TV’yi başka bir uygulama için uyandırdığınızda da. Uygulama başlangıcı bir kanal açıyorsa her uyanış o yayını başlatır. Bu açıkken OpenStream TV, sessiz bir bildirimle küçük bir arka plan hizmeti çalıştırır. Açılışta otomatik başlatma gibi, diğer uygulamaların üzerinde gösterme izni gerekir.</string>
+    <string name="settings_help_bg_background">Stage, OpenStream TV’nin kendi yumuşak renklerini gösterir. Resim, kendi resminizi her ekranın arkasında gösterir. Düz, koyu ve düz bir dolgudur.</string>
+    <string name="settings_help_brand_accent">Menüdeki, Hakkında bölümündeki ve kurulumdaki OpenStream TV logosu oynat üçgenini vurgu renginizde gösterir. Ana ekrandaki simge kendi renklerini korur.</string>
+    <string name="settings_help_check_updates">GitHub’da şimdi daha yeni bir OpenStream TV arar ve yüklemeyi önerir. Oynatma listeleriniz, favorileriniz ve ayarlarınız olduğu gibi kalır.</string>
+    <string name="settings_help_fonts">OpenStream TV’nin her yerinde kullanılan yazı tipi ve metin boyutu. Açılır pencereler de aynı yazı tipini kullanır.</string>
+    <string name="settings_help_pip">Bir video tam ekranda veya mini oynatıcıda oynarken Ana Ekran’a basın ya da başka bir uygulama açın; video, TV’nin geri kalanının üzerinde küçük bir pencerede oynamaya devam eder. Tam ekrana döndürmek için OpenStream TV’yi yeniden açın; oynatmayı durdurmak için pencereyi kapatın. Çoklu görünüm OpenStream TV’de kalır.</string>
+    <string name="settings_help_startup">OpenStream TV başlarken ne gösterecek: Ana sayfa, en son izlediğiniz kanal, favorileriniz veya seçtiğiniz bir kanal.</string>
+    <string name="settings_help_theme">OpenStream TV koyu tema için tasarlandı. Sistem, varsa TV’nin kendi ayarını izler; açık tema aydınlık bir oda için uygundur.</string>
+    <string name="settings_help_update_startup">OpenStream TV her başladığında yeni bir sürüm arar ve varsa size bildirir. Sormadan hiçbir şey yüklenmez.</string>
+    <string name="settings_language_contribution_description">QR kodu okutun veya bağlantıyı açın; dilediğiniz dili seçin ve OpenStream TV çevirisinin altı bileşeninin tamamına katkıda bulunun.</string>
+    <string name="settings_language_contribution_qr_description">OpenStream TV çeviri projesi genel bakışı için QR kodu</string>
+    <string name="settings_language_help_translate">OpenStream TV\'yi kendi dilinize çevirmeye yardım edin</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help">Televizyonun dili ne olursa olsun OpenStream TV’de <xliff:g id="language">%1$s</xliff:g> kullan.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV televizyonun dilini kullanır (şu an <xliff:g id="language">%1$s</xliff:g>). Yalnızca OpenStream TV’de kullanmak için aşağıdan bir dil seçin.</string>
+    <string name="settings_live_tune_timeout_description">Bir canlı kanal bu süre içinde görüntü vermediyse, OpenStream TV tüm oynatıcılarını tek tek denerken siyah ekran bırakmak yerine denemeyi bırakır ve size söyler. “Asla” denemeyi sürdürür; sağlayıcınızın kaldırdığı bir kanalda bu bir dakikayı rahatça aşabilir. Sağlayıcınızın istediği bekleme süreleri sayılmaz.</string>
+    <string name="settings_metadata_clear_advanced_message">TMDB API anahtarınız ve kendi sunucu adresiniz bu cihazdan silinecek ve OpenStream TV, günlük payı olan yerleşik paylaşılan hizmete geri dönecek.</string>
+    <string name="settings_metadata_fair_share">Yerleşik meta veri hizmeti OpenStream TV kullanan herkes tarafından paylaşılır; bu nedenle her cihaz her gün kendi payını alır. Payınızı tüketirseniz posterler ve açıklamalar yenilenene kadar duraklar — kendi oynatma listenizdeki bilgiler normal şekilde çalışmaya devam eder. Kendi TMDB API anahtarınızı veya sunucunuzu eklemek bu sınırı kaldırır: ücretsizdir ve kişisel bir anahtarın neredeyse hiç sınırı yoktur.</string>
+    <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · kurulum gerekmez</string>
+    <string name="settings_open_subtitles_access_priority">OpenStream TV’nin paylaşılan Worker’ını kullanmak için ikisini de boş bırakın. Özel bir Worker URL’si, doğrudan API anahtarına göre önceliklidir. Hesap oturumları profile özel kalır.</string>
+    <string name="settings_proxy_description">Tüm OpenStream TV trafiğini ve oynatmayı bir HTTP proxy üzerinden gönderin.</string>
+    <string name="settings_recording_timers_inexact">Bu cihaz OpenStream TV’nin tam zamanlı alarm kurmasına izin vermiyor, bu yüzden bir kayıt birkaç dakika geç başlayabilir. Kayıtlar bunu telafi etmek için erken başlar.</string>
+    <string name="settings_restore_remote_description">Aynı Wi-Fi’daki tarayıcılı herhangi bir cihazda — telefon, bilgisayar veya başka bir TV — QR kodunu tarayın (veya URL’yi açın), bu PIN’i girin, OpenStream TV yedek dosyanızı seçip gönderin. Neyin geri yükleneceğini sonra burada seçersiniz.</string>
+    <string name="settings_sources_probe_unknown">OpenStream TV bu sağlayıcının kaç kanala izin verdiğini belirleyemedi.</string>
+    <string name="settings_sources_probe_warning">Birçok sağlayıcı aynı anda kaç kanal izleyebileceğinizi hiç belirtmez; bu yüzden OpenStream TV birkaç kanal açıp hangilerinin devam ettiğine bakarak bunu kendisi bulur. Şu anda oynatılan her şey duracak ve bu işlem iki dakikaya kadar sürebilir.</string>
+    <string name="settings_surround_forced_description">Surround — Dolby/DTS\'yi gerçek bir 5.1/7.1 alıcıya gönderin. Ses kesilirse veya takılırsa OpenStream TV yine de stereoya geri döner ve size bildirir.</string>
+    <string name="setup_byo_source_description">OpenStream TV bir oynatıcıdır — kendi Xtream, M3U veya Stalker kaynağınızı ekleyin.</string>
+    <string name="setup_disclaimer">OpenStream TV yalnızca bir medya oynatıcısıdır. Hiçbir kanal, oynatma listesi veya içerik içermez. Yasal olarak erişebildiğiniz kendi Xtream, M3U veya Stalker kaynaklarınızı eklemek sizin sorumluluğunuzdadır.</string>
+    <string name="setup_line_app_icon">OpenStream TV’nin TV’nin ana ekranında nasıl göründüğü</string>
+    <string name="setup_line_app_icon_mobile">OpenStream TV’nin ana ekranınızda nasıl göründüğü</string>
+    <string name="setup_set_up_owntv">OpenStream TV\'yi kurun</string>
+    <string name="setup_sync_device_description">Diğer OpenStream TV cihazınızdaki her şeyi Wi-Fi üzerinden kopyalayın</string>
+    <string name="setup_welcome_title">OpenStream TV’ye hoş geldiniz</string>
+    <string name="sports_alerts_footnote">OpenStream TV kapalıyken uyarılar genellikle bir dakika içinde gelir. Telefon uzun süre ekranı kapalı ve hareketsiz kaldıysa Android bunları yaklaşık 15 dakikaya kadar geciktirebilir. Canlı skor kartı geciktirilmez.</string>
+    <string name="sports_alerts_when_closed">OpenStream TV kapalıyken uyarılar</string>
+    <string name="sports_no_playlist_body">Skorlar, puan durumları ve uyarılar onsuz da çalışır. Oynatma listesiyle OpenStream TV bu maçı gösteren her kanalı bulur.</string>
+    <string name="sports_sport_buttons_description">Sporlarım: yalnızca seçtiklerin. Tüm sporlar: OpenStream TV’nin bildiği her lig, yüklemesi daha uzun sürer.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> hazır (sizde v<xliff:g id="current">%2$s</xliff:g> yüklü).</string>
+</resources>

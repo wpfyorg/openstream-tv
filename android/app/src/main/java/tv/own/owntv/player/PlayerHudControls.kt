@@ -5,7 +5,6 @@ import tv.own.owntv.ui.theme.hudAccent
 import tv.own.owntv.ui.theme.hudShade
 import tv.own.owntv.ui.theme.hudInk
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -56,10 +54,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.tv.material3.Text
@@ -94,16 +95,36 @@ internal fun mmss(sec: Int): String = tv.own.owntv.ui.components.formatTimestamp
 internal fun hudFocus(ring: Color) = tv.own.owntv.ui.theme.StageAccent(hudAccent, hudOnAccent, ring)
 
 @Composable
-internal fun CircleButton(icon: OwnTVIcon, size: Int, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
+internal fun CircleButton(
+    icon: OwnTVIcon,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    contentDescription: String? = null,
+    onClick: () -> Unit,
+) {
     // Focus fills the button with the accent and rings it in a white hairline. The glyph takes
     // onAccentOnVideo rather than a fixed dark, so a deep custom accent still gets a readable icon —
     // that role is already derived from the seed's luminance, which is the check this needs.
     StageSurface(
         onClick = onClick,
-        radius = (size / 2f).dp,
-        modifier = modifier.size(size.dp),
+        radius = size / 2,
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                },
+            ),
         focusStyle = StageFocus.FILLED,
-        idle = Modifier.background(if (primary) hudInk.copy(alpha = 0.95f) else hudInk.copy(alpha = 0.10f), CircleShape),
+        // The Final Player's floating chrome is Liquid Glass; the primary play core stays accent.
+        idle = if (primary) {
+            Modifier.background(hudInk.copy(alpha = 0.95f), CircleShape)
+        } else {
+            Modifier.playerGlass(size / 2, PlayerGlassKind.CONTROL)
+        },
         accent = hudFocus(ring = hudInk),
         contentAlignment = Alignment.Center,
     ) { focused ->
@@ -115,42 +136,9 @@ internal fun CircleButton(icon: OwnTVIcon, size: Int, modifier: Modifier = Modif
                 else -> hudInk
             },
             filled = true,
-            modifier = Modifier.size((size * 0.42f).dp),
+            modifier = Modifier.size(size * 0.46f),
         )
     }
-}
-
-/** The transport buttons live in one frosted capsule instead of floating loose over the video. */
-@Composable
-internal fun TransportCapsule(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(44.dp))
-            .background(hudShade(0.55f))
-            .border(1.dp, hudInk.copy(alpha = 0.10f), RoundedCornerShape(44.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .focusGroup(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
-}
-
-/**
- * The dock: one container holding band A (the instrument) over band B (the tools). Same fill and rim
- * as [TransportCapsule] at the dock's own 22 dp radius, so the two read as one material.
- */
-@Composable
-internal fun Dock(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    // No clip: the fill and rim already take the shape, and a clip cut off the seek bar's time bubble,
-    // which floats above band A — outside the dock.
-    Column(
-        modifier
-            .background(hudShade(0.55f), RoundedCornerShape(22.dp))
-            .border(1.dp, hudInk.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        content = content,
-    )
 }
 
 /** An end cap of band A: the elapsed or remaining time, in a fixed column so the bar never shifts. */

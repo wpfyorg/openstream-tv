@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.own.owntv.core.content.AdultCategoryClassifier
+import tv.own.owntv.core.categorylock.visibleOnceRead
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.database.dao.CategoryDao
@@ -153,6 +154,7 @@ class HomeViewModel(
     private val libraryLoading: LibraryLoading,
     private val providerSessions: ProviderSessionManager,
     private val providerProjection: ProviderProjection,
+    private val liveGuide: tv.own.owntv.core.live.LiveEpgReader,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -214,6 +216,9 @@ class HomeViewModel(
                 .drop(1)
                 .distinctUntilChanged()
                 .collect { reloadRequests.emit(null) }
+        }
+        viewModelScope.launch {
+            settings.defaultSourceId.distinctUntilChanged().drop(1).collect { reloadRequests.emit(null) }
         }
     }
 
@@ -444,16 +449,27 @@ class HomeViewModel(
      * stays here is what only a television does with it: the caches keyed to the previous pass, and the
      * hero carousel's position.
      */
+    /** One local guide read for the spotlight even when the Recent shelf is hidden. */
+    internal suspend fun spotlightProgramme(channel: ChannelEntity, now: Long): HomeSpotlightProgramme {
+        val profile = currentProfileId() ?: return HomeSpotlightProgramme(null, null)
+        val custom = customize.visibleOnceRead(profile, MediaType.LIVE).first() ?: SectionCustomizations()
+        val offset = settings.epgOffsetMinutes.first()
+        val guide = liveGuide.nowNextAt(channel, now, custom, offset)
+        return HomeSpotlightProgramme(guide?.now, guide?.next)
+    }
+
     private suspend fun loadHomeData(profileId: Long) {
         val previous = _uiState.value
         val activeProvider = providerSessions.state.value.activeProvider
         val data = feed.load(profileId)
+        val sourceSwitchPending = settings.defaultSourceId.first() ==
+            tv.own.owntv.providers.sync.SOURCE_SWITCH_PENDING_ID
         // Core's feed reads every active source id, including a signed-out provider's retained rows.
         // Keep the retained rows (re-login restores favourites/history) but never surface them here.
         val sourceUrls = withContext(Dispatchers.IO) {
             sourceDao.getAllOnce().associate { it.id to it.url }
         }
-        fun channelVisible(channel: ChannelEntity): Boolean = isProviderChannelVisible(
+        fun channelVisible(channel: ChannelEntity): Boolean = !sourceSwitchPending && isProviderChannelVisible(
             streamUrl = channel.streamUrl,
             sourceUrl = sourceUrls[channel.sourceId],
             activeProvider = activeProvider,

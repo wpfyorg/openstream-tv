@@ -17,6 +17,10 @@ provider headers scoped to their intended network requests. JioTV, JioTV+, Fastw
 IPTV-org have native live playback adapters. Airtel Xstream, Tata Play and PlayboxTV currently
 have sign-in and catalogue support; their native stream resolution is pending.
 
+**Fastway transport:** Fastway's provider API uses plain HTTP. Initial sign-in and automatic
+playback re-authentication send the Fastway password without TLS on that connection. Use it only
+on a network you trust. The Android license request to PallyCon uses HTTPS.
+
 ## Provenance
 
 The app layer is imported from OwnTV, a GPLv3 Android TV IPTV client, at commit
@@ -88,6 +92,20 @@ unmodified). The rest of this repository keeps its own root license.
   tests with the pinned wrapper instead of packaging the Rust server, and asserts a
   launchable native APK under the new package id (package/label, both launcher categories,
   arm64-v8a + armeabi-v7a native engine, no bundled Rust executable).
+
+## JioTV channel availability
+
+The account-plan evidence reader and its current scope are documented in
+[docs/jiotv-channel-availability.md](docs/jiotv-channel-availability.md).
+
+## Stremio-compatible add-ons
+
+**Settings › Content & metadata › Add-ons** installs user-supplied Stremio-compatible HTTP add-ons
+and browses their catalogs, metadata and direct HTTP(S) stream choices in the native Media3 player.
+The library is encrypted in app-private storage; API and media requests carry no provider session,
+cookies or authorization headers. See [docs/add-ons.md](docs/add-ons.md) for the supported protocol
+shape, limits and the choices that are shown but not played (torrents, YouTube, external links,
+Usenet and header-gated streams).
 
 ## Building
 

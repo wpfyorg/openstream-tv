@@ -77,6 +77,8 @@ fun StageSearchField(
     onActivate: (() -> Unit)? = null,
     /** Typing started (true) or ended (false) — so a host can leave ◀/▶ to the text cursor meanwhile. */
     onEditingChange: (Boolean) -> Unit = {},
+    /** Opt-in handoff from the field or editor to the page's results, also used by IME Search. */
+    onNavigateDown: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pillFocused by interaction.collectIsFocusedAsState()
@@ -90,6 +92,12 @@ fun StageSearchField(
     val imeWatcher = LocalTvImeWatcher.current
     val imeMetrics = LocalTvImeMetrics.current
     val focus = stageAccent.focus
+    fun finishEditing() {
+        if (!editing) return
+        editing = false
+        keyboard?.hide()
+        runCatching { pillFocus.requestFocus() }
+    }
     LaunchedEffect(editing) {
         onEditingChange(editing)
         if (editing) {
@@ -114,6 +122,18 @@ fun StageSearchField(
             .background(StageColors.ControlFill, RoundedCornerShape(radius))
             .then(if (pillFocused || editing) Modifier.drawBehind { drawOuterRing(focus, 2.mpx.toPx(), radius.toPx()) } else Modifier)
             .focusRequester(pillFocus)
+            .onPreviewKeyEvent { event ->
+                val navigate = onNavigateDown
+                if (event.key != Key.DirectionDown || navigate == null) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyUp) {
+                        finishEditing()
+                        navigate()
+                    }
+                    true
+                }
+            }
             .clickable(interaction, null) { if (onActivate != null) onActivate() else editing = true },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -138,11 +158,7 @@ fun StageSearchField(
                         .onFocusChanged { if (editing && !it.isFocused) editing = false }
                         .onPreviewKeyEvent {
                             if (it.key == Key.Back) {
-                                if (it.type == KeyEventType.KeyUp) {
-                                    editing = false
-                                    keyboard?.hide()
-                                    runCatching { pillFocus.requestFocus() }
-                                }
+                                if (it.type == KeyEventType.KeyUp) finishEditing()
                                 true
                             } else {
                                 false
@@ -153,9 +169,8 @@ fun StageSearchField(
                     cursorBrush = SolidColor(stageAccent.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = {
-                        editing = false
-                        keyboard?.hide()
-                        runCatching { pillFocus.requestFocus() }
+                        finishEditing()
+                        onNavigateDown?.invoke()
                     }),
                 )
             }

@@ -12,6 +12,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderLoginFailure
+import tv.own.owntv.providers.ProviderLoginResult
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.catalog.CatalogHttp
 import tv.own.owntv.providers.playback.NativePlayback
@@ -55,14 +57,29 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * makes.
  *
  * The access token has no refresh endpoint separate from a full username/password login, so
- * [refresh] keeps the default and the session is preserved. Nothing here logs, and
+ * [refresh] reuses the original device slot and the fixed provider HTTP login endpoint. Nothing here logs, and
  * [NativePlayback] never renders the manifest URL, headers or license token.
  */
 internal class FastwayPlaybackSource(
     private val http: CatalogHttp,
+    private val login: FastwayAdapter,
 ) : ProviderPlaybackSource {
 
     override val provider: ProviderId = ProviderId.FASTWAY
+
+    override suspend fun refresh(session: ProviderSession): ProviderSession? =
+        when (val result = login.relogin(session)) {
+            is ProviderLoginResult.Authenticated -> session.copy(
+                credentials = result.session.credentials,
+                issuedAtEpochMillis = result.session.issuedAtEpochMillis,
+                expiresAtEpochMillis = null,
+            )
+            is ProviderLoginResult.Failed -> when (result.reason) {
+                ProviderLoginFailure.INVALID_CREDENTIALS, ProviderLoginFailure.SESSION_REJECTED -> null
+                else -> throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+            }
+            is ProviderLoginResult.Continue -> throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
 
     override suspend fun resolve(session: ProviderSession, channelId: String): NativePlayback {
         require(session.provider == provider) { "Fastway playback needs a Fastway session" }
@@ -80,7 +97,7 @@ internal class FastwayPlaybackSource(
             throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
         if (providerChannelId !in subscribedIds(auth)) {
-            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+            throw PlaybackResolutionException(PlaybackFailure.CHANNEL_DENIED)
         }
         val genres = fetchGenres(auth)
         // The catalogue keys rows by id, so the last eligible duplicate is the one it exposes.
@@ -98,6 +115,8 @@ internal class FastwayPlaybackSource(
             protocol = PlaybackProtocol.DASH,
             headers = MEDIA_HEADERS,
             drm = drm,
+            // A CDN denial is not a rejected account token: re-resolve before considering login.
+            renewMediaUrlOnDenial = true,
         )
     }
 

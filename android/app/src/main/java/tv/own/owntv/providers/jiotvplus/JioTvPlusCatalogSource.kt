@@ -29,10 +29,14 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
  *
  * Channels keep the Rust server's `ex_<contentId>` canonical id and sort order (channel number,
  * then content id). [ProviderChannel.guideId] is the bare upstream content id the EPG endpoint
- * expects. Guide reads batch at most [JIO_TV_PLUS_GUIDE_BATCH] ids and request one day offset per
- * batch. A batch whose valid programmes cover the requested IST day is kept as-is; a midnight
- * programme that overlaps the requested day counts as coverage, so it is never mistaken for a stale
- * reply. Only a batch with valid programmes and no requested-day overlap is refetched once at the
+ * expects. Only rows the Rust server actually exposes are returned: a test feed row and a
+ * deep-link row are dropped, exactly as `catalogue_channels`/`contains_catalogue_channel` do,
+ * because this provider's live route cannot play them.
+ *
+ * Guide reads batch at most [JIO_TV_PLUS_GUIDE_BATCH] ids and request one day offset per batch. A
+ * batch whose valid programmes cover the requested IST day is kept as-is; a midnight programme
+ * that overlaps the requested day counts as coverage, so it is never mistaken for a stale reply.
+ * Only a batch with valid programmes and no requested-day overlap is refetched once at the
  * lag-corrected offset, and that replacement is accepted only if it too overlaps the requested day.
  */
 internal class JioTvPlusCatalogSource(
@@ -51,6 +55,7 @@ internal class JioTvPlusCatalogSource(
         val rows = parseJioTvPlusChannelRows(http.read(channelsRequest()))
             ?: throw IOException(MALFORMED_RESPONSE)
         return rows.asSequence()
+            .filter(::jioTvPlusCatalogueVisible)
             .filter { subscriptions == null || jioTvPlusAllowed(it.subProvider, subscriptions) }
             .map { it.channel }
             .toList()
@@ -271,13 +276,29 @@ private fun todayInJioTvPlusZone(nowMillis: Long): LocalDate =
     Instant.ofEpochMilli(nowMillis).atZone(JIO_TV_PLUS_ZONE).toLocalDate()
 
 /**
- * A parsed livechannels row: the normalized channel plus the subscription key the entitlement
- * filter needs. [subProvider] is empty when the upstream row has none.
+ * A parsed livechannels row: the normalized channel plus the two upstream fields the exposure and
+ * entitlement filters need. [subProvider] is empty when the upstream row has none, and
+ * [playbackType] is empty when the row carries no `playbackType`.
  */
 internal data class JioTvPlusChannelRow(
     val channel: ProviderChannel,
     val subProvider: String,
-)
+    val playbackType: String = "",
+) {
+    /** Mirrors `LiveChannel::is_test_channel`: the name marks a test feed, not a viewable channel. */
+    val isTestChannel: Boolean get() = channel.name.contains("test", ignoreCase = true)
+}
+
+/**
+ * Mirrors the Rust catalogue's exposure filter (`catalogue_channels`, `contains_catalogue_channel`
+ * and `mirrors` in `src/extras_state.rs`): a row whose name marks a test feed and a row that only
+ * deep-links to another app are never exposed, because this provider's live route cannot play
+ * them. Everything else stays, including a row with no `playbackType` at all.
+ */
+internal fun jioTvPlusCatalogueVisible(row: JioTvPlusChannelRow): Boolean =
+    !row.isTestChannel && row.playbackType != PLAYBACK_TYPE_DEEPLINK
+
+private const val PLAYBACK_TYPE_DEEPLINK = "deeplink"
 
 /**
  * Parses the livechannels body into normalized rows, or null when the body is not the expected
@@ -306,6 +327,7 @@ internal fun parseJioTvPlusChannelRows(body: String): List<JioTvPlusChannelRow>?
                 number = item.intOrNull("channelNumber")?.takeIf { it != 0 },
             ),
             subProvider = item.stringOrNull("subProvider").orEmpty(),
+            playbackType = item.stringOrNull("playbackType").orEmpty(),
         )
     }
     // Mirrors Rust's channel_number then content_id sort. An unnumbered channel has number 0 there,

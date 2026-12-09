@@ -161,6 +161,8 @@ internal fun failureMessage(failure: LoginFailure): String = when (failure) {
         ProviderLoginFailure.OTP_REJECTED -> stringResource(R.string.ost_providers_error_otp)
         ProviderLoginFailure.OTP_EXPIRED -> stringResource(R.string.ost_providers_error_otp_expired)
         ProviderLoginFailure.ACCOUNT_NOT_FOUND -> stringResource(R.string.ost_providers_error_account)
+        ProviderLoginFailure.VERIFIED_SIGN_IN_UNAVAILABLE -> stringResource(R.string.ost_providers_error_verified_unavailable)
+        ProviderLoginFailure.VERIFIED_SIGN_IN_INCOMPLETE -> stringResource(R.string.ost_providers_error_verified_incomplete)
         ProviderLoginFailure.SESSION_REJECTED -> stringResource(R.string.ost_providers_error_session)
         ProviderLoginFailure.NETWORK -> stringResource(R.string.ost_providers_error_network)
         ProviderLoginFailure.PROVIDER_UNAVAILABLE -> stringResource(R.string.ost_providers_error_provider)

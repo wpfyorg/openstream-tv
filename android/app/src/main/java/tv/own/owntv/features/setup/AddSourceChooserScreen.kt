@@ -14,12 +14,14 @@ import tv.own.owntv.features.settings.StageSettingRow
 import tv.own.owntv.ui.components.OwnTVIcon
 
 /**
- * Playlists › Add a source: **From your phone** (fill the form on another device over the LAN)
- * or **Type it here** (Xtream / M3U / Stalker with the remote), each explained in the panel.
+ * Playlists › Add a source: native providers, Stremio-compatible add-ons, or manual playlists.
  */
 @Composable
 fun AddSourceChooserScreen(
     onProviders: () -> Unit,
+    onAddons: () -> Unit,
+    onManualPlaylist: () -> Unit,
+    onTypeFromPairedPhone: (() -> Unit)? = onManualPlaylist,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -39,8 +41,6 @@ fun AddSourceChooserScreen(
         rowsFocus = rowsFocus,
         settingsRoot = false,
     ) {
-        // The only source this build can add is a native provider session. The upstream M3U,
-        // Xtream and Stalker forms and the LAN "from your phone" listener stay unreachable.
         val providers = stringResource(R.string.ost_providers_title)
         StageSettingRow(
             icon = OwnTVIcon.LIVE_TV,
@@ -50,5 +50,36 @@ fun AddSourceChooserScreen(
             onClick = onProviders,
             help = SettingHelp(providers, stringResource(R.string.ost_providers_subtitle), hints = hints),
         )
+        val addons = stringResource(R.string.ost_addons_title)
+        val addonsHelp = stringResource(R.string.ost_addons_summary)
+        StageSettingRow(
+            icon = OwnTVIcon.LIST_GRID,
+            title = addons,
+            desc = addonsHelp,
+            value = SettingValue.Opens(null),
+            onClick = onAddons,
+            help = SettingHelp(addons, addonsHelp, hints = hints),
+        )
+        val playlistsTitle = stringResource(R.string.ost_add_playlist_title)
+        val playlistsHelp = stringResource(R.string.ost_add_playlist_local_import_note)
+        StageSettingRow(
+            icon = OwnTVIcon.PLAYLIST,
+            title = playlistsTitle,
+            desc = playlistsHelp,
+            value = SettingValue.Opens(null),
+            onClick = onManualPlaylist,
+            help = SettingHelp(playlistsTitle, playlistsHelp, hints = hints),
+        )
+        if (onTypeFromPairedPhone != null) {
+            val phoneTitle = stringResource(R.string.ost_type_from_paired_phone)
+            StageSettingRow(
+                icon = OwnTVIcon.PHONE,
+                title = phoneTitle,
+                desc = stringResource(R.string.ost_type_from_paired_phone_note),
+                value = SettingValue.Opens(null),
+                onClick = onTypeFromPairedPhone,
+                help = SettingHelp(phoneTitle, stringResource(R.string.ost_type_from_paired_phone_note), hints = hints),
+            )
+        }
     }
 }

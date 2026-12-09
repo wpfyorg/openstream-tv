@@ -139,6 +139,31 @@ class PlayboxTvAdapterTest {
     }
 
     @Test
+    fun `only a 200 send envelope starts a challenge`() = runBlocking {
+        // `Client::send_otp` reports success only for `statusCode == 200`, so a missing status, an
+        // unexpected 2xx or a redirect-shaped envelope must not open an OTP screen the provider
+        // never challenged. None of them is a verdict on the number the viewer typed.
+        for (body in listOf(
+            "{}",
+            """{"statusCode":0}""",
+            """{"statusCode":201,"message":"created"}""",
+            """{"statusCode":302,"message":"moved"}""",
+            """{"statusCode":null}""",
+        )) {
+            val http = ScriptedHttp { response(200, body) }
+            assertEquals(
+                body,
+                ProviderLoginResult.Failed(ProviderLoginFailure.PROVIDER_UNAVAILABLE),
+                adapter(http).requestOtp("9876543210"),
+            )
+            assertEquals(1, http.requests.size)
+        }
+
+        val accepted = ScriptedHttp { response(200, """{"statusCode":200,"message":"OTP sent"}""") }
+        assertTrue(adapter(accepted).requestOtp("9876543210") is ProviderLoginResult.Continue)
+    }
+
+    @Test
     fun `send HTTP and envelope refusals use send specific status mapping`() = runBlocking {
         val plainBadRequest = ScriptedHttp { response(400, "not-json") }
         assertEquals(

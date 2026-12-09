@@ -58,7 +58,7 @@ fun BrandMark(icon: AppIcon, size: Dp, modifier: Modifier = Modifier, onIconBack
         }
     } else {
         Image(
-            painterResource(if (onDarkGround()) R.drawable.openstream_mark_inverse else R.drawable.openstream_mark_ink),
+            painterResource(if (onDarkGround()) R.drawable.openstream_mark_vector_inverse else R.drawable.openstream_mark_vector_ink),
             contentDescription = name,
             modifier = modifier.size(size),
         )
@@ -92,8 +92,8 @@ private const val LockupWidthFactor = 3.98f
 private fun onDarkGround(): Boolean = !LocalStagePalette.current.isLight
 
 private fun AppIcon.markOnGround(): Int = when (this) {
-    AppIcon.PETROL, AppIcon.COBALT, AppIcon.BOARD, AppIcon.PIXEL, AppIcon.TOMATO -> R.drawable.openstream_mark_inverse
-    AppIcon.SUNFLOWER, AppIcon.EGGSHELL, AppIcon.OLIVE, AppIcon.OLIVE_CREAM -> R.drawable.openstream_mark_ink
+    AppIcon.PETROL, AppIcon.COBALT, AppIcon.BOARD, AppIcon.PIXEL, AppIcon.TOMATO -> R.drawable.openstream_mark_vector_inverse
+    AppIcon.SUNFLOWER, AppIcon.EGGSHELL, AppIcon.OLIVE, AppIcon.OLIVE_CREAM -> R.drawable.openstream_mark_vector_ink
 }
 
 /** The launcher backgrounds OwnTV already uses for this colour variant, unchanged. */

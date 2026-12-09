@@ -169,8 +169,15 @@ internal class VzyCatalogSource(
         } catch (_: Exception) {
             throw unavailable(operation)
         }
-        // Kaltura reports application failures with HTTP 200 and an exception object.
-        if (root.optString("objectType") == "KalturaAPIException" ||
+        // Kaltura reports application failures with HTTP 200 and an exception object: at the root
+        // (`objectType`/`code`) or as `result.error`, which is the shape `Client::post_ks` in
+        // `src/vzy.rs` treats as a failed call (and re-authenticates for). A denied session must be
+        // a FAILED read, never a successful-but-empty catalogue: the shared sync deletes the
+        // channels that an empty answer omits.
+        val applicationError = root.optJSONObject("error") != null ||
+            root.optJSONObject("result")?.optJSONObject("error") != null
+        if (applicationError ||
+            root.optString("objectType") == "KalturaAPIException" ||
             (root.opt("code") != null && root.optJSONObject("result") == null)
         ) {
             throw unavailable(operation)

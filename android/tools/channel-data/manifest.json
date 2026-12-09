@@ -1,0 +1,55 @@
+{
+  "schema": 2,
+  "release": 3,
+  "reviewedOn": "2026-12-08",
+  "generatedBy": "android/tools/channel-data/generate_addon_channel_data.py",
+  "scope": {
+    "country": "IN",
+    "reviewedEntriesPreserved": 14
+  },
+  "source": {
+    "name": "iptv-org/database",
+    "revision": "1834875e6a94259909e902d8167a670797b13352",
+    "license": "Unlicense",
+    "licenseUrl": "https://github.com/iptv-org/database/blob/1834875e6a94259909e902d8167a670797b13352/LICENSE",
+    "channels": {
+      "file": "channels.csv",
+      "sha256": "687b6c0db97598d5b715b22043b77d7e29beb63a105103e6d563a9f920cd5b89"
+    },
+    "feeds": {
+      "file": "feeds.csv",
+      "sha256": "fdd2d6fc08b75074304700a5a0fa7abcebe726818c1c38f051da4f8fc3226434"
+    }
+  },
+  "output": {
+    "path": "android/app/src/main/assets/openstream/addon-channel-data.json",
+    "sha256": "83c8d630e6485cb8e0171c592b986e278980533307c78adccde86d54de77a1c0",
+    "bytes": 269266
+  },
+  "counts": {
+    "feeds": 1769,
+    "generatedFeeds": 1755,
+    "reviewedFeeds": 14,
+    "aliases": 3607,
+    "withIso639_3Languages": 1761,
+    "withCanonicalCategories": 1693
+  },
+  "rejectedPublicRows": {
+    "closed": 100,
+    "replaced": 7,
+    "nsfw": 0,
+    "event": 0,
+    "noFeeds": 0
+  },
+  "policy": {
+    "guideIdsInferred": false,
+    "languagesInferredFromScriptCountryOrTitle": false,
+    "ambiguousAliasesPublished": false,
+    "crossEditionCollisionsDropped": true,
+    "logoBinariesMirrored": false
+  },
+  "reviewedBase": {
+    "entries": 14,
+    "sha256": "e20f6d18c61e7a232f32a8bef31a31dfec9585c6bd286547bbacf463eda985d3"
+  }
+}

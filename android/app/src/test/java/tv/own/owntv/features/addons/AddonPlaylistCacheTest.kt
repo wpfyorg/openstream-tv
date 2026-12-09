@@ -1,0 +1,135 @@
+package tv.own.owntv.features.addons
+
+import java.io.File
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import tv.own.owntv.providers.AesGcmSessionCipher
+import tv.own.owntv.providers.SessionKeyLookup
+import tv.own.owntv.providers.SessionKeyProvider
+
+class AddonPlaylistCacheTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private val cipher = AesGcmSessionCipher(object : SessionKeyProvider {
+        override fun lookupKey(): SessionKeyLookup = SessionKeyLookup.Usable(key)
+        override fun keyForEncryption(): SecretKey = key
+    })
+
+    private val entry = AddonEntry(
+        url = "https://addon.example/u/synthetic/manifest.json",
+        manifest = AddonJson.parseManifest(checkNotNull(javaClass.getResource("/addons/manifest-tv.json")).readText()),
+        addedAtEpochMillis = 12,
+    )
+    private val row = AddonChannelProvenance(entry.manifest.id, "tv", "live", "other", "cnc:" + "a".repeat(3_660))
+    private val status = AddonCombinedStatus(1, 0, 0, 0, 0, 0, 0, 1, 1)
+    private val group = AddonChannelGroup("Synthetic channel", AddonChannelKind.TV, AddonChannelMatch.UNIQUE, row, listOf(row))
+    private val snapshot = AddonPlaylistSnapshot(7, 1234, addonPlaylistBindings(listOf(entry)), AddonCombinedCollection(listOf(group), status))
+
+    @Test fun `encrypted snapshot round trips without writing opaque IDs or install URLs in plaintext`() {
+        val directory = temporary.newFolder()
+        assertTrue(AddonPlaylistCache(directory, cipher).write(snapshot))
+        val bytes = File(directory, "7.bin").readBytes().toString(Charsets.ISO_8859_1)
+        assertFalse(bytes.contains("cnc:"))
+        assertFalse(bytes.contains("synthetic/manifest"))
+        assertFalse(bytes.contains("Synthetic channel"))
+        val read = checkNotNull(AddonPlaylistCache(directory, cipher).read(7))
+        assertEquals(snapshot.updatedAtMs, read.updatedAtMs)
+        assertEquals(listOf(group), read.collection.groups)
+        assertEquals(status, read.collection.status)
+        assertTrue(read.appliesTo(listOf(entry)))
+    }
+
+    @Test fun `repeat source selections decode once but reject tampered and missing cache files`() {
+        val directory = temporary.newFolder()
+        var decodes = 0
+        val cache = AddonPlaylistCache(directory, cipher) { bytes ->
+            decodes++
+            AddonPlaylistCacheCodec.decode(bytes)
+        }
+        assertTrue(cache.write(snapshot))
+        repeat(3) { assertEquals(snapshot.updatedAtMs, cache.read(7)?.updatedAtMs) }
+        assertEquals(1, decodes)
+        val next = snapshot.copy(updatedAtMs = snapshot.updatedAtMs + 1)
+        assertTrue(cache.write(next))
+        assertEquals(next.updatedAtMs, cache.read(7)?.updatedAtMs)
+        assertEquals(2, decodes)
+        val file = File(directory, "7.bin")
+        file.writeBytes(file.readBytes().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() })
+        assertNull(cache.read(7))
+        assertTrue(file.delete())
+        assertNull(cache.read(7))
+        assertEquals(2, decodes)
+    }
+
+    @Test fun `a cached locator cannot silently move to a replaced or removed install`() {
+        assertFalse(snapshot.appliesTo(emptyList()))
+        assertFalse(snapshot.appliesTo(listOf(entry.copy(url = "https://addon.example/u/replaced/manifest.json"))))
+        assertFalse(snapshot.appliesTo(listOf(entry.copy(addedAtEpochMillis = 13))))
+        assertFalse(snapshot.appliesTo(listOf(entry.copy(manifest = entry.manifest.copy(version = "2.1.0")))))
+    }
+
+    @Test fun `moved or tampered ciphertext never produces a different profile playlist`() {
+        val directory = temporary.newFolder()
+        val cache = AddonPlaylistCache(directory, cipher)
+        assertTrue(cache.write(snapshot))
+        val original = File(directory, "7.bin")
+        original.copyTo(File(directory, "8.bin"))
+        assertNull(cache.read(8))
+        val tampered = original.readBytes()
+        tampered[tampered.lastIndex] = (tampered.last().toInt() xor 1).toByte()
+        original.writeBytes(tampered)
+        assertNull(cache.read(7))
+    }
+
+    @Test fun `native Live TV projection keeps stable non Room ids and never projects a stream URL`() {
+        val first = AddonLivePlaylist.project(snapshot, listOf(entry))
+        val channel = first.channels.single()
+        assertTrue(channel.id < 0L)
+        assertEquals(0L, channel.sourceId)
+        assertEquals("", channel.streamUrl)
+        assertEquals(group.name, channel.name)
+        assertEquals("other", first.rows.getValue(channel.id).sources.single().itemType)
+        val added = row.copy(itemId = "cnc:synthetic-extra")
+        val newGroup = group.copy(name = "Added", provenance = added, members = listOf(added))
+        val next = snapshot.copy(collection = AddonCombinedCollection(listOf(newGroup, group), status))
+        val refreshed = AddonLivePlaylist.project(next, listOf(entry))
+        assertEquals(channel.id, refreshed.channels.last().id)
+    }
+
+    @Test fun `artwork URLs are not written even inside the encrypted cache but conflicts survive`() {
+        val image = "https://images.example/synthetic-private/logo.png"
+        val withArt = snapshot.copy(collection = AddonCombinedCollection(
+            listOf(group.copy(conflicted = true)), status, mapOf(row to image),
+        ))
+        val encoded = AddonPlaylistCacheCodec.encode(withArt)
+        assertFalse(encoded.toString(Charsets.ISO_8859_1).contains(image))
+        val read = AddonPlaylistCacheCodec.decode(encoded)
+        assertTrue(read.collection.groups.single().conflicted)
+        assertTrue(read.collection.artwork.isEmpty())
+    }
+
+    @Test fun `legacy multi-catalogue rows without conflict evidence stay playable but unclassified`() {
+        val multiple = group.copy(members = listOf(row, row.copy(catalogId = "other")))
+        val changed = snapshot.copy(collection = AddonCombinedCollection(listOf(multiple), status))
+        val v1 = AddonPlaylistCacheCodec.encode(changed).dropLast(8).toByteArray()
+        val old = AddonPlaylistCacheCodec.decode(v1)
+        assertTrue(old.collection.groups.single().conflicted)
+        assertEquals(multiple.members, old.collection.groups.single().members)
+    }
+
+    @Test fun `a rejected write will not replace the last good cache`() {
+        val cache = AddonPlaylistCache(temporary.newFolder(), cipher)
+        assertTrue(cache.write(snapshot))
+        val invalid = group.copy(name = "x".repeat(AddonChannelDedupeLimits.MAX_NAME + 1))
+        assertFalse(cache.write(snapshot.copy(collection = AddonCombinedCollection(listOf(invalid), status))))
+        assertEquals(listOf(group), cache.read(7)?.collection?.groups)
+    }
+}

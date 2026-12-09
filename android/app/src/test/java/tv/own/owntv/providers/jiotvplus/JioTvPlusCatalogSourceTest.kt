@@ -3,13 +3,21 @@ package tv.own.owntv.providers.jiotvplus
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.providers.ProviderCredentials
+import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.catalog.CatalogHttp
 import tv.own.owntv.providers.catalog.ProviderChannel
 import tv.own.owntv.providers.catalog.ProviderProgramme
@@ -21,6 +29,41 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
 class JioTvPlusCatalogSourceTest {
 
     private val source = JioTvPlusCatalogSource(CatalogHttp(OkHttpClient()))
+
+    /** Answers the two catalogue reads from a fixed map, keyed by their upstream path. */
+    private class FakeCatalogue(private val replies: Map<String, String>) : Interceptor {
+        val requested: MutableList<String> = mutableListOf()
+
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val path = request.url.encodedPath
+            requested += path
+            val body = replies[path] ?: "{}"
+            return Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("synthetic")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+    }
+
+    private fun signedInSession(): ProviderSession = ProviderSession(
+        provider = ProviderId.JIOTV_PLUS,
+        credentials = ProviderCredentials.of(
+            mapOf(
+                "number" to "0000000000",
+                "ssoToken" to "synthetic-sso",
+                "subscriberId" to "synthetic-sub",
+                "userId" to "synthetic-user",
+                "authToken" to "synthetic-access",
+                "refreshToken" to "synthetic-refresh",
+            ),
+        ),
+        issuedAtEpochMillis = 1_700_000_000_000L,
+        expiresAtEpochMillis = 1_800_000_000_000L,
+    )
 
     private fun programme(
         channelId: String,
@@ -373,6 +416,121 @@ class JioTvPlusCatalogSourceTest {
         assertEquals("", row?.subProvider)
         assertNull(row?.channel?.number)
         assertEquals("News", row?.channel?.category)
+    }
+
+    @Test
+    fun `test feeds and deep links are parsed but never exposed as channels`() {
+        val rows = parseJioTvPlusChannelRows(
+            JSONObject()
+                .put(
+                    "data",
+                    JSONObject()
+                        .put(
+                            "1",
+                            JSONObject()
+                                .put("name", "Movies HD")
+                                .put("channelNumber", 1)
+                                .put("playbackType", "playback"),
+                        )
+                        .put(
+                            "2",
+                            JSONObject()
+                                .put("name", "Test Feed 1")
+                                .put("channelNumber", 2)
+                                .put("playbackType", "playback"),
+                        )
+                        .put(
+                            "3",
+                            JSONObject()
+                                .put("name", "Partner App")
+                                .put("channelNumber", 3)
+                                .put("playbackType", "deeplink"),
+                        )
+                        .put(
+                            "4",
+                            JSONObject()
+                                .put("name", "No Type")
+                                .put("channelNumber", 4),
+                        ),
+                )
+                .toString(),
+        )
+
+        assertEquals(listOf("playback", "playback", "deeplink", ""), rows?.map { it.playbackType })
+        assertEquals(listOf(true, false, false, true), rows?.map(::jioTvPlusCatalogueVisible))
+        assertEquals(listOf(false, true, false, false), rows?.map { it.isTestChannel })
+    }
+
+    @Test
+    fun `channels exposes only the playable visible rows of the signed-in account`() = runBlocking {
+        val upstream = FakeCatalogue(
+            mapOf(
+                "/user/v2/subscription" to JSONObject()
+                    .put("code", 200)
+                    .put(
+                        "data",
+                        JSONObject().put(
+                            "subscriptions",
+                            JSONObject().put("SonyLIV-Premium", false).put("JioCinema", true),
+                        ),
+                    )
+                    .toString(),
+                "/metadata/v2/livechannels" to JSONObject()
+                    .put(
+                        "data",
+                        JSONObject()
+                            .put(
+                                "1",
+                                JSONObject()
+                                    .put("name", "Movies HD")
+                                    .put("channelNumber", 1)
+                                    .put("playbackType", "playback"),
+                            )
+                            .put(
+                                "2",
+                                JSONObject()
+                                    .put("name", "Test Feed 1")
+                                    .put("channelNumber", 2)
+                                    .put("playbackType", "playback"),
+                            )
+                            .put(
+                                "3",
+                                JSONObject()
+                                    .put("name", "Partner App")
+                                    .put("channelNumber", 3)
+                                    .put("playbackType", "deeplink"),
+                            )
+                            .put(
+                                "4",
+                                JSONObject()
+                                    .put("name", "Premium Sports")
+                                    .put("channelNumber", 4)
+                                    .put("playbackType", "playback")
+                                    .put("subProvider", "SonyLIV"),
+                            )
+                            .put(
+                                "5",
+                                JSONObject()
+                                    .put("name", "Cinema")
+                                    .put("channelNumber", 5)
+                                    .put("playbackType", "playback")
+                                    .put("subProvider", "JioCinema"),
+                            ),
+                    )
+                    .toString(),
+            ),
+        )
+        val filtered = JioTvPlusCatalogSource(
+            CatalogHttp(OkHttpClient.Builder().addInterceptor(upstream).build()),
+        )
+
+        val channels = filtered.channels(signedInSession())
+
+        assertEquals(listOf("ex_1", "ex_5"), channels.map { it.id })
+        assertEquals(
+            listOf("/user/v2/subscription", "/metadata/v2/livechannels"),
+            upstream.requested,
+        )
     }
 
     @Test

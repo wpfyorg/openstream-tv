@@ -112,6 +112,7 @@ class JioTvPlaybackSourceTest {
         )
 
         val playback = source.resolve(session(), " 154 ")
+        assertEquals(ProviderId.JIOTV, playback.diagnosticProvider)
 
         assertEquals(PlaybackProtocol.HLS, playback.protocol)
         assertEquals("https://cdn.invalid/auto.m3u8?foo=bar", playback.manifestUrl.toString())
@@ -144,6 +145,19 @@ class JioTvPlaybackSourceTest {
         assertTrue(recorded.body.contains("stream_type=Seek"))
         assertTrue(recorded.body.contains("begin=20231114T221320"))
         assertTrue(recorded.body.contains("srno=20231114"))
+    }
+
+    @Test
+    fun `an adaptive HLS entry in the second map wins over a fixed low rendition`() = runBlocking {
+        provider.reply(200, """{"code":200,"bitrates":{"low":"https://cdn.invalid/360.m3u8"},"m3u8":{"auto":"https://cdn.invalid/master.m3u8"}}""")
+        val playback = source.resolve(session(), "154")
+        assertEquals("https://cdn.invalid/master.m3u8", playback.manifestUrl.toString())
+    }
+
+    @Test
+    fun `an HLS path returned under mpd result is not a DASH offer`() = runBlocking {
+        provider.reply(200, """{"code":200,"mpd":{"result":"https://cdn.invalid/live.m3u8?name=old.mpd"}}""")
+        assertEquals(PlaybackProtocol.HLS, source.resolve(session(), "154").protocol)
     }
 
     @Test
@@ -274,11 +288,12 @@ class JioTvPlaybackSourceTest {
     }
 
     @Test
-    fun `dash with a provider license becomes widevine with separate license headers`() = runBlocking {
+    fun `licensed DASH wins over HLS and uses separate license headers`() = runBlocking {
         provider.reply(
             200,
             """
             {"code":200,"isDRM":true,
+             "bitrates":{"auto":"https://hls.invalid/live.m3u8"},
              "mpd":{"auto":"https://cdn.invalid/live.mpd?token=manifest",
                     "key":"https://license.invalid/widevine?content=154"}}
             """.trimIndent(),
@@ -289,6 +304,7 @@ class JioTvPlaybackSourceTest {
         assertEquals(PlaybackProtocol.DASH, playback.protocol)
         assertEquals("https://cdn.invalid/live.mpd?token=manifest",
             playback.manifestUrl.toString())
+        assertTrue(playback.renewMediaUrlOnDenial)
         val drm = requireNotNull(playback.drm) { "expected DRM" }
         assertEquals(PlaybackDrmScheme.WIDEVINE, drm.scheme)
         assertEquals("https://license.invalid/widevine?content=154", drm.licenseUrl.toString())
@@ -320,6 +336,14 @@ class JioTvPlaybackSourceTest {
 
         provider.reply(503, """{"message":"synthetic"}""")
         assertEquals(PlaybackFailure.UNAVAILABLE, resolveFailure())
+    }
+
+    @Test
+    fun `channel refusals do not trigger session renewal for either form of 403`() {
+        provider.reply(403, "{}")
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, resolveFailure())
+        provider.reply(200, """{"code":403}""")
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, resolveFailure())
     }
 
     @Test
@@ -359,6 +383,55 @@ class JioTvPlaybackSourceTest {
         assertEquals("phone", recorded.request.header("devicetype"))
         assertTrue(recorded.body.contains("\"deviceId\":\"device-secret\""))
         assertTrue(recorded.body.contains("\"refreshToken\":\"refresh-secret\""))
+    }
+
+    @Test
+    fun `SSO-only renewal does not spend the still valid access credential`() = runBlocking {
+        provider.reply(200, """{"ssoToken":"sso-rotated"}""")
+        val dueSso = JIO_CREDENTIALS + ("lastSSOTokenRefreshTime" to ((now / 1000L) - 23L * 60L * 60L).toString())
+
+        val refreshed = source.refreshDue(session(dueSso), now)
+
+        assertEquals("sso-rotated", refreshed?.credentials?.value("ssoToken"))
+        assertEquals((now / 1000L).toString(), refreshed?.credentials?.value("lastSSOTokenRefreshTime"))
+        assertEquals(session().credentials.value("accessToken"), refreshed?.credentials?.value("accessToken"))
+        val recorded = provider.requests.single()
+        assertEquals("tv.media.jio.com", recorded.request.url.host)
+        assertEquals("/apis/v2.0/loginotp/refresh", recorded.request.url.encodedPath)
+        assertEquals("6", recorded.request.url.queryParameter("langId"))
+        assertEquals("sso-secret", recorded.request.header("ssoToken"))
+        assertEquals("unique-secret", recorded.request.header("uniqueid"))
+        assertEquals("device-secret", recorded.request.header("deviceid"))
+        assertTrue(recorded.request.method == "GET")
+    }
+
+    @Test
+    fun `when access and SSO are both due the first rotation is committed before attempting another`() = runBlocking {
+        val both = session(JIO_CREDENTIALS + ("lastSSOTokenRefreshTime" to "1")).copy(expiresAtEpochMillis = now)
+        provider.reply(200, """{"authToken":"${jwt(1_800_000_000)}"}""")
+        val first = checkNotNull(source.refreshDue(both, now))
+        assertEquals(1, provider.requests.size)
+        assertEquals(both.credentials.value("ssoToken"), first.credentials.value("ssoToken"))
+        provider.reply(403, "refused")
+        val deniedSso = runCatching { source.refreshDue(first, now) }.exceptionOrNull()
+        assertEquals(PlaybackFailure.UNAVAILABLE, (deniedSso as? PlaybackResolutionException)?.reason)
+        assertEquals(2, provider.requests.size)
+    }
+
+    @Test
+    fun `a transient refresh failure remains retryable and is not a sign-in verdict`() = runBlocking {
+        provider.reply(503, "synthetic temporary outage")
+
+        val failure = try {
+            source.refresh(session())
+            fail("expected retryable refresh failure")
+            null
+        } catch (error: PlaybackResolutionException) {
+            error
+        }
+
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure?.reason)
+        assertEquals(1, provider.requests.size)
     }
 
     @Test
@@ -434,6 +507,7 @@ class JioTvPlaybackSourceTest {
             "uniqueId" to "unique-secret",
             "deviceId" to "device-secret",
             "lastTokenRefreshTime" to "1699999999",
+            "lastSSOTokenRefreshTime" to "1699999999",
         )
     }
 }

@@ -44,13 +44,34 @@ fun stackBlur(bitmap: Bitmap, radius: Int = 18): Bitmap {
     val r = radius.coerceIn(1, 60)
     val w = bitmap.width
     val h = bitmap.height
-    if (w < 3 || h < 3 || r < 1) return bitmap
+    if (w < 3 || h < 3) return bitmap
 
     val src = IntArray(w * h)
     bitmap.getPixels(src, 0, w, 0, 0, w, h)
+    bitmap.setPixels(blurArgbPixels(src, w, h, r), 0, w, 0, 0, w, h)
+    return bitmap
+}
+
+/**
+ * The pixel-only core of [stackBlur], for callers that are not a `android.graphics.Bitmap`.
+ *
+ * Same three horizontal+vertical box passes, same `0xFF` output alpha, same arithmetic — factored out
+ * so the blur can run, and be measured, on any `IntArray`: the player's Liquid Glass diffusion plate
+ * is generated and blurred from raw pixels, and an offline JVM test renders that plate at several
+ * Blur Strengths and measures its edges. A `Bitmap` cannot hold those pixels in a unit test.
+ *
+ * [radius] 0 (or less) is a deliberate no-op: a crisp, unblurred plate is a legitimate result, and
+ * callers must be able to ask for it. Mutates and returns [pixels].
+ */
+fun blurArgbPixels(pixels: IntArray, width: Int, height: Int, radius: Int): IntArray {
+    val r = radius
+    val w = width
+    val h = height
+    if (w < 3 || h < 3 || r < 1 || pixels.size < w * h) return pixels
+
     val tmp = IntArray(w * h)
-    var a = src
-    var b = tmp
+    val a = pixels
+    val b = tmp
 
     val denom = r + r + 1
 
@@ -116,6 +137,7 @@ fun stackBlur(bitmap: Bitmap, radius: Int = 18): Bitmap {
         }
     }
 
-    bitmap.setPixels(a, 0, w, 0, 0, w, h)
-    return bitmap
+    // The horizontal pass writes into `tmp` and the vertical one straight back into `pixels`, so the
+    // finished blur is already in the caller's array.
+    return pixels
 }

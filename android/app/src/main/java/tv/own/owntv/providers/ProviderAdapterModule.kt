@@ -22,22 +22,24 @@ import tv.own.owntv.providers.playbox.PlayboxTvAdapter
  * here — the manager and its binding never change, and no placeholder is registered for a provider
  * whose implementation has not arrived.
  *
- * Every adapter that performs provider I/O shares the app's [okhttp3.OkHttpClient];
- * [installationIds] supplies the separate, app-owned device identities JioTV, JioTV+, Airtel and VZY
- * need, so these adapters reuse identity across launches. Tata Play and Fastway device details stay
- * inside their adapters. iptv-org is accountless, so its adapter performs no network call at all.
+ * Every adapter that performs provider I/O shares the app's [okhttp3.OkHttpClient] and the one
+ * app-owned [ProviderInstallationIds] singleton registered by `providerSessionModule`, so a login
+ * transferred by [ProviderLoginTransferService] presents the same JioTV, JioTV+, Airtel and VZY
+ * installation identity as the adapter that later refreshes it. Tata Play and Fastway device
+ * details stay inside their adapters. iptv-org is accountless, so its adapter performs no network
+ * call at all.
  */
-fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = module {
+fun providerAdapterModule(): Module = module {
     single<ProviderAdapter>(named(ProviderId.JIOTV)) {
         JioTvAdapter(
             client = get(),
-            deviceId = installationIds.jioTvDeviceId(),
+            deviceId = get<ProviderInstallationIds>().jioTvDeviceId(),
         )
     }
     single<ProviderAdapter>(named(ProviderId.JIOTV_PLUS)) {
         JioTvPlusAdapter(
             client = get(),
-            device = JioTvPlusDevice(androidId = installationIds.jioTvPlusAndroidId()),
+            device = JioTvPlusDevice(androidId = get<ProviderInstallationIds>().jioTvPlusAndroidId()),
         )
     }
     single<ProviderAdapter>(named(ProviderId.TATA_PLAY)) {
@@ -47,14 +49,14 @@ fun providerAdapterModule(installationIds: ProviderInstallationIds): Module = mo
         AirtelXstreamAdapter(
             okHttpClient = get(),
             device = AirtelDeviceIdentity.fromBuild(
-                udid = installationIds.airtelDeviceId(),
+                udid = get<ProviderInstallationIds>().airtelDeviceId(),
             ),
         )
     }
     single<ProviderAdapter>(named(ProviderId.FASTWAY)) { FastwayAdapter(client = get()) }
     single<ProviderAdapter>(named(ProviderId.PLAYBOX_TV)) { PlayboxTvAdapter(client = get()) }
     single<ProviderAdapter>(named(ProviderId.VZY)) {
-        VzyAdapter(client = get(), deviceId = installationIds.vzyDeviceId())
+        VzyAdapter(client = get(), deviceId = get<ProviderInstallationIds>().vzyDeviceId())
     }
     // Built-in public catalogue: no account, profile, token or device identity is needed.
     single<ProviderAdapter>(named(ProviderId.IPTV_ORG)) { IptvOrgAdapter() }
