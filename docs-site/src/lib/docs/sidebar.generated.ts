@@ -43,6 +43,7 @@ export const sidebarSections: { label: string; items: { label: string; href: str
       { label: 'Connect JioTV+', href: '/docs/account-extras' },
       { label: 'Connect Fastway Live TV', href: '/docs/account-fastway' },
       { label: 'Admin Sessions and Sign Out', href: '/docs/account-sessions' },
+      { label: 'Move a Provider Login Between Installations', href: '/docs/account-provider-login-transfer' },
     ],
   },
   {

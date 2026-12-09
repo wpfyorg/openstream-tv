@@ -129,9 +129,7 @@ impl Store {
         match std::fs::read_to_string(&self.path) {
             Ok(text) if !text.trim().is_empty() => Ok((toml::from_str(&text)?, false)),
             Ok(_) => Ok((FileFormat::default(), true)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok((FileFormat::default(), true))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((FileFormat::default(), true)),
             Err(e) => Err(e.into()),
         }
     }
@@ -259,8 +257,8 @@ impl Store {
         // reported (and the caller publishes the new state).
         #[cfg(unix)]
         {
-            let dir_handle =
-                File::open(dir).map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
+            let dir_handle = File::open(dir)
+                .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
             dir_handle
                 .sync_all()
                 .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
@@ -293,6 +291,15 @@ impl Store {
         self.inner.lock().unwrap().data.get(key).cloned()
     }
 
+    /// Reads several keys under one lock, so callers that need a coherent snapshot (for example
+    /// the five JioTV token keys) cannot mix values from two logins.
+    pub fn get_many(&self, keys: &[&str]) -> Vec<Option<String>> {
+        let guard = self.inner.lock().unwrap();
+        keys.iter()
+            .map(|key| guard.data.get(*key).cloned())
+            .collect()
+    }
+
     /// Returns the stored value for `key`, or stores `value` when the key is
     /// absent (or empty) and returns it. Concurrent callers converge on one
     /// value because the read and the write happen under the same lock.
@@ -320,8 +327,100 @@ impl Store {
     pub fn set_many(&self, pairs: &[(&str, &str)]) -> Result<(), StoreError> {
         self.mutate(|current| {
             for (key, value) in pairs {
-                current.data.insert((*key).to_string(), (*value).to_string());
+                current
+                    .data
+                    .insert((*key).to_string(), (*value).to_string());
             }
+        })
+    }
+
+    /// Sets and removes keys in one atomic document write. Used for provider-session save/clear so
+    /// an exporter cannot read a half-written login.
+    pub fn set_many_and_remove(
+        &self,
+        pairs: &[(&str, &str)],
+        remove: &[&str],
+    ) -> Result<(), StoreError> {
+        self.mutate(|current| {
+            for (key, value) in pairs {
+                current
+                    .data
+                    .insert((*key).to_string(), (*value).to_string());
+            }
+            for key in remove {
+                current.data.remove(*key);
+            }
+        })
+    }
+
+    pub fn clear_many(&self, keys: &[&str]) -> Result<(), StoreError> {
+        self.mutate(|current| {
+            for key in keys {
+                current.data.remove(*key);
+            }
+        })
+    }
+
+    /// Copies a legacy key to its current name only while the legacy value is still the one the
+    /// caller read and the current key is still absent. A logout between the read and this call
+    /// removes both keys, so a stale read cannot resurrect the session.
+    pub fn migrate_legacy_key(
+        &self,
+        legacy_key: &str,
+        expected: &str,
+        current_key: &str,
+        value: &str,
+    ) -> Result<(), StoreError> {
+        self.mutate(|current| {
+            if current.data.get(legacy_key).map(String::as_str) == Some(expected)
+                && !current.data.contains_key(current_key)
+            {
+                current
+                    .data
+                    .insert(current_key.to_string(), value.to_string());
+            }
+        })
+    }
+
+    /// One atomic write that only lands while every key in `absent_keys` is still absent or empty.
+    /// This is the compare-and-swap used by provider-login import: a login or refresh that slipped
+    /// in after the caller's read makes the import a conflict instead of silently overwriting it.
+    #[allow(dead_code)]
+    pub fn set_many_if_absent(
+        &self,
+        absent_keys: &[&str],
+        pairs: &[(&str, &str)],
+    ) -> Result<ConditionalWrite, StoreError> {
+        self.set_many_if_absent_while(absent_keys, pairs, || true)
+    }
+
+    /// As [`set_many_if_absent`], but also runs `condition` under the store lock immediately before
+    /// the write. A false condition leaves the store untouched. Provider-login import uses this to
+    /// recheck expiry after waiting for the lock.
+    pub fn set_many_if_absent_while(
+        &self,
+        absent_keys: &[&str],
+        pairs: &[(&str, &str)],
+        condition: impl FnOnce() -> bool,
+    ) -> Result<ConditionalWrite, StoreError> {
+        self.mutate(|current| {
+            if absent_keys.iter().any(|key| {
+                current
+                    .data
+                    .get(*key)
+                    .is_some_and(|value| !value.is_empty())
+            }) {
+                return ConditionalWrite::Conflict;
+            }
+            if !condition() {
+                return ConditionalWrite::ConditionFailed;
+            }
+            for (key, value) in pairs {
+                current
+                    .data
+                    .insert((*key).to_string(), (*value).to_string());
+            }
+            ConditionalWrite::Written
         })
     }
 
@@ -330,6 +429,15 @@ impl Store {
             current.data.remove(key);
         })
     }
+}
+
+/// The outcome of [`Store::set_many_if_absent`]: the predecessor snapshot did not change on a
+/// conflict, and a written result is visible in the file before this returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionalWrite {
+    Written,
+    Conflict,
+    ConditionFailed,
 }
 
 /// Distinguishes temporary files written within one process (and across
@@ -478,6 +586,95 @@ mod tests {
     }
 
     #[test]
+    fn conditional_write_is_atomic_against_a_predecessor_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        let keys = ["accessToken", "ssoToken"];
+        assert_eq!(
+            store
+                .set_many_if_absent(&keys, &[("accessToken", "first"), ("ssoToken", "s")])
+                .unwrap(),
+            ConditionalWrite::Written
+        );
+        assert_eq!(store.get_opt("accessToken").as_deref(), Some("first"));
+
+        assert_eq!(
+            store
+                .set_many_if_absent(&keys, &[("accessToken", "second"), ("ssoToken", "t")])
+                .unwrap(),
+            ConditionalWrite::Conflict
+        );
+        assert_eq!(store.get_opt("accessToken").as_deref(), Some("first"));
+        assert_eq!(store.get_opt("ssoToken").as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn conditional_write_treats_empty_values_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        store.set("accessToken", "").unwrap();
+        assert_eq!(
+            store
+                .set_many_if_absent(&["accessToken"], &[("accessToken", "first")])
+                .unwrap(),
+            ConditionalWrite::Written
+        );
+        assert_eq!(store.get_opt("accessToken").as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn conditional_write_can_refuse_under_the_store_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(
+            store
+                .set_many_if_absent_while(&["accessToken"], &[("accessToken", "value")], || false)
+                .unwrap(),
+            ConditionalWrite::ConditionFailed
+        );
+        assert!(store.get_opt("accessToken").is_none());
+    }
+
+    #[test]
+    fn a_legacy_migration_does_not_resurrect_a_logged_out_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        let legacy = r#"{"ssoToken":"sso","authToken":"auth"}"#;
+        store.set("tvplus_credentials", legacy).unwrap();
+        // A caller reads the legacy record, then logout removes both keys before its migration.
+        let stale_read = store.get_opt("tvplus_credentials").unwrap();
+        store
+            .clear_many(&["extras_credentials", "tvplus_credentials"])
+            .unwrap();
+
+        store
+            .migrate_legacy_key(
+                "tvplus_credentials",
+                &stale_read,
+                "extras_credentials",
+                &stale_read,
+            )
+            .unwrap();
+
+        assert!(store.get_opt("extras_credentials").is_none());
+        assert!(store.get_opt("tvplus_credentials").is_none());
+    }
+
+    #[test]
+    fn a_legacy_migration_still_writes_while_the_record_is_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        let legacy = r#"{"ssoToken":"sso","authToken":"auth"}"#;
+        store.set("tvplus_credentials", legacy).unwrap();
+
+        store
+            .migrate_legacy_key("tvplus_credentials", legacy, "extras_credentials", legacy)
+            .unwrap();
+
+        assert_eq!(store.get_opt("extras_credentials").as_deref(), Some(legacy));
+    }
+
+    #[test]
     fn a_committed_write_is_visible_and_reports_only_durability() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().to_str().unwrap()).unwrap();
@@ -540,7 +737,10 @@ mod tests {
 
         let reopened = Store::open(&prefix).unwrap();
         for i in 0..20 {
-            assert_eq!(reopened.get_opt(&format!("first_{i}")).as_deref(), Some("a"));
+            assert_eq!(
+                reopened.get_opt(&format!("first_{i}")).as_deref(),
+                Some("a")
+            );
             assert_eq!(
                 reopened.get_opt(&format!("second_{i}")).as_deref(),
                 Some("b")

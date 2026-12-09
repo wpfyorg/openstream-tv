@@ -40,6 +40,7 @@ Browse in order, or choose the task you need. The categories and article metadat
   - [Connect JioTV+](account-extras/index.md)
   - [Connect Fastway Live TV](account-fastway/index.md)
   - [Admin Sessions and Sign Out](account-sessions/index.md)
+  - [Move a Provider Login Between Installations](account-provider-login-transfer/index.md)
 
 ## Beta Provider Reference
 

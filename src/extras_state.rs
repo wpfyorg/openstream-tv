@@ -558,17 +558,44 @@ impl ExtrasState {
             return Ok(());
         }
         let _guard = self.locks.lock("refresh").await;
-        // Re-check: another caller may have just refreshed it.
-        let cr = client
-            .credentials()
-            .ok_or_else(|| anyhow::anyhow!("extras is not connected"))?;
-        if !force && !cr.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD) {
+        // Capture under the writer lock, then release it before the provider request so a
+        // stalled refresh cannot block transfer, logout or provider selection.
+        let before = {
+            let _provider_guard = crate::provider_lock::acquire().await;
+            let current = self
+                .client()
+                .filter(|current| Arc::ptr_eq(current, &client))
+                .ok_or_else(|| anyhow::anyhow!("extras account changed before renewal"))?;
+            let before = current
+                .credentials()
+                .ok_or_else(|| anyhow::anyhow!("extras is not connected"))?;
+            if before != cr
+                || (!force && !before.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD))
+            {
+                return Ok(());
+            }
+            before
+        };
+        let refreshed = client.refresh_credentials(before.clone()).await;
+        let _provider_guard = crate::provider_lock::acquire().await;
+        if !self
+            .client()
+            .is_some_and(|current| Arc::ptr_eq(&current, &client))
+            || client.credentials().as_ref() != Some(&before)
+        {
             return Ok(());
         }
-        client.refresh().await?;
-        if let Some(cr) = client.credentials() {
-            cr.save(store)?;
+        let credentials = refreshed?;
+        match credentials.save(store) {
+            Ok(()) => {}
+            // The store rename already published the rotated token; adopt it even if the
+            // directory durability check failed.
+            Err(error) if error.committed() => {
+                tracing::warn!("extras: refreshed login was saved but not made durable: {error}");
+            }
+            Err(error) => return Err(error.into()),
         }
+        client.set_credentials(Some(credentials));
         Ok(())
     }
 
@@ -600,7 +627,11 @@ impl ExtrasState {
         if let Some(had) = self.dash.read().unwrap().get(content_id) {
             return Some(*had);
         }
-        if is_ex_id { Some(true) } else { None }
+        if is_ex_id {
+            Some(true)
+        } else {
+            None
+        }
     }
 
     /// `/live/:channelID`'s HLS path, used as the fallback redirect for a
@@ -685,13 +716,32 @@ impl ExtrasState {
             p.identifier.clone()
         };
         let before = self.credentials_marker();
+        let before_credentials = client.credentials();
         let result = client
             .verify_otp(&number, &identifier, otp, on_installed)
             .await;
         // Save even on a failed exchange: the SSO token is valid and the
-        // exchange can be retried without another OTP.
+        // exchange can be retried without another OTP. A committed-but-not-durable write still
+        // replaced the store, so keep the new credentials; a write that never landed leaves the
+        // runtime on the previous account to match what a restart will load.
         if let Some(cr) = client.credentials() {
-            let _ = cr.save(store);
+            if before_credentials.as_ref() != Some(&cr) {
+                match cr.save(store) {
+                    Ok(()) => {}
+                    Err(error) if error.committed() => {
+                        tracing::warn!(
+                            "extras: verified login was saved but not made durable: {error}"
+                        );
+                    }
+                    Err(error) => {
+                        client.set_credentials(before_credentials);
+                        self.clear_catalogue_state();
+                        return Err(anyhow::anyhow!(
+                            "the verified JioTV+ login could not be saved: {error}"
+                        ));
+                    }
+                }
+            }
         }
         match result {
             Ok(_) => {
@@ -748,13 +798,20 @@ impl ExtrasState {
         Ok((xml_channels, programmes))
     }
 
-    pub fn logout(&self, store: &crate::store::Store) -> anyhow::Result<()> {
-        crate::extras::delete_credentials(store)?;
-        if let Some(client) = self.client() {
-            client.set_credentials(None);
+    pub fn logout(&self, store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+        let result = crate::extras::delete_credentials(store);
+        // On success, or when the rename already removed the login but only durability could not
+        // be confirmed, the store no longer holds the account. Drop the runtime copy to match it.
+        if result
+            .as_ref()
+            .map_or_else(|error| error.committed(), |_| true)
+        {
+            if let Some(client) = self.client() {
+                client.set_credentials(None);
+            }
+            self.clear_catalogue_state();
         }
-        self.clear_catalogue_state();
-        Ok(())
+        result
     }
 }
 
@@ -872,6 +929,282 @@ mod tests {
             None
         );
         assert_eq!(s.commit_if_current(s.generation(), || 1), Some(1));
+    }
+
+    fn unexpired_token() -> String {
+        use base64::Engine as _;
+        let payload =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"exp":4102444800}"#);
+        format!("eyJhbGciOiJub25lIn0.{payload}.sig")
+    }
+
+    fn refreshable_credentials() -> Credentials {
+        Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "old-token".into(),
+            refresh_token: "old-refresh".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn token_refresh_rechecks_credentials_after_waiting_for_the_provider_lock() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refreshtoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "unexpected-refresh"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            token: server.uri(),
+            ..Default::default()
+        });
+        s.client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+
+        let guard = crate::provider_lock::acquire().await;
+        let task = {
+            let s = s.clone();
+            tokio::spawn(async move { s.ensure_token(false, &store).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Another writer replaces the account while this refresh waits for the provider lock.
+        let mut fresh = refreshable_credentials();
+        fresh.auth_token = unexpired_token();
+        s.client().unwrap().set_credentials(Some(fresh));
+        drop(guard);
+
+        assert!(task.await.unwrap().is_ok());
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            0,
+            "a refresh that became unnecessary must not reach the provider"
+        );
+        assert_eq!(
+            s.client().unwrap().credentials().unwrap().auth_token,
+            unexpired_token()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slow_token_refresh_does_not_hold_the_writer_lock_or_replace_a_new_login() {
+        use tokio::sync::Notify;
+
+        let entered = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let app = axum::Router::new().route(
+            "/refreshtoken",
+            axum::routing::post({
+                let entered = entered.clone();
+                let finish = finish.clone();
+                move || {
+                    let entered = entered.clone();
+                    let finish = finish.clone();
+                    async move {
+                        entered.notify_one();
+                        finish.notified().await;
+                        axum::Json(serde_json::json!({"authToken":"stale-rotation"}))
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::store::Store::open(dir.path().to_str().unwrap()).unwrap());
+        let state = Arc::new(ExtrasState::new(true, None));
+        state.init(&reqwest::Client::new(), &store);
+        state.set_endpoints_for_test(crate::extras::Endpoints {
+            token: endpoint,
+            ..Default::default()
+        });
+        state
+            .client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+        let refresh = tokio::spawn({
+            let state = state.clone();
+            let store = store.clone();
+            async move { state.ensure_token(false, &store).await.unwrap() }
+        });
+        tokio::time::timeout(Duration::from_secs(4), entered.notified())
+            .await
+            .unwrap();
+        let guard = tokio::time::timeout(Duration::from_secs(4), crate::provider_lock::acquire())
+            .await
+            .unwrap();
+        let new_login = Credentials {
+            auth_token: "new-login".into(),
+            ..refreshable_credentials()
+        };
+        new_login.save(&store).unwrap();
+        state
+            .client()
+            .unwrap()
+            .set_credentials(Some(new_login.clone()));
+        drop(guard);
+        finish.notify_one();
+        tokio::time::timeout(Duration::from_secs(4), refresh)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state.client().unwrap().credentials(),
+            Some(new_login.clone())
+        );
+        assert_eq!(Credentials::load(&store), Some(new_login));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_committed_refresh_save_keeps_the_new_credentials_in_memory() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refreshtoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "new-token",
+                "refreshToken": "new-refresh"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            token: server.uri(),
+            ..Default::default()
+        });
+        s.client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+        store.fail_dir_sync_for_test();
+
+        // A committed-but-not-durable write is still the account the store holds; rolling the
+        // client back would make memory disagree with disk and a restart.
+        s.ensure_token(false, &store).await.unwrap();
+        assert_eq!(
+            s.client().unwrap().credentials().unwrap().auth_token,
+            "new-token"
+        );
+        assert_eq!(Credentials::load(&store).unwrap().auth_token, "new-token");
+    }
+
+    #[tokio::test]
+    async fn verifying_the_same_account_persists_a_refresh_token_only_change() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/verifyotp"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ssoToken": "same-sso",
+                "sessionAttributes": {
+                    "user": {
+                        "subscriberId": "same-sub",
+                        "unique": "same-unique"
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/loginotp/exchangetoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "same-auth",
+                "refreshToken": "new-refresh",
+                "userId": "same-user",
+                "subscriberId": "same-sub"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let old = Credentials {
+            number: "9876543210".into(),
+            sso_token: "same-sso".into(),
+            subscriber_id: "same-sub".into(),
+            unique: "same-unique".into(),
+            user_id: "same-user".into(),
+            auth_token: "same-auth".into(),
+            refresh_token: "old-refresh".into(),
+        };
+        old.save(&store).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            auth: server.uri(),
+            verify_otp: "verifyotp".into(),
+            user_service: server.uri(),
+            ..Default::default()
+        });
+        s.client().unwrap().set_credentials(Some(old.clone()));
+        *s.pending.lock().unwrap() = PendingLogin {
+            number: old.number.clone(),
+            connections: Vec::new(),
+            identifier: "test-identifier".into(),
+        };
+        let marker_before = s.credentials_marker();
+
+        assert!(s
+            .verify_otp(&old.number, "1234", &store, || {})
+            .await
+            .unwrap());
+
+        // The account marker is deliberately narrower than the credential record; a new refresh
+        // token must still be persisted even though number/SSO/auth are unchanged.
+        assert_eq!(s.credentials_marker(), marker_before);
+        assert_eq!(
+            Credentials::load(&store).unwrap().refresh_token,
+            "new-refresh"
+        );
+    }
+
+    #[test]
+    fn a_committed_logout_clears_runtime_state_even_when_not_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        refreshable_credentials().save(&store).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.prime_for_test(
+            refreshable_credentials(),
+            vec![crate::extras::LiveChannel {
+                content_id: "old-account".into(),
+                name: "Old account channel".into(),
+                playback_type: "live".into(),
+                ..Default::default()
+            }],
+            None,
+        );
+        store.fail_dir_sync_for_test();
+
+        let error = s.logout(&store).unwrap_err();
+        assert!(error.committed());
+        assert!(s.client().unwrap().credentials().is_none());
+        assert!(s.catalogue_channels().is_empty());
+        assert!(Credentials::load(&store).is_none());
     }
 
     #[test]
