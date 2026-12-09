@@ -9,6 +9,7 @@ const mode = process.env.MODE || "pass";
 
 const server = http.createServer((req, res) => {
   const isImport = req.url?.includes("/api/provider-login-transfer/import");
+  const isExtrasLogout = req.method === "POST" && req.url === "/api/extras/logout";
   const upstream = http.request(
     {
       host: "127.0.0.1",
@@ -25,11 +26,13 @@ const server = http.createServer((req, res) => {
         });
         return;
       }
-      if (isImport && mode === "committed") {
+      if ((isImport || isExtrasLogout) && mode === "committed" && up.statusCode >= 200 && up.statusCode < 300) {
         up.resume();
         up.on("end", () => {
           const body = JSON.stringify({
-            message: "synthetic: provider session saved but not made durable",
+            message: isExtrasLogout
+              ? "synthetic: JioTV+ logout could not be made durable"
+              : "synthetic: provider session saved but not made durable",
             code: "not_durable",
             committed: true,
           });

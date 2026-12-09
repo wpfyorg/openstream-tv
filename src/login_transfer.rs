@@ -236,6 +236,18 @@ impl TransferSession {
                 return Err(TransferError::NonPortableSession);
             }
         }
+        if self.provider == TransferProvider::JioTvPlus
+            && self
+                .value("authToken")
+                .and_then(token_expiry_seconds)
+                .is_some_and(|expiry| {
+                    std::time::UNIX_EPOCH
+                        .checked_add(std::time::Duration::from_secs(expiry))
+                        .is_none()
+                })
+        {
+            return Err(TransferError::InvalidSession);
+        }
         Ok(())
     }
 
@@ -756,6 +768,11 @@ pub fn jiotv_plus_transfer_session(
 }
 
 fn token_expiry_epoch_millis(token: &str) -> Option<u64> {
+    let exp = token_expiry_seconds(token)?;
+    (exp <= MAX_EPOCH_SECONDS).then(|| exp * 1000)
+}
+
+fn token_expiry_seconds(token: &str) -> Option<u64> {
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return None;
@@ -775,11 +792,7 @@ fn token_expiry_epoch_millis(token: &str) -> Option<u64> {
             .ok()?,
     );
     let claims: Value = serde_json::from_slice(&decoded).ok()?;
-    let exp = claims.get("exp")?.as_u64()?;
-    if exp > MAX_EPOCH_SECONDS {
-        return None;
-    }
-    exp.checked_mul(1000)
+    claims.get("exp")?.as_u64()
 }
 
 #[cfg(test)]
@@ -847,6 +860,29 @@ mod tests {
         let file = encrypt_document(&document(), PASSPHRASE).unwrap();
         assert!(file.starts_with(MAGIC));
         assert_eq!(decrypt_document(&file, PASSPHRASE).unwrap(), document());
+    }
+
+    #[test]
+    fn transfer_rejects_a_tv_plus_access_expiry_outside_the_clock_range() {
+        use base64::Engine;
+        let mut document = document();
+        let plus = document
+            .sessions
+            .iter_mut()
+            .find(|session| session.provider == TransferProvider::JioTvPlus)
+            .unwrap();
+        let token = plus
+            .credentials
+            .iter_mut()
+            .find(|(name, _)| name == "authToken")
+            .unwrap();
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"exp":{}}}"#, u64::MAX));
+        token.1 = format!("header.{payload}.signature");
+        assert!(matches!(
+            plus.validate_complete(),
+            Err(TransferError::InvalidSession)
+        ));
     }
 
     #[test]

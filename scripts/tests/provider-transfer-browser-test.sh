@@ -5,7 +5,7 @@
 #
 # Modes:
 #   success    the server returns 2xx and the UI clears the form
-#   committed  the proxy returns the server's explicit committed-but-not-durable result
+#   committed  the proxy returns the provider import and logout durability warnings
 #   drop       the proxy lets the server commit, then drops the response (outcome unknown)
 #
 # Requires cargo-built target/debug/ost, node, python3, and Google Chrome. Override with OST_BIN,
@@ -28,6 +28,8 @@ PIDS=""
 cleanup() {
   status=$?
   for pid in $PIDS; do kill "$pid" 2>/dev/null || true; done
+  # Chrome may still be writing its disposable profile after receiving SIGTERM.
+  for pid in $PIDS; do wait "$pid" 2>/dev/null || true; done
   if [ "${KEEP:-0}" = "1" ] || [ "$status" -ne 0 ]; then
     echo "browser regression artifacts: $TMP" >&2
   else
@@ -147,14 +149,17 @@ start_ost() {
 }
 
 assert_destination() {
-  python3 - "$1" <<'PY'
+  python3 - "$1" "$2" <<'PY'
 import json
 import sys
 import tomllib
 
 data = tomllib.load(open(sys.argv[1], "rb"))["data"]
 assert data.get("accessToken") == "synthetic-browser-access"
-assert json.loads(data["extras_credentials"])["authToken"] == "synthetic-browser-plus-auth"
+if sys.argv[2] == "committed":
+    assert "extras_credentials" not in data  # The browser also performed a committed logout.
+else:
+    assert json.loads(data["extras_credentials"])["authToken"] == "synthetic-browser-plus-auth"
 assert data.get("access_key") == "browser-dest-key"
 assert data.get("deviceId") == "browser-dest-device"
 assert data.get("active_provider") == "jiotv"
@@ -193,6 +198,6 @@ for MODE in success committed drop; do
   echo "== $MODE"
   SRC_PORT=$SP DST_PORT=$PP CDP_PORT=$CP ROOT=$DST PASS=$PASS MODE=$MODE \
     node "$ROOT_DIR/scripts/tests/provider-transfer-browser-drive.mjs"
-  assert_destination "$DST/store_v4.toml"
+  assert_destination "$DST/store_v4.toml" "$MODE"
   echo "== $MODE ok"
 done

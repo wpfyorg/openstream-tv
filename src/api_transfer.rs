@@ -572,13 +572,26 @@ pub(crate) fn export_available(state: &AppState, provider: TransferProvider, now
     build_export_document(state, &BTreeSet::from([provider]), now).is_ok()
 }
 
-fn preview_body(state: &AppState, document: &TransferDocument, now: u64) -> serde_json::Value {
+fn preview_body(
+    state: &AppState,
+    document: &TransferDocument,
+    now: u64,
+) -> Result<serde_json::Value, TransferError> {
+    let groups: Vec<_> = document
+        .sessions
+        .iter()
+        .map(|session| credential_keys(session.provider))
+        .collect();
+    let occupied = state
+        .store
+        .occupied_groups_on_disk(&groups)
+        .map_err(|_| TransferError::Storage)?;
     let sessions: Vec<_> = document
         .sessions
         .iter()
-        .map(|session| {
+        .zip(occupied)
+        .map(|(session, replaces_existing)| {
             let expired = session.is_expired_at(now);
-            let replaces_existing = provider_has_saved_login(state, session.provider);
             let provider_disabled =
                 session.provider == TransferProvider::JioTvPlus && !state.extras.enabled();
             json!({
@@ -597,7 +610,7 @@ fn preview_body(state: &AppState, document: &TransferDocument, now: u64) -> serd
             })
         })
         .collect();
-    json!({
+    Ok(json!({
         "status": true,
         "sessions": sessions,
         "warnings": [
@@ -606,7 +619,7 @@ fn preview_body(state: &AppState, document: &TransferDocument, now: u64) -> serd
             "An expired entry is disabled. An existing saved login is never overwritten: sign out of it first if you intend to replace it.",
             "Importing never rewrites an explicit stored provider preference. If no preference was stored, the server's normal first-available selection applies."
         ],
-    })
+    }))
 }
 
 pub async fn preview(
@@ -654,7 +667,10 @@ pub async fn preview(
         Ok(now) => now,
         Err(error) => return transfer_error_response(error),
     };
-    json_no_store(preview_body(&state, &document, now))
+    match preview_body(&state, &document, now) {
+        Ok(body) => json_no_store(body),
+        Err(error) => transfer_error_response(error),
+    }
 }
 
 #[derive(Deserialize)]
@@ -691,8 +707,8 @@ fn apply_document_with_clock(
     let mut absent_keys: Vec<&str> = Vec::new();
     let mut applied = Vec::new();
 
-    // Validate the whole selection before writing anything. Expired entries, existing destination
-    // logins and disabled providers are refusals, not overwrites.
+    // Validate the whole selection before writing anything. Occupancy is decided by the locked
+    // on-disk write below, since another CLI process may have cleared or saved a login.
     for provider in selected {
         let session = document
             .session(*provider)
@@ -701,9 +717,6 @@ fn apply_document_with_clock(
             return Err(TransferError::ExpiredSession);
         }
         session.validate_complete()?;
-        if provider_has_saved_login(state, *provider) {
-            return Err(TransferError::ExistingSession);
-        }
         if *provider == TransferProvider::JioTvPlus && !state.extras.enabled() {
             return Err(TransferError::ProviderDisabled);
         }
@@ -740,8 +753,8 @@ fn apply_document_with_clock(
                             .unwrap_or_default()
                             .to_string(),
                     ),
-                    // Force the ordinary refresh/validation path on first use; the imported
-                    // timestamps from another installation are not trusted.
+                    // Do not copy another device's refresh clock. JWTs follow their expiry
+                    // schedule; opaque tokens use the normal fallback for an unknown clock.
                     ("lastTokenRefreshTime".to_string(), "0".to_string()),
                     ("lastSSOTokenRefreshTime".to_string(), "0".to_string()),
                 ]);
@@ -774,8 +787,8 @@ fn apply_document_with_clock(
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    // The absence check, expiry recheck and write are one store transaction: a non-transfer login
-    // or refresh that landed after the preview makes this a conflict instead of being overwritten.
+    // A login saved after preview makes this a conflict instead of being overwritten. Check
+    // expiry under the lock both before staging the document and immediately before rename.
     let mut clock_failure = None;
     let write = state
         .store
@@ -922,8 +935,13 @@ mod tests {
 
     fn test_state(extras_enabled: bool) -> Arc<AppState> {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(dir.path().to_str().unwrap()).unwrap());
+        let state = test_state_at(extras_enabled, dir.path());
         std::mem::forget(dir);
+        state
+    }
+
+    fn test_state_at(extras_enabled: bool, dir: &std::path::Path) -> Arc<AppState> {
+        let store = Arc::new(Store::open(dir.to_str().unwrap()).unwrap());
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(200))
             .build()
@@ -1036,7 +1054,7 @@ mod tests {
 
         let loaded = crate::login::load(&state.store).unwrap();
         assert_eq!(loaded.access_token, "synthetic-access");
-        // Unknown refresh timestamps force the ordinary validation/refresh path.
+        // The import never copies the source installation's refresh timestamps.
         assert_eq!(crate::login::last_refresh(&state.store, false), Some(0));
         assert_eq!(
             state
@@ -1443,7 +1461,7 @@ mod tests {
         let valid = jiotv_transfer_session(&jiotv_credentials(), now_epoch_millis()).unwrap();
         let document = TransferDocument::new(now_epoch_seconds(), vec![valid, expired]).unwrap();
 
-        let preview = preview_body(&state, &document, now_epoch_millis());
+        let preview = preview_body(&state, &document, now_epoch_millis()).unwrap();
         let sessions = preview["sessions"].as_array().unwrap();
         assert!(sessions
             .iter()
@@ -1528,7 +1546,7 @@ mod tests {
             .set("refreshToken", "existing-test-value")
             .unwrap();
         assert_eq!(
-            preview_body(&state, &document, now)["sessions"][0]["replacesExisting"],
+            preview_body(&state, &document, now).unwrap()["sessions"][0]["replacesExisting"],
             true
         );
         let result = apply_document(
@@ -1540,6 +1558,45 @@ mod tests {
         assert_eq!(
             state.store.get_opt("refreshToken").as_deref(),
             Some("existing-test-value")
+        );
+    }
+
+    #[test]
+    fn preview_and_import_follow_a_login_cleared_by_a_separate_store_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state_at(true, dir.path());
+        let now = now_epoch_millis();
+        let document = TransferDocument::new(
+            now / 1000,
+            vec![jiotv_plus_transfer_session(&extras_credentials(), now).unwrap()],
+        )
+        .unwrap();
+        let key = crate::extras::STORE_KEY_CREDENTIALS;
+        state.store.set(key, "partial-test-record").unwrap();
+        assert!(provider_has_saved_login(
+            &state,
+            TransferProvider::JioTvPlus
+        ));
+        let other = Store::open(dir.path().to_str().unwrap()).unwrap();
+        other.clear_many(&[key]).unwrap();
+        assert!(provider_has_saved_login(
+            &state,
+            TransferProvider::JioTvPlus
+        ));
+        assert_eq!(
+            preview_body(&state, &document, now).unwrap()["sessions"][0]["blocked"],
+            false
+        );
+        let selected = BTreeSet::from([TransferProvider::JioTvPlus]);
+        other.set(key, "new-test-record").unwrap();
+        assert!(matches!(
+            apply_document(&state, &document, &selected),
+            Err(TransferError::ExistingSession)
+        ));
+        other.clear_many(&[key]).unwrap();
+        assert_eq!(
+            apply_document(&state, &document, &selected).unwrap(),
+            vec![TransferProvider::JioTvPlus]
         );
     }
 
@@ -1667,7 +1724,7 @@ mod tests {
             vec![jiotv_plus_transfer_session(&extras_credentials(), now_epoch_millis()).unwrap()],
         )
         .unwrap();
-        let preview = preview_body(&state, &document, now_epoch_millis());
+        let preview = preview_body(&state, &document, now_epoch_millis()).unwrap();
         let session = &preview["sessions"].as_array().unwrap()[0];
         assert_eq!(session["providerDisabled"], true);
         assert_eq!(session["blocked"], true);
