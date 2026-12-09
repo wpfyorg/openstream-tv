@@ -673,6 +673,7 @@ mod tests {
             languages: "",
             skip_genres: "",
             sub_filter: "",
+            all_channels: false,
         };
         let m3u = crate::television::generate_m3u_playlist(
             &channels,

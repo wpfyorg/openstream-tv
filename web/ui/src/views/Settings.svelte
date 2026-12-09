@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from "svelte";
-  import { api, loadChannels } from "../lib/api.js";
+  import { api, channelView, loadChannels } from "../lib/api.js";
   import CopyField from "../lib/CopyField.svelte";
   import JioTVLogin from "../lib/JioTVLogin.svelte";
   import ExtrasLogin from "../lib/ExtrasLogin.svelte";
@@ -29,6 +29,8 @@
     if (!product || product === "tv") return "jiotv";
     return product;
   });
+
+  const viewQuery = $derived(activeProvider === "jiotv" && channelView.get() === "all" ? "?availability=all" : "");
 
   async function refresh() {
     try {
@@ -289,8 +291,8 @@
     <div class="cols">
       <section class="card">
         <h2>Playlist and guide links</h2>
-        <CopyField label="Playlist" value={iptvOrigin + status.playlistPath} />
-        <CopyField label="EPG" value={iptvOrigin + status.epgPath} />
+        <CopyField label="Playlist" value={iptvOrigin + status.playlistPath + viewQuery} />
+        <CopyField label="EPG" value={iptvOrigin + status.epgPath + viewQuery} />
         {#if !status.epg}<p class="muted small">The EPG file is off on this server (option <code>epg</code>).</p>{/if}
         <button class="btn danger" onclick={rotateKey}>Make a new key</button>
       </section>

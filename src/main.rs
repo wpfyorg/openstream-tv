@@ -8,6 +8,7 @@ mod airtel_state;
 mod airtel_state;
 mod api;
 mod autostart;
+mod availability;
 mod catchup;
 mod cli;
 mod config;
