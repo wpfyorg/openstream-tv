@@ -264,7 +264,7 @@ class ScaffoldContractTest {
         val engine = read("src/main/java/tv/own/owntv/features/playback/Media3NativePlayerEngine.kt")
         assertTrue(engine.contains("initialVolume: Int = 100"))
         val native = read("src/main/java/tv/own/owntv/features/playback/NativeTunePlayback.kt")
-        assertTrue(native.contains("Media3NativePlayerEngine(context, client, lastVolume, lastAudibleVolume)"))
+        assertTrue(native.contains("context, client, if (silent) 0 else lastVolume, lastAudibleVolume,"))
     }
 
     @Test
