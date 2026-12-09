@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -30,20 +31,13 @@ class ProviderTransferDocumentIoTest {
         val stream = StallingInputStream()
         val runner = runner(limiter, stream.readStarted)
         val request = runner.request()
-        try {
-            val outcome = runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) {
-                // The production opener registers every provider stream on the request.
-                request.attach(stream)
-                readStreamBounded(stream, 1_024)
-            }
-
+        withIoCaller(runner, stream::release, call = {
+            runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) { readAttached(stream, request, 1_024) }
+        }) { outcome ->
             assertEquals(DocumentIoOutcome.TimedOut, outcome)
             assertTrue("the provider descriptor must be closed", awaitTrue { stream.closeCalls.get() >= 1 })
             assertTrue(request.isCancelled())
             assertTrue("the permit follows the worker", awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
-        } finally {
-            stream.release()
-            runner.shutdown()
         }
     }
 
@@ -55,12 +49,9 @@ class ProviderTransferDocumentIoTest {
         val stream = StallingInputStream(closeUnblocks = false)
         val runner = runner(limiter, stream.readStarted)
         val request = runner.request()
-        try {
-            val outcome = runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) {
-                request.attach(stream)
-                readStreamBounded(stream, 1_024)
-            }
-
+        withIoCaller(runner, stream::release, call = {
+            runner.run(DocumentIoKind.READ, request, DEADLINE, GRACE) { readAttached(stream, request, 1_024) }
+        }) { outcome ->
             assertEquals(DocumentIoOutcome.TimedOut, outcome)
             assertTrue(awaitTrue { stream.closeCalls.get() >= 1 })
             // No early release: the stalled worker still owns the provider, so a second read is
@@ -72,9 +63,6 @@ class ProviderTransferDocumentIoTest {
             assertTrue(awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
             assertTrue(limiter.tryAcquire(DocumentIoKind.READ))
             limiter.release(DocumentIoKind.READ)
-        } finally {
-            stream.release()
-            runner.shutdown()
         }
     }
 
@@ -215,8 +203,7 @@ class ProviderTransferDocumentIoTest {
                         releaseClose.await()
                     }
                 }
-                val attached = request.attach(stream)
-                readAndClosePreservingTooLarge(stream, 1024) { !attached || request.isCancelled() }
+                readAttached(stream, request, 1_024)
             })
         }
         try {
@@ -329,13 +316,13 @@ class ProviderTransferDocumentIoTest {
         val sink = StallingOutputStream()
         val runner = runner(limiter, sink.writeStarted)
         val request = runner.request()
-        try {
-            val outcome = runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
+        withIoCaller(runner, sink::release, call = {
+            runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
                 request.attach(sink)
                 writeStreamBounded(sink, ByteArray(8))
                 true
             }
-
+        }) { outcome ->
             // A destination that never returns is never reported as saved.
             assertEquals(DocumentIoOutcome.TimedOut, outcome)
             assertTrue(awaitTrue { sink.closeCalls.get() >= 1 })
@@ -349,9 +336,6 @@ class ProviderTransferDocumentIoTest {
                     true
                 },
             )
-        } finally {
-            sink.release()
-            runner.shutdown()
         }
     }
 
@@ -384,27 +368,44 @@ class ProviderTransferDocumentIoTest {
         ExportWriteGate.finish()
         try {
             assertTrue(ExportWriteGate.tryStart(limiter))
-            val outcome = runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
-                request.attach(sink)
-                writeStreamBounded(sink, ByteArray(8))
-                true
-            }
-            assertEquals(DocumentIoOutcome.TimedOut, outcome)
-            assertEquals(1, limiter.live(DocumentIoKind.WRITE))
-            // Simulate foreground job completion while its real bounded worker is still stalled.
-            ExportWriteGate.finish()
-            assertTrue(ExportWriteGate.isInFlight(limiter))
-            assertFalse(ExportWriteGate.tryStart(limiter))
-        } finally {
-            sink.release()
-            try {
-                assertTrue(awaitTrue { limiter.live(DocumentIoKind.WRITE) == 0 })
-            } finally {
+            withIoCaller(runner, sink::release, call = {
+                runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
+                    request.attach(sink)
+                    writeStreamBounded(sink, ByteArray(8))
+                    true
+                }
+            }) { outcome ->
+                assertEquals(DocumentIoOutcome.TimedOut, outcome)
+                assertEquals(1, limiter.live(DocumentIoKind.WRITE))
+                // Simulate foreground job completion while its real bounded worker is still stalled.
                 ExportWriteGate.finish()
-                runner.shutdown()
+                assertTrue(ExportWriteGate.isInFlight(limiter))
+                assertFalse(ExportWriteGate.tryStart(limiter))
             }
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.WRITE) == 0 })
+        } finally {
+            ExportWriteGate.finish()
+            runner.shutdown()
         }
         assertFalse(ExportWriteGate.isInFlight(limiter))
+    }
+
+    private fun <T> withIoCaller(
+        runner: DocumentIoRunner,
+        release: () -> Unit,
+        call: () -> T,
+        verify: (T) -> Unit,
+    ) {
+        val result = FutureTask { call() }
+        val caller = thread(isDaemon = true, name = "bounded-document-test-caller") { result.run() }
+        try {
+            verify(result.get(7, TimeUnit.SECONDS))
+        } finally {
+            release()
+            runner.shutdown()
+            caller.join(3_000)
+            assertFalse("document caller must stop after fixture teardown", caller.isAlive)
+        }
     }
 
     // Hold the return from execute until the fake provider is in its blocking call. The runner's

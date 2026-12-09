@@ -49,7 +49,8 @@ class ProviderInstallationIds(
     private var jioTvPlusId: String = ""
     private var airtelId: String = ""
     private var vzyId: String = ""
-    private var durable = false
+    private var confirmedJioTv = false
+    private var confirmedJioTvPlus = false
 
     /** The 16-hex device id JioTV sends as its `androidId` / `deviceId`. */
     fun jioTvDeviceId(): String = synchronized(lock) {
@@ -67,19 +68,24 @@ class ProviderInstallationIds(
     @Throws(IOException::class)
     fun requireJioTvDeviceId(): String = synchronized(lock) {
         ensureLoadedLocked()
-        requireDurableLocked()
+        requireDurableLocked(KEY_JIO_TV)
         jioTvId
     }
 
     @Throws(IOException::class)
     fun requireJioTvPlusAndroidId(): String = synchronized(lock) {
         ensureLoadedLocked()
-        requireDurableLocked()
+        requireDurableLocked(KEY_JIO_TV_PLUS)
         jioTvPlusId
     }
 
-    private fun requireDurableLocked() {
-        if (!durable) throw IOException()
+    private fun requireDurableLocked(provider: String) {
+        val confirmed = when (provider) {
+            KEY_JIO_TV -> confirmedJioTv
+            KEY_JIO_TV_PLUS -> confirmedJioTvPlus
+            else -> false
+        }
+        if (!confirmed) throw IOException()
     }
 
     fun airtelDeviceId(): String = synchronized(lock) {
@@ -123,11 +129,14 @@ class ProviderInstallationIds(
                 storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
                     storedAirtel == null || storedVzy == null
         }
-        durable = when {
-            repair -> writeStored()
-            read is Stored.Present -> true
-            else -> false
-        }
+        val writeConfirmed = if (repair) writeStored() else false
+        // A valid value that was read unchanged remains confirmed if repairing an unrelated
+        // field failed. Values generated or changed in this process are confirmed only by a
+        // successful atomic repair write.
+        confirmedJioTv = writeConfirmed ||
+            (read is Stored.Present && storedJioTv == jioTvId)
+        confirmedJioTvPlus = writeConfirmed ||
+            (read is Stored.Present && storedJioTvPlus == jioTvPlusId)
     }
 
     private fun readStored(): Stored {
