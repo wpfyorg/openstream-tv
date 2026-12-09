@@ -1,6 +1,7 @@
 package tv.own.owntv.providers.transfer
 
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -145,6 +146,53 @@ class ProviderLoginTransferServiceTest {
         assertFalse(importedPlus.credentials.value("deviceAndroidId") == "source-plus-device")
         assertEquals("AFTKA", importedPlus.credentials.value("deviceModel"))
         assertEquals("synthetic-plus-auth", importedPlus.credentials.value("authToken"))
+    }
+
+    @Test
+    fun `a transfer with unavailable installation storage refuses the whole batch`() = runBlocking {
+        val source = manager().apply {
+            storeSession(jiotvSession(), makeActive = true)
+            storeSession(jiotvPlusSession())
+        }
+        val exported = service(source).export(setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS), passphrase)
+        val destination = manager()
+        val ids = ProviderInstallationIds(
+            File(temporaryFolder.newFolder(), "provider_installation_ids.txt"),
+            writeFile = { _, _ -> throw IOException("temporary storage failure") },
+        )
+
+        try {
+            service(destination, ids).import(
+                exported,
+                passphrase,
+                setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS),
+            )
+            fail("transfer must not use process-only installation ids")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.INSTALLATION_ID_UNAVAILABLE, error.failure)
+        }
+        assertNull(destination.session(ProviderId.JIOTV))
+        assertNull(destination.session(ProviderId.JIOTV_PLUS))
+    }
+
+    @Test
+    fun `preview checks expiry after resolving destination occupancy`() = runBlocking {
+        val source = manager().apply { storeSession(jiotvSession(), makeActive = true) }
+        val exported = service(source).export(setOf(ProviderId.JIOTV), passphrase)
+        var clockMillis = now
+        val repository = object : ProviderSessionRepository {
+            override fun read(): ProviderSessionRead {
+                clockMillis = now + 3_600_000L
+                return ProviderSessionRead.Empty
+            }
+            override fun write(snapshot: ProviderSessionSnapshot): ProviderSessionWrite =
+                ProviderSessionWrite.Written
+        }
+        val destination = ProviderSessionManager(repository, Dispatchers.Unconfined)
+        val preview = ProviderLoginTransferService(destination, installationIds()) { clockMillis }
+            .preview(exported, passphrase)
+
+        assertTrue(preview.candidates.single().expired)
     }
 
     @Test
@@ -363,7 +411,9 @@ class ProviderLoginTransferServiceTest {
         // The playback source reads the imported session exactly as the manager stored it. A
         // provider 401 is surfaced as UNAUTHORIZED; nothing in the import path turns that into a
         // working session.
+        var request: Request? = null
         val client = OkHttpClient.Builder().addInterceptor { chain ->
+            request = chain.request()
             Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_1_1)
@@ -379,6 +429,9 @@ class ProviderLoginTransferServiceTest {
         } catch (e: PlaybackResolutionException) {
             assertEquals(PlaybackFailure.UNAUTHORIZED, e.reason)
         }
+        assertEquals("https", request?.url?.scheme)
+        assertEquals("jiotvapi.media.jio.com", request?.url?.host)
+        assertEquals("/playback/apis/v1.1/geturl", request?.url?.encodedPath)
     }
 
     @Test

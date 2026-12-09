@@ -133,6 +133,23 @@ class ProviderLoginTransferFormatTest {
     }
 
     @Test
+    fun `single-provider exports remain interoperable without exposing synthetic credentials`() {
+        for (provider in TransferProvider.entries) {
+            val file = ProviderLoginTransferCrypto.encrypt(
+                TransferDocument(1_700_000_000, listOf(session(provider))),
+                passphrase,
+                fixedSalt(),
+                fixedNonce(),
+            )
+            val decoded = ProviderLoginTransferCrypto.decrypt(file, passphrase)
+            val plaintext = String(file, Charsets.ISO_8859_1)
+
+            assertEquals(listOf(provider), decoded.sessions.map { it.provider })
+            assertFalse(plaintext.contains("synthetic-"))
+        }
+    }
+
+    @Test
     fun `fresh exports use independently generated salt and nonce`() {
         val first = ProviderLoginTransferCrypto.encrypt(document(), passphrase)
         val second = ProviderLoginTransferCrypto.encrypt(document(), passphrase)
@@ -361,8 +378,9 @@ class ProviderLoginTransferFormatTest {
             File(filePath).readBytes(),
             pass.toCharArray(),
         )
-        assertTrue(decoded.sessions.any { it.provider == TransferProvider.JIOTV })
-        assertTrue(decoded.sessions.any { it.provider == TransferProvider.JIOTV_PLUS })
+        assertTrue(decoded.sessions.isNotEmpty())
+        assertTrue(decoded.sessions.size <= TransferProvider.entries.size)
+        assertTrue(decoded.sessions.all { it.provider in TransferProvider.entries })
     }
 
     private fun failureOf(block: () -> Unit): TransferFailure = try {

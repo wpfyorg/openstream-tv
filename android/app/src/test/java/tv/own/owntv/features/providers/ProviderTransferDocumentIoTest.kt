@@ -200,12 +200,16 @@ class ProviderTransferDocumentIoTest {
         val releaseClose = CountDownLatch(1)
         val result = CompletableFuture<DocumentIoOutcome<ImportRead>>()
         val started = CountDownLatch(1)
+        val reads = AtomicInteger(0)
         val caller = thread(name = "late-open-test") {
             result.complete(runner.run(DocumentIoKind.READ, request, LONG_DEADLINE, GRACE) {
                 started.countDown()
                 openedLate.await()
                 val stream = object : InputStream() {
-                    override fun read(): Int = throw AssertionError("read after cancellation")
+                    override fun read(): Int {
+                        reads.incrementAndGet()
+                        return -1
+                    }
                     override fun close() {
                         closing.countDown()
                         releaseClose.await()
@@ -224,9 +228,43 @@ class ProviderTransferDocumentIoTest {
             releaseClose.countDown()
             assertEquals(DocumentIoOutcome.Cancelled, result.get(3, TimeUnit.SECONDS))
             assertTrue(awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
+            assertEquals(0, reads.get())
         } finally {
             openedLate.countDown()
             releaseClose.countDown()
+            runner.shutdown()
+            caller.join(3_000)
+        }
+    }
+
+    @Test
+    fun `an admitted write can wait for the executor to finish its previous task`() {
+        val workers = boundedDocumentExecutor(3, daemonThreads("busy-workers-test"))
+        val closes = boundedDocumentExecutor(3, daemonThreads("busy-workers-close-test"))
+        val runner = DocumentIoRunner(workers, closes)
+        val unavailable = CountDownLatch(3)
+        val returnWorkers = CountDownLatch(1)
+        val newWrite = CompletableFuture<DocumentIoOutcome<Boolean>>()
+        val caller = thread(start = false, name = "queued-write-test") {
+            newWrite.complete(runner.run(DocumentIoKind.WRITE, runner.request(), LONG_DEADLINE, GRACE) { true })
+        }
+        try {
+            // Workers are not yet accepting tasks, although the operation permit is free.
+            repeat(3) {
+                workers.execute {
+                    unavailable.countDown()
+                    returnWorkers.await()
+                }
+            }
+            assertTrue(unavailable.await(3, TimeUnit.SECONDS))
+            caller.start()
+            assertTrue(awaitTrue { workers.queue.size == 1 })
+            assertEquals(1, runner.limiter.live(DocumentIoKind.WRITE))
+            assertFalse(runner.limiter.tryAcquire(DocumentIoKind.WRITE))
+            returnWorkers.countDown()
+            assertEquals(DocumentIoOutcome.Done(true), newWrite.get(3, TimeUnit.SECONDS))
+        } finally {
+            returnWorkers.countDown()
             runner.shutdown()
             caller.join(3_000)
         }

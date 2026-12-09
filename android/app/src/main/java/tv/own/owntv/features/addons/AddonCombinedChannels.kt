@@ -437,9 +437,13 @@ internal suspend fun collectCombinedChannels(
                 if (pages >= AddonCombinedLimits.MAX_PAGES_PER_CATALOG) return@run AddonCombinedSourceOutcome.CAPPED
                 // Advance by the raw page length the source actually returned, so TV rows hidden
                 // behind non-TV rows on a page are not skipped over on the next request.
-                val nextSkip = (skip ?: 0) + items.size
-                if (nextSkip > AddonLimits.MAX_SKIP) return@run AddonCombinedSourceOutcome.CAPPED
-                skip = nextSkip
+                skip = try {
+                    AddonUrls.nextOffset(skip ?: 0, items.size, catalog.supportsSkip)
+                        ?: return@run AddonCombinedSourceOutcome.COMPLETE
+                } catch (failure: AddonException) {
+                    if (failure.failure != AddonFailure.LIMIT) throw failure
+                    return@run AddonCombinedSourceOutcome.CAPPED
+                }
             }
             return@run AddonCombinedSourceOutcome.CAPPED
         }
