@@ -368,12 +368,25 @@ internal object AddonUrls {
             if (genre !in catalog.genres) throw AddonException(AddonFailure.NOT_SUPPORTED)
             extras["genre"] = genre
         }
-        if (catalog.supportsSearch && !search.isNullOrBlank()) extras["search"] = search.trim()
-        if (catalog.supportsSkip && (catalog.requiresSkip || (skip != null && skip > 0))) {
-            // A required skip must always be present; the first page is skip=0.
-            extras["skip"] = (skip ?: 0).coerceIn(0, AddonLimits.MAX_SKIP).toString()
+        if (catalog.supportsSearch && !search.isNullOrBlank()) extras["search"] = search
+        if (skip != null && !catalog.supportsSkip) throw AddonException(AddonFailure.NOT_SUPPORTED)
+        if (catalog.supportsSkip && (catalog.requiresSkip || skip != null)) {
+            // Required skip starts at 0; an explicit offset must fit without clamping.
+            val offset = skip ?: 0
+            if (offset !in 0..AddonLimits.MAX_SKIP) throw AddonException(AddonFailure.LIMIT)
+            extras["skip"] = offset.toString()
         }
         return extras
+    }
+
+    /** Advance by the raw upstream page length, including rows hidden by local filters. */
+    fun nextOffset(currentOffset: Int, returnedItems: Int, supportsSkip: Boolean): Int? {
+        require(currentOffset >= 0 && returnedItems >= 0)
+        if (returnedItems == 0) return null
+        if (!supportsSkip) throw AddonException(AddonFailure.NOT_SUPPORTED)
+        val next = currentOffset.toLong() + returnedItems
+        if (next > AddonLimits.MAX_SKIP) throw AddonException(AddonFailure.LIMIT)
+        return next.toInt()
     }
 
     private fun encodeSegment(value: String): String =
@@ -390,7 +403,7 @@ internal object AddonJson {
         val resources = resources(root.optJSONArray("resources"), types, idPrefixes)
         if (resources.isEmpty()) throw AddonException(AddonFailure.INVALID_MANIFEST)
         AddonManifest(
-            id = required(root, "id", 200),
+            id = requiredOpaque(root, "id", 200),
             version = required(root, "version", 64),
             name = required(root, "name", 200),
             description = optional(root, "description", AddonLimits.MAX_DESCRIPTION),
@@ -408,9 +421,11 @@ internal object AddonJson {
         requestedType: String? = null,
         maxItems: Int = AddonLimits.MAX_CATALOG_ITEMS,
     ): List<AddonMetaPreview> = guarded {
-        val root = objectOf(text)
+        val limit = maxItems.coerceAtMost(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
+        validateJsonDepth(text, maxMetas = limit)
+        val root = objectOfValidated(text)
         val array = root.optJSONArray("metas") ?: throw AddonException(AddonFailure.INVALID_DATA)
-        boundedArray(array, maxItems.coerceAtMost(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS))
+        boundedArray(array, limit)
         val items = ArrayList<AddonMetaPreview>(array.length())
         for (index in 0 until array.length()) {
             val node = array.getJSONObject(index)
@@ -467,6 +482,7 @@ internal object AddonJson {
 
     /** Encode a library snapshot. Unknown fields are dropped; the URL is stored only inside the cipher. */
     fun encodeEntries(entries: List<AddonEntry>): String {
+        if (entries.size > AddonLimits.MAX_ADDONS) throw AddonException(AddonFailure.TOO_LARGE)
         val root = JSONObject().put("version", 1)
         val array = JSONArray()
         entries.forEach { entry ->
@@ -478,10 +494,17 @@ internal object AddonJson {
             )
         }
         root.put("addons", array)
-        return root.toString()
+        return root.toString().also {
+            if (it.toByteArray(StandardCharsets.UTF_8).size > AddonLimits.MAX_STORED_ENTRIES_BYTES) {
+                throw AddonException(AddonFailure.TOO_LARGE)
+            }
+        }
     }
 
     fun decodeEntries(text: String): List<AddonEntry> = guarded {
+        if (text.toByteArray(StandardCharsets.UTF_8).size > AddonLimits.MAX_STORED_ENTRIES_BYTES) {
+            throw AddonException(AddonFailure.TOO_LARGE)
+        }
         val root = objectOf(text)
         if (root.optInt("version", -1) != 1) throw AddonException(AddonFailure.INVALID_DATA)
         val array = root.optJSONArray("addons") ?: throw AddonException(AddonFailure.INVALID_DATA)
@@ -581,15 +604,16 @@ internal object AddonJson {
                     )
                 }
             }
+            val id = requiredOpaque(catalog, "id", 500)
             catalogs += AddonCatalog(
                 type = required(catalog, "type", 64),
-                id = required(catalog, "id", 500),
-                name = optional(catalog, "name", 200) ?: required(catalog, "id", 500).take(200),
+                id = id,
+                name = optional(catalog, "name", 200) ?: id.trim().take(200),
                 extras = extras,
             )
         }
         return AddonManifest(
-            id = required(node, "id", 200),
+            id = requiredOpaque(node, "id", 200),
             version = required(node, "version", 64),
             name = required(node, "name", 200),
             description = optional(node, "description", AddonLimits.MAX_DESCRIPTION),
@@ -659,11 +683,11 @@ internal object AddonJson {
                     )
                 }
             }
-            val id = required(node, "id", 500)
+            val id = requiredOpaque(node, "id", 500)
             catalogs += AddonCatalog(
                 type = required(node, "type", 64),
                 id = id,
-                name = optional(node, "name", 200) ?: id.take(200),
+                name = optional(node, "name", 200) ?: id.trim().take(200),
                 extras = extras,
             )
         }
@@ -758,29 +782,71 @@ internal object AddonJson {
     }
 
     /** Validate the same strict JSON grammar before delegating bounded depth to JSONObject. */
-    private fun validateJsonDepth(text: String) {
-        JsonReader(StringReader(text)).use { reader ->
-            reader.strictness = Strictness.STRICT
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) throw AddonException(AddonFailure.INVALID_DATA)
-            var depth = 0
-            while (true) {
-                when (reader.peek()) {
-                    JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY -> {
-                        if (++depth > AddonLimits.MAX_JSON_DEPTH) throw AddonException(AddonFailure.TOO_LARGE)
-                        if (reader.peek() == JsonToken.BEGIN_OBJECT) reader.beginObject() else reader.beginArray()
-                    }
-                    JsonToken.END_OBJECT -> { reader.endObject(); depth-- }
-                    JsonToken.END_ARRAY -> { reader.endArray(); depth-- }
-                    JsonToken.NAME -> reader.nextName()
-                    JsonToken.STRING, JsonToken.NUMBER, JsonToken.BOOLEAN, JsonToken.NULL -> reader.skipValue()
-                    JsonToken.END_DOCUMENT -> return
+    private fun objectOfValidated(text: String): JSONObject = try {
+        JSONObject(text)
+    } catch (_: JSONException) {
+        throw AddonException(AddonFailure.INVALID_DATA)
+    }
+
+    internal fun validateJsonDepth(text: String, maxMetas: Int? = null) {
+        try {
+            JsonReader(StringReader(text)).use { reader ->
+                reader.strictness = Strictness.STRICT
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) throw AddonException(AddonFailure.INVALID_DATA)
+                reader.beginObject()
+                var seenMetas = false
+                while (reader.hasNext()) {
+                    val name = reader.nextName()
+                    val catalogItems = maxMetas != null && name == "metas"
+                    if (catalogItems && seenMetas) throw AddonException(AddonFailure.INVALID_DATA)
+                    if (catalogItems) seenMetas = true
+                    validateJsonValue(reader, depth = 2, arrayLimit = maxMetas.takeIf { catalogItems })
                 }
+                reader.endObject()
+                if (reader.peek() != JsonToken.END_DOCUMENT) throw AddonException(AddonFailure.INVALID_DATA)
             }
+        } catch (_: IOException) {
+            throw AddonException(AddonFailure.INVALID_DATA)
+        }
+    }
+
+    private fun validateJsonValue(reader: JsonReader, depth: Int, arrayLimit: Int? = null) {
+        when (reader.peek()) {
+            JsonToken.BEGIN_OBJECT -> {
+                if (depth > AddonLimits.MAX_JSON_DEPTH) throw AddonException(AddonFailure.TOO_LARGE)
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    reader.nextName()
+                    validateJsonValue(reader, depth + 1)
+                }
+                reader.endObject()
+            }
+            JsonToken.BEGIN_ARRAY -> {
+                if (depth > AddonLimits.MAX_JSON_DEPTH) throw AddonException(AddonFailure.TOO_LARGE)
+                var remaining = arrayLimit ?: Int.MAX_VALUE
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (remaining-- == 0) throw AddonException(AddonFailure.TOO_LARGE)
+                    validateJsonValue(reader, depth + 1)
+                }
+                reader.endArray()
+            }
+            // Strictness applies to string contents when they are consumed, not skipped.
+            JsonToken.STRING -> reader.nextString()
+            JsonToken.NUMBER, JsonToken.BOOLEAN, JsonToken.NULL -> reader.skipValue()
+            else -> throw AddonException(AddonFailure.INVALID_DATA)
         }
     }
 
     private fun required(node: JSONObject, key: String, maxLength: Int): String =
         optional(node, key, maxLength) ?: throw AddonException(AddonFailure.INVALID_DATA)
+
+    /** Opaque protocol identifiers retain exact whitespace; only their emptiness is normalized. */
+    private fun requiredOpaque(node: JSONObject, key: String, maxLength: Int): String {
+        val value = optionalRaw(node, key, maxLength) ?: throw AddonException(AddonFailure.INVALID_DATA)
+        if (value.isBlank()) throw AddonException(AddonFailure.INVALID_DATA)
+        return value
+    }
 
     /**
      * An item id: the protocol ceiling, or the larger documented Bridge id-family ceiling when
@@ -792,7 +858,8 @@ internal object AddonJson {
         optionalContentId(node, "id") ?: throw AddonException(AddonFailure.INVALID_DATA)
 
     private fun optionalContentId(node: JSONObject, key: String): String? {
-        val id = optional(node, key, AddonLimits.MAX_CONTENT_ID_BRIDGE) ?: return null
+        val id = optionalRaw(node, key, AddonLimits.MAX_CONTENT_ID_BRIDGE) ?: return null
+        if (id.isBlank()) return null
         if (id.length > AddonLimits.MAX_CONTENT_ID && !bridgeIdSyntax(id)) {
             throw AddonException(AddonFailure.INVALID_DATA)
         }
@@ -839,7 +906,7 @@ internal object AddonJson {
         val values = ArrayList<String>(count)
         for (index in 0 until count) {
             val value = array.opt(index) as? String ?: continue
-            value.trim().takeIf { it.isNotEmpty() && it.length <= 120 }?.let(values::add)
+            value.takeIf { it.isNotBlank() && it.length <= 120 }?.let(values::add)
         }
         return values
     }

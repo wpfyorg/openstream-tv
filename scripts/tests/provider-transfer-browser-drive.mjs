@@ -200,7 +200,25 @@ if (mode === "navigated") {
   }
   console.log("destination-navigated-warning-retained");
 }
-if (mode === "success") {
+if (mode === "retry") {
+  const selectablePreview = "[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Confirm import' && !b.disabled)";
+  const noStaleBanner = "!(document.body.innerText.includes('The server refused the import') || document.body.innerText.includes('Synthetic import refusal.'))";
+  await waitText("Synthetic import refusal.");
+  await clickText("Preview import");
+  await waitFor(selectablePreview);
+  if (!(await evaluate(noStaleBanner))) throw new Error("a fresh preview showed an old refusal");
+  await clickText("Confirm import");
+  await waitText("Synthetic import refusal.");
+  await setFile(exported);
+  await waitFor("document.body.innerText.includes('Selected:') && !document.body.innerText.includes('Confirm import')");
+  if (!(await evaluate(noStaleBanner))) throw new Error("a new file showed an old refusal");
+  await fillPlaceholder("PIN or passphrase for this file", passphrase);
+  await clickText("Preview import");
+  await waitFor(selectablePreview);
+  await clickText("Confirm import");
+  console.log("destination-old-import-warning-cleared");
+}
+if (mode === "success" || mode === "retry") {
   await waitText("Provider login imported");
   console.log("destination-success-message");
 } else if (mode === "committed" || mode === "navigated") {

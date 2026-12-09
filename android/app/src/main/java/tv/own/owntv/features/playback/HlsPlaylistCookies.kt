@@ -29,7 +29,7 @@ internal class HlsPlaylistCookies(
         verifiedLogicalUris.clear()
     }
 
-    /** Install as an application interceptor: one retry is allowed only when the reply sent a new cookie. */
+    /** A direct denial can retry once with a new cookie or the original signed request. */
     fun captureAndRetry(): Interceptor = Interceptor { chain ->
         val original = chain.request()
         if (original.method != "GET" || !matchesRoute(original.url)) return@Interceptor chain.proceed(original)
@@ -38,13 +38,24 @@ internal class HlsPlaylistCookies(
         val attempt = cached?.let { withReplacement(original, it) } ?: original
         val response = chain.proceed(attempt)
         val received = observe(identity, attempt.url, response)
-        if ((response.code != 401 && response.code != 403) || received == null || !active()) {
-            return@Interceptor response
-        }
+        if ((response.code != 401 && response.code != 403) || !active()) return@Interceptor response
 
+        if (received != null) {
+            // A newly issued usable cookie can replace the rejected one, but is still scoped
+            // to this exact playlist identity and the single bounded retry.
+            response.close()
+            val retry = withReplacement(original, received)
+            return@Interceptor chain.proceed(retry).also { observe(identity, retry.url, it) }
+        }
+        if (cached == null || directPlaylistExchange(attempt.url, response) == null ||
+            original.url.queryParameterNames.none { it in COOKIE_PARAMETERS }
+        ) return@Interceptor response
+
+        // The cached replacement was rejected and no usable successor arrived. Retry the
+        // exact signed request once, byte-for-byte in URL/header identity; never strip or
+        // replay it to another route/origin.
         response.close()
-        val retry = withReplacement(original, received)
-        chain.proceed(retry).also { observe(identity, retry.url, it) }
+        chain.proceed(original).also { observe(identity, original.url, it) }
     }
 
     /** Install last, after the ordinary media-header policy, so redirects cannot carry a replacement. */
@@ -91,11 +102,14 @@ internal class HlsPlaylistCookies(
         return logicalHttpUrlFor(requested, wire)?.let { android.net.Uri.parse(it.toString()) }
     }
 
+    private fun directPlaylistExchange(attempted: HttpUrl, response: Response): Response? =
+        response.networkResponse?.takeIf {
+            response.priorResponse == null && it.request.url == attempted && matchesRoute(attempted)
+        }
+
     private fun observe(identity: HttpUrl, attempted: HttpUrl, response: Response): Cookie? {
-        val wire = response.networkResponse ?: return null // not an HTTP cache hit
-        if (response.priorResponse != null || wire.request.url != attempted ||
-            !matchesRoute(attempted) || (response.code !in 200..299 && response.code != 401 && response.code != 403)
-        ) return null
+        val wire = directPlaylistExchange(attempted, response) ?: return null
+        if (response.code !in 200..299 && response.code != 401 && response.code != 403) return null
         val denied = response.code == 401 || response.code == 403
         val cookie = Cookie.parseAll(attempted, wire.headers).singleOrNull { it.name == NAME && it.matches(attempted) }
         if (cookie == null) {

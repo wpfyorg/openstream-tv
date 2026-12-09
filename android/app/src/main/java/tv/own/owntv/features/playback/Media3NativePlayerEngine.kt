@@ -391,11 +391,11 @@ internal class Media3NativePlayerEngine(
                             if (next != null && rollingDash === rolling) {
                                 if (rolling.update(next)) {
                                     NativePlaybackLog.marker(NativePlaybackMarker.DASH_MEDIA_UPDATED)
-                                } else {
-                                    // An incompatible renewal cannot be silently ignored: stop at
-                                    // the existing tune boundary, without widening DRM authority.
-                                    onEvent(NativePlayerEvent.Failed(NativePlaybackErrorReason.HTTP, null))
                                 }
+                                // A renewal response that cannot safely update this MPD in place
+                                // is ignored. Keep the current healthy DASH presentation and its
+                                // original DRM authority; a later attributed denial may use the
+                                // controller's bounded recovery path.
                             }
                         }
                     }

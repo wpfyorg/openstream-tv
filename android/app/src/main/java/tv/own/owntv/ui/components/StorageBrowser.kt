@@ -79,11 +79,14 @@ internal fun isWithinStorageRoots(file: File, roots: List<File>): Boolean {
 }
 
 /**
- * Stops traversal at the deepest supplied root. A symlink or `..` alias is compared canonically, so
- * a caller-supplied app-only root cannot be escaped by its filesystem spelling; at the root the
- * browser returns to the roots chooser. Subdirectories keep their normal parent traversal.
+ * Explicit roots use canonical containment. The unrestricted picker follows the lexical parent
+ * of an alias instead, so leaving a symlink takes the viewer back to the directory they entered it from.
  */
-internal fun storageBackTarget(current: File, roots: List<File>): StorageBackTarget {
+internal fun storageBackTarget(current: File, roots: List<File>, restricted: Boolean = true): StorageBackTarget {
+    if (!restricted) {
+        if (current in roots) return StorageBackTarget.Roots
+        return current.parentFile?.let { StorageBackTarget.Parent(it) } ?: StorageBackTarget.Roots
+    }
     val currentPath = canonicalPath(current)
     val root = roots
         .map { canonicalPath(it) }
@@ -170,20 +173,21 @@ private fun StorageBrowserContent(
     val context = LocalContext.current
     val roots = remember(rootsOverride) { rootsOverride ?: StorageAccess.storageRoots(context) }
     val rootFiles = remember(roots) { roots.map { it.file } }
+    val restricted = rootsOverride != null
     var current by remember { mutableStateOf<File?>(null) } // null = the roots list
     var hasAccess by remember { mutableStateOf(StorageAccess.hasStorageAccess(context)) }
     var refresh by remember { mutableIntStateOf(0) }
     val firstFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    DisposableEffect(rootFiles) {
+    DisposableEffect(rootFiles, restricted) {
         onDispose { actions.begin() }
     }
 
     fun runIfInScope(file: File, action: () -> Unit) {
         val generation = actions.begin()
         val from = current
-        if (rootsOverride == null) {
+        if (!restricted) {
             action()
         } else {
             scope.launch {
@@ -195,13 +199,14 @@ private fun StorageBrowserContent(
 
     fun goBack(dir: File) {
         val generation = actions.begin()
+        if (!restricted) {
+            current = (storageBackTarget(dir, rootFiles, restricted = false) as? StorageBackTarget.Parent)?.directory
+            return
+        }
         scope.launch {
             val target = withContext(Dispatchers.IO) { storageBackTarget(dir, rootFiles) }
             if (!actions.isCurrent(generation) || current != dir) return@launch
-            current = when (target) {
-                StorageBackTarget.Roots -> null
-                is StorageBackTarget.Parent -> target.directory
-            }
+            current = (target as? StorageBackTarget.Parent)?.directory
         }
     }
 
@@ -249,7 +254,6 @@ private fun StorageBrowserContent(
                 value = Listing.EMPTY
                 value = withContext(Dispatchers.IO) {
                     val children = runCatching { dir?.listFiles()?.toList() }.getOrNull().orEmpty()
-                    val restricted = rootsOverride != null
                     val inScope = { file: File -> !restricted || isWithinStorageRoots(file, rootFiles) }
                     Listing(
                         folders = children.filter { it.isDirectory && inScope(it) }.sortedBy { it.name.lowercase() },
@@ -262,11 +266,14 @@ private fun StorageBrowserContent(
             }
             val folders = listing.folders
             val files = listing.files
-            val backTarget by key(dir, rootFiles) {
+            val scopedBackTarget by key(dir, rootFiles, restricted) {
                 produceState<StorageBackTarget?>(null) {
-                    value = withContext(Dispatchers.IO) { dir?.let { storageBackTarget(it, rootFiles) } }
+                    if (restricted) {
+                        value = withContext(Dispatchers.IO) { dir?.let { storageBackTarget(it, rootFiles) } }
+                    }
                 }
             }
+            val backTarget = if (restricted) scopedBackTarget else dir?.let { storageBackTarget(it, rootFiles, restricted = false) }
 
             // Above the list, not below it. Below, the only way down to it was through every folder
             // in the listing — about thirty presses in a full directory, for the one action the user
@@ -320,10 +327,19 @@ private fun StorageBrowserContent(
             }
 
             Row(Modifier.fillMaxWidth().padding(top = 22.mpx), horizontalArrangement = Arrangement.spacedBy(14.mpx, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                if (current != null) tv.own.owntv.ui.stage.StageButton(stringResource(R.string.setup_new_folder), onClick = {
+                if (dir != null) tv.own.owntv.ui.stage.StageButton(stringResource(R.string.setup_new_folder), onClick = {
+                    val generation = actions.begin()
                     onNewFolder { name ->
-                        current?.let { runCatching { File(it, StorageAccess.sanitize(name)).mkdirs() } }
-                        refresh++
+                        if (actions.isCurrent(generation) && current == dir) {
+                            scope.launch {
+                                withContext<Unit>(Dispatchers.IO) {
+                                    if (!restricted || isWithinStorageRoots(dir, rootFiles)) {
+                                        runCatching { File(dir, StorageAccess.sanitize(name)).mkdirs() }
+                                    }
+                                }
+                                if (actions.isCurrent(generation) && current == dir) refresh++
+                            }
+                        }
                     }
                 }, icon = OwnTVIcon.ADD, height = 56.mpx, textSize = 19)
                 tv.own.owntv.ui.stage.StageButton(

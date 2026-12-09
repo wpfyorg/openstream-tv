@@ -109,8 +109,19 @@ class HlsPlaylistCookiesTest {
         assertEquals(200, f.load(selected).first)
         assertEquals(403, f.load(selected).first)
         assertEquals(403, f.load(selected).first)
-        assertEquals(listOf("__hdnea__=original", "__hdnea__=rotated", "__hdnea__=original"),
-            f.requests.map { it.header("Cookie") })
+        assertEquals(
+            listOf("__hdnea__=original", "__hdnea__=rotated", "__hdnea__=original", "__hdnea__=original"),
+            f.requests.map { it.header("Cookie") },
+        )
+    }
+
+    @Test
+    fun `a denied cached cookie on an unsigned reload cannot replay a signed URL`() {
+        val f = Fixture { _, attempt -> if (attempt == 1) Reply(cookie = rotation) else Reply(403) }
+        assertEquals(200, f.load(selected).first)
+        val reload = selected.replace("&__hdnea__=original", "")
+        assertEquals(403, f.load(reload).first)
+        assertEquals(2, f.requests.size)
     }
 
     @Test
@@ -136,6 +147,25 @@ class HlsPlaylistCookiesTest {
             assertEquals(403, f.load(selected).first)
             assertEquals(1, f.requests.size)
         }
+    }
+
+    @Test
+    fun `a rejected cached replacement retries the untouched signed URL only without a successor`() {
+        val f = Fixture { request, attempt ->
+            when {
+                attempt == 1 -> Reply(cookie = rotation)
+                request.url.queryParameter("__hdnea__") == null -> Reply(403)
+                else -> Reply(403)
+            }
+        }
+        f.load(selected) // learn a replacement
+        assertEquals(403, f.load(selected).first)
+        assertEquals(3, f.requests.size)
+        assertEquals("__hdnea__=rotated", f.requests[1].header("Cookie"))
+        assertEquals("quality=high&keep=yes", f.requests[1].url.encodedQuery)
+        // Cached replacement was refused; the only fallback is the exact untouched signed URL.
+        assertEquals(selected, f.requests[2].url.toString())
+        assertEquals("__hdnea__=original", f.requests[2].header("Cookie"))
     }
 
     @Test

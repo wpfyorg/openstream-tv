@@ -212,6 +212,23 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun `catalog offsets respect advertised skip and preserve exact filter values`() {
+        val noSkip = AddonCatalog("movie", "films", "Films", emptyList())
+        assertTrue(runCatching { AddonUrls.catalogExtras(noSkip, null, 1) }.exceptionOrNull() is AddonException)
+        val withSkip = noSkip.copy(extras = listOf(AddonExtra("skip", false, emptyList())))
+        assertEquals("0", AddonUrls.catalogExtras(withSkip, null, 0)["skip"])
+        assertEquals(125, AddonUrls.nextOffset(100, 25, true))
+        assertNull(AddonUrls.nextOffset(100, 0, true))
+        assertTrue(runCatching { AddonUrls.nextOffset(0, 1, false) }.exceptionOrNull() is AddonException)
+        val genreCatalog = noSkip.copy(extras = listOf(AddonExtra("genre", false, listOf(" News "))))
+        assertEquals(" News ", AddonUrls.catalogExtras(genreCatalog, null, null, " News ")["genre"])
+        assertEquals("genre=%20News%20.json", AddonUrls.resource(
+            AddonUrls.validateManifest("https://addon.example/manifest.json"),
+            "catalog", "movie", "films", AddonUrls.catalogExtras(genreCatalog, null, null, " News "),
+        ).encodedPath.substringAfter("/films/"))
+    }
+
+    @Test
     fun `encoded opaque base segments survive resource construction`() {
         val manifest = AddonUrls.validateManifest("https://addon.example/opaque/a%3Db/manifest.json")
         assertEquals(
@@ -274,6 +291,14 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun `strict streaming validation consumes strings and enforces catalog limits`() {
+        AddonJson.validateJsonDepth("""{"value":"escaped\ncontrol"}""")
+        assertTrue(runCatching { AddonJson.validateJsonDepth("""{"metas":[{},{}]}""", maxMetas = 1) }.exceptionOrNull() is AddonException)
+        val unescaped = "{\"value\":\"bad\ncontrol\"}"
+        assertTrue(runCatching { AddonJson.validateJsonDepth(unescaped) }.exceptionOrNull() is AddonException)
+    }
+
+    @Test
     fun `bounded parsing rejects oversized arrays and strings`() {
         val tooMany = (0..AddonLimits.MAX_CATALOG_ITEMS).joinToString(",") {
             """{"id":"synth:$it","type":"movie","name":"Item $it"}"""
@@ -287,6 +312,41 @@ class AddonProtocolTest {
             AddonJson.parseCatalog("""{"metas":[{"id":"synth:1","type":"movie","name":"$longName"}]}""")
         }.exceptionOrNull()
         assertTrue(longFailure is AddonException)
+    }
+
+    @Test
+    fun `opaque ids and option values survive parsing and stored routes`() {
+        val manifest = AddonJson.parseManifest(
+            """{"id":" addon.id ","version":"1","name":" Name ","types":["movie"],"resources":["catalog"],"catalogs":[{"type":"movie","id":" films ","extra":[{"name":"genre","options":[" Drama "]}]}]}""",
+        )
+        assertEquals(" addon.id ", manifest.id)
+        assertEquals(" films ", manifest.catalogs.single().id)
+        assertEquals(" Drama ", manifest.catalogs.single().genres.single())
+        val saved = AddonEntry("https://addon.example/manifest.json", manifest, 0)
+        assertEquals(manifest, AddonJson.decodeEntries(AddonJson.encodeEntries(listOf(saved))).single().manifest)
+    }
+
+    @Test
+    fun `stored snapshots reject excess entries and excess UTF-8 bytes`() {
+        val entry = AddonEntry("https://addon.example/manifest.json", manifest(), 0)
+        val countError = runCatching {
+            AddonJson.encodeEntries(List(AddonLimits.MAX_ADDONS + 1) { entry })
+        }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.TOO_LARGE, countError.failure)
+
+        // Each string is below its character limit, but its multibyte text makes the full
+        // snapshot exceed the byte budget while remaining within the entry count.
+        val description = "文".repeat(AddonLimits.MAX_DESCRIPTION)
+        val choices = List(15) { "文".repeat(110) + it }
+        val catalog = entry.manifest.catalogs.first().copy(extras = listOf(AddonExtra("genre", false, choices)))
+        val entries = List(AddonLimits.MAX_ADDONS) {
+            entry.copy(manifest = entry.manifest.copy(id = "fixture:$it", description = description, catalogs = listOf(catalog)))
+        }
+        val byteError = runCatching { AddonJson.encodeEntries(entries) }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.TOO_LARGE, byteError.failure)
+        val oversizeInput = "文".repeat((AddonLimits.MAX_STORED_ENTRIES_BYTES / 3 + 1).toInt())
+        val decodeError = runCatching { AddonJson.decodeEntries(oversizeInput) }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.TOO_LARGE, decodeError.failure)
     }
 
     @Test

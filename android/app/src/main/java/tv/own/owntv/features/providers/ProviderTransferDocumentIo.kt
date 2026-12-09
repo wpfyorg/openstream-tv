@@ -255,6 +255,18 @@ internal class DocumentIoRunner(
         DocumentIoOutcome.Failed(IllegalStateException())
 }
 
+/** Admitted operations can briefly wait for a worker to leave its completing task. */
+internal fun boundedDocumentExecutor(threads: Int, threadFactory: ThreadFactory): ThreadPoolExecutor =
+    ThreadPoolExecutor(
+        threads,
+        threads,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(threads),
+        threadFactory,
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
 /** A picked transfer file: the bounded read and the provider's display name. */
 internal data class DocumentImportRead(val read: ImportRead, val displayName: String?)
 
@@ -284,15 +296,11 @@ internal object ProviderTransferDocumentIo {
     const val CLOSE_GRACE_MILLIS = 3_000L
 
     private val runner = DocumentIoRunner(
-        // The limiter admits at most two reads plus one write, so workers need no task backlog.
-        workers = boundedExecutor(MAX_LIVE_OPERATIONS, 0, daemonThreads(ProviderTransferDocumentIo::class)),
-        // A close can block too. Keep cleanup on its own bounded pool sized to the live-operation
-        // ceiling; its queue is finite and cannot grow with repeated user cancellations.
-        closeScheduler = boundedExecutor(
-            MAX_LIVE_OPERATIONS,
-            MAX_LIVE_OPERATIONS,
-            daemonThreads(DocumentIoRequest::class),
-        ),
+        // The limiter, not the worker queue, caps outstanding provider work. A released permit
+        // can be acquired before the finishing executor thread is ready to accept another task.
+        workers = boundedDocumentExecutor(MAX_LIVE_OPERATIONS, daemonThreads(ProviderTransferDocumentIo::class)),
+        // A close can block too. Cleanup uses its own bounded pool and retains the operation permit.
+        closeScheduler = boundedDocumentExecutor(MAX_LIVE_OPERATIONS, daemonThreads(DocumentIoRequest::class)),
         limiter = DocumentIoLimiter(),
     )
 
@@ -395,17 +403,6 @@ internal object ProviderTransferDocumentIo {
         readAndClosePreservingTooLarge(stream, maxBytes) { !request.attach(stream) || request.isCancelled() }
 
     /** Named so a stalled document operation is identifiable in a thread dump or bug report. */
-    private fun boundedExecutor(threads: Int, queueCapacity: Int, threadFactory: ThreadFactory): ExecutorService =
-        ThreadPoolExecutor(
-            threads,
-            threads,
-            0L,
-            TimeUnit.MILLISECONDS,
-            if (queueCapacity == 0) java.util.concurrent.SynchronousQueue() else ArrayBlockingQueue(queueCapacity),
-            threadFactory,
-            ThreadPoolExecutor.AbortPolicy(),
-        )
-
     private fun daemonThreads(owner: KClass<*>): ThreadFactory = ThreadFactory { runnable ->
         Thread(runnable, owner.java.simpleName).apply { isDaemon = true }
     }

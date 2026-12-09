@@ -644,6 +644,20 @@ class NativePlaybackPlanTest {
         parsed(authorization, trustedVariant, trustedVariant, rotatingKeys)
         assertFalse(authorization.authorizes("https://tv.media.jio.com/key/0.pkey".toHttpUrl()))
         assertTrue(authorization.authorizes("https://tv.media.jio.com/key/256.pkey".toHttpUrl()))
+        val currentKeys = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXT-X-KEY:METHOD=AES-128,URI="https://tv.media.jio.com/key/1.pkey"
+            #EXTINF:6.0,
+            segment-1.ts
+            #EXT-X-KEY:METHOD=AES-128,URI="https://tv.media.jio.com/key/257.pkey"
+            #EXTINF:6.0,
+            segment-257.ts
+        """.trimIndent()
+        parsed(authorization, trustedVariant, trustedVariant, currentKeys, parent = parsedMaster, mediaParent = mediaPlaylist)
+        assertTrue(authorization.authorizes("https://tv.media.jio.com/key/1.pkey".toHttpUrl()))
+        assertFalse(authorization.authorizes("https://tv.media.jio.com/key/2.pkey".toHttpUrl()))
+        assertTrue(authorization.authorizes("https://tv.media.jio.com/key/257.pkey".toHttpUrl()))
 
         // A playlist redirected away from the tune origin, or requested from another origin,
         // cannot grant key intent even when the final parser URI is otherwise usable.
@@ -724,6 +738,70 @@ class NativePlaybackPlanTest {
         )
         noExchangeSource.close()
         assertFalse(noExchange.authorizes(selectedKey.toHttpUrl()))
+
+        // An explicit parser verdict of false is terminal even if that URI was previously
+        // trusted; a stale URI digest must not restore ancestry for newly introduced keys.
+        val falseVerdictAuth = HlsKeyUriAuthorization(
+            trustedTuneOrigin = PlaybackOrigin.of(trustedRoot.toHttpUrl()),
+            keyPolicy = keyPolicy,
+        )
+        parsed(falseVerdictAuth, trustedRoot, trustedRoot, masterManifest)
+        val directRootMedia = "https://playlist.fixture.invalid/live/direct.m3u8"
+        // Same shape as Media3's createSingleVariantMultivariantPlaylist, using a test Uri
+        // because android.net.Uri.parse has no implementation in this JVM test.
+        fun syntheticParent(mediaUri: String) = HlsMultivariantPlaylist(
+            "", emptyList(),
+            listOf(HlsMultivariantPlaylist.Variant.createMediaPlaylistVariantUrl(SyntheticUri(mediaUri))),
+            emptyList(), emptyList(), emptyList(), emptyList(),
+            null, null, false, emptyMap(), emptyList(), null,
+        )
+        val firstDirect = parsed(
+            falseVerdictAuth, directRootMedia, directRootMedia,
+            variantManifest.replace(selectedKey, "https://tv.media.jio.com/key/first.pkey"),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertTrue(falseVerdictAuth.authorizes("https://tv.media.jio.com/key/first.pkey".toHttpUrl()))
+        val syntheticReloadKey = "https://tv.media.jio.com/key/reload.pkey"
+        parsed(
+            falseVerdictAuth, directRootMedia, directRootMedia,
+            variantManifest.replace(selectedKey, syntheticReloadKey),
+            parent = syntheticParent(directRootMedia),
+            mediaParent = firstDirect,
+        )
+        assertTrue(falseVerdictAuth.authorizes(syntheticReloadKey.toHttpUrl()))
+        val mismatchedKey = "https://tv.media.jio.com/key/mismatched.pkey"
+        parsed(
+            falseVerdictAuth, directRootMedia, directRootMedia,
+            variantManifest.replace(selectedKey, mismatchedKey),
+            parent = syntheticParent(trustedVariant),
+            mediaParent = firstDirect,
+        )
+        assertFalse(falseVerdictAuth.authorizes(mismatchedKey.toHttpUrl()))
+        val unverifiedDirectParent = parsed(
+            falseVerdictAuth, "https://playlist.fixture.invalid/live/unverified.m3u8",
+            "https://playlist.fixture.invalid/live/unverified.m3u8", variantManifest,
+            exchanges = listOf(trustedVariant to 302, redirectedPlaylist to 200),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        val noSyntheticTrust = "https://tv.media.jio.com/key/no-synthetic-trust.pkey"
+        parsed(
+            falseVerdictAuth, directRootMedia, directRootMedia,
+            variantManifest.replace(selectedKey, noSyntheticTrust),
+            parent = syntheticParent(unverifiedDirectParent.baseUri),
+            mediaParent = unverifiedDirectParent,
+        )
+        assertFalse(falseVerdictAuth.authorizes(noSyntheticTrust.toHttpUrl()))
+
+        // Reuse the URI of a previously trusted media snapshot, but let the actual exchange
+        // fail provenance. Its explicit false parser verdict must defeat the URI fallback.
+        val staleUriAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        parsed(staleUriAuth, trustedRoot, trustedRoot, masterManifest)
+        val staleUri = "https://playlist.fixture.invalid/live/stale.m3u8"
+        parsed(staleUriAuth, staleUri, staleUri, variantManifest.replace(selectedKey, "https://tv.media.jio.com/key/old.pkey"))
+        val newKey = "https://tv.media.jio.com/key/new.pkey"
+        parsed(
+            staleUriAuth, staleUri, staleUri, variantManifest.replace(selectedKey, newKey),
+            exchanges = listOf(staleUri to 302, staleUri to 200),
+        )
+        assertFalse(staleUriAuth.authorizes(newKey.toHttpUrl()))
 
         // A separate tune has separate proof, and clearing the old tune revokes its proof.
         val nextTune = HlsKeyUriAuthorization(
