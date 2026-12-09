@@ -53,6 +53,7 @@
     <string name="ost_transfer_error_expired">A login in that file has expired. Sign in again on the provider instead.</string>
     <string name="ost_transfer_error_nonportable">That provider login is incomplete and cannot be transferred. Sign in again on the provider instead.</string>
     <string name="ost_transfer_error_existing">This device already has a saved login for that provider. Sign out first, then import.</string>
+    <string name="ost_transfer_error_installation_id">This device could not confirm its saved installation identity. Restart OpenStream TV and try again. If it still fails, check device storage.</string>
     <string name="ost_transfer_error_store_write">The save could not be confirmed. Check the provider sessions before retrying to avoid importing twice.</string>
     <string name="ost_transfer_error_busy">Another provider-login transfer is still running. Wait for it to finish.</string>
     <string name="ost_transfer_export_saving">Saving…</string>

@@ -49,6 +49,7 @@ class StorageBrowserBackTest {
     fun `back at a supplied root returns to the roots chooser`() {
         val root = dir("root")
         assertEquals(StorageBackTarget.Roots, storageBackTarget(root, listOf(root)))
+        assertEquals(StorageBackTarget.Roots, storageBackTarget(root, listOf(root), restricted = false))
     }
 
     @Test
@@ -85,6 +86,11 @@ class StorageBrowserBackTest {
         val alias = root.toPath().resolve("escape")
         link(alias, outside.toPath())
         assertFalse(isWithinStorageRoots(alias.resolve("file").toFile(), listOf(root)))
+        assertEquals(StorageBackTarget.Roots, storageBackTarget(alias.toFile(), listOf(root)))
+        assertEquals(
+            StorageBackTarget.Parent(root),
+            storageBackTarget(alias.toFile(), listOf(root), restricted = false),
+        )
     }
 
     @Test

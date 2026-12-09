@@ -374,6 +374,7 @@ class ProviderTransferViewModel(
         }
         _state.update { it.copy(working = true, failure = null, importInProgress = true) }
         viewModelScope.launch {
+            var committed = false
             try {
                 val result = withContext(Dispatchers.Default) {
                     service.import(file, passphrase, selected)
@@ -381,6 +382,7 @@ class ProviderTransferViewModel(
                 val current = previewGeneration.isCurrent(token)
                 when (result) {
                     is ProviderSessionMutation.Applied -> {
+                        committed = true
                         // A committed write cannot be undone by a stale preview token. Publish the
                         // completion and refresh session-dependent state even if the user left.
                         previewToken = null
@@ -397,7 +399,6 @@ class ProviderTransferViewModel(
                                 importSelection = if (ownsCurrentPreview) emptySet() else it.importSelection,
                             )
                         }
-                        loadCandidates()
                     }
                     is ProviderSessionMutation.Rejected -> {
                         // Keep the preview and ciphertext so a recoverable store failure can be
@@ -430,6 +431,9 @@ class ProviderTransferViewModel(
                 passphrase.fill('\u0000')
                 _state.update { it.copy(importInProgress = false) }
                 operation.unlock()
+                // Candidate discovery is independent of the committed import. It must not keep
+                // the form busy or hold the operation mutex while its asynchronous refresh runs.
+                if (committed) refresh()
             }
         }
     }
