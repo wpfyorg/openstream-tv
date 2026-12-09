@@ -24,6 +24,7 @@ struct PendingLogin {
     number: String,
     connections: Vec<crate::extras::Connection>,
     identifier: String,
+    nonce: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,10 @@ pub struct ExtrasState {
     live: RwLock<HashMap<String, (LiveUrlOutput, Instant)>>,
     dash: RwLock<HashMap<String, bool>>,
     pending: Mutex<PendingLogin>,
+    pending_nonce: std::sync::atomic::AtomicU64,
+    /// Serialize bounded JioTV+ OTP verification work without blocking provider transitions.
+    otp_attempts: tokio::sync::Semaphore,
+    transition_revision: std::sync::atomic::AtomicU64,
     locks: KeyedLocks,
     /// Bumped, under `commit`, every time the account-scoped caches are
     /// cleared. A fetch captures it first and commits its result only if it is
@@ -93,6 +98,9 @@ impl ExtrasState {
             live: RwLock::new(HashMap::new()),
             dash: RwLock::new(HashMap::new()),
             pending: Mutex::new(PendingLogin::default()),
+            pending_nonce: std::sync::atomic::AtomicU64::new(0),
+            otp_attempts: tokio::sync::Semaphore::new(1),
+            transition_revision: std::sync::atomic::AtomicU64::new(0),
             locks: KeyedLocks::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
             commit: Mutex::new(()),
@@ -160,9 +168,7 @@ impl ExtrasState {
     }
 
     /// Identifies the credentials currently installed on the client, so a
-    /// caller can tell whether an operation replaced them, even partway (an OTP
-    /// that verifies but fails its token exchange has already swapped the
-    /// account while leaving it without an auth token).
+    /// caller can tell whether an operation replaced them.
     pub fn credentials_marker(&self) -> Option<(String, String, String)> {
         self.client()?
             .credentials()
@@ -172,6 +178,8 @@ impl ExtrasState {
     /// Loads (or creates) the device and any saved login from the store.
     /// Safe to call again after login/logout, mirroring `InitExtras`.
     pub fn init(&self, http: &reqwest::Client, store: &crate::store::Store) {
+        self.transition_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if !self.gate_enabled() {
             *self.client.write().unwrap() = None;
             self.clear_catalogue_state();
@@ -560,7 +568,7 @@ impl ExtrasState {
         let _guard = self.locks.lock("refresh").await;
         // Capture under the writer lock, then release it before the provider request so a
         // stalled refresh cannot block transfer, logout or provider selection.
-        let before = {
+        let (before, revision) = {
             let _provider_guard = crate::provider_lock::acquire().await;
             let current = self
                 .client()
@@ -569,18 +577,25 @@ impl ExtrasState {
             let before = current
                 .credentials()
                 .ok_or_else(|| anyhow::anyhow!("extras is not connected"))?;
-            if before != cr
-                || (!force && !before.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD))
-            {
+            let due = before.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD);
+            if !due && (!force || before != cr) {
                 return Ok(());
             }
-            before
+            (
+                before,
+                self.transition_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            )
         };
         let refreshed = client.refresh_credentials(before.clone()).await;
         let _provider_guard = crate::provider_lock::acquire().await;
         if !self
             .client()
             .is_some_and(|current| Arc::ptr_eq(&current, &client))
+            || self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != revision
             || client.credentials().as_ref() != Some(&before)
         {
             return Ok(());
@@ -670,7 +685,12 @@ impl ExtrasState {
                 anyhow::bail!("Unknown connection, start again");
             }
             let resp = client.send_otp(&number, &conns[i].identifier).await?;
-            self.pending.lock().unwrap().identifier = resp.identifier.clone();
+            let mut pending = self.pending.lock().unwrap();
+            pending.identifier = resp.identifier.clone();
+            pending.nonce = self
+                .pending_nonce
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
             return Ok(SendOtpOutcome {
                 sent: !resp.identifier.is_empty(),
                 connections: Vec::new(),
@@ -684,6 +704,10 @@ impl ExtrasState {
             p.number = number;
             p.connections = conns.clone();
             p.identifier = resp.identifier.clone();
+            p.nonce = self
+                .pending_nonce
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
         }
         Ok(SendOtpOutcome {
             sent: !resp.identifier.is_empty(),
@@ -691,78 +715,92 @@ impl ExtrasState {
         })
     }
 
-    /// `on_installed` is forwarded to the client and runs as soon as the
-    /// verified credentials are installed (see `Client::verify_otp`).
+    /// Installs only a complete login after validating the still-current OTP ticket.
+    /// `on_installed` runs under the provider writer lock.
     pub async fn verify_otp(
         &self,
         number: &str,
         otp: &str,
         store: &crate::store::Store,
-        on_installed: impl FnOnce(),
+        on_installed: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
-        let client = self
-            .client()
-            .ok_or_else(|| anyhow::anyhow!("extras is not enabled"))?;
+        let _attempt = self.otp_attempts.try_acquire().map_err(|_| {
+            anyhow::anyhow!("another JioTV+ OTP verification is already in progress")
+        })?;
         let number = number
             .trim()
             .strip_prefix("+91")
             .unwrap_or(number.trim())
             .to_string();
-        let identifier = {
+        let (client, original_credentials, revision, identifier, nonce) = {
+            let _provider_guard = crate::provider_lock::acquire().await;
+            let client = self
+                .client()
+                .ok_or_else(|| anyhow::anyhow!("extras is not enabled"))?;
             let p = self.pending.lock().unwrap();
             if p.number != number || p.identifier.is_empty() {
                 anyhow::bail!("Send the OTP first");
             }
-            p.identifier.clone()
+            let original_credentials = client.credentials();
+            let revision = self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst);
+            (
+                client,
+                original_credentials,
+                revision,
+                p.identifier.clone(),
+                p.nonce,
+            )
         };
-        let before = self.credentials_marker();
-        let before_credentials = client.credentials();
-        let result = client
-            .verify_otp(&number, &identifier, otp, on_installed)
-            .await;
-        // Save even on a failed exchange: the SSO token is valid and the
-        // exchange can be retried without another OTP. A committed-but-not-durable write still
-        // replaced the store, so keep the new credentials; a write that never landed leaves the
-        // runtime on the previous account to match what a restart will load.
-        if let Some(cr) = client.credentials() {
-            if before_credentials.as_ref() != Some(&cr) {
-                match cr.save(store) {
-                    Ok(()) => {}
-                    Err(error) if error.committed() => {
-                        tracing::warn!(
-                            "extras: verified login was saved but not made durable: {error}"
-                        );
-                    }
-                    Err(error) => {
-                        client.set_credentials(before_credentials);
-                        self.clear_catalogue_state();
-                        return Err(anyhow::anyhow!(
-                            "the verified JioTV+ login could not be saved: {error}"
-                        ));
-                    }
-                }
-            }
+
+        // Both upstream requests (verify OTP and exchange token) happen without the process-wide
+        // provider writer lock. A single permit bounds simultaneous credential-bearing attempts.
+        let (candidate, exchanged) =
+            match client.verify_otp_candidate(&number, &identifier, otp).await {
+                Ok(candidate) => candidate,
+                Err(_) => return Ok(false),
+            };
+        let _provider_guard = crate::provider_lock::acquire().await;
+        let mut pending = self.pending.lock().unwrap();
+        if pending.number != number
+            || pending.identifier != identifier
+            || pending.nonce != nonce
+            || !self
+                .client()
+                .is_some_and(|current| Arc::ptr_eq(&current, &client))
+            || self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != revision
+            || client.credentials() != original_credentials
+        {
+            anyhow::bail!(
+                "JioTV+ session changed while OTP verification was in progress; try again"
+            );
         }
-        match result {
-            Ok(_) => {
-                // A different TV+ connection/account can have a different
-                // catalogue and subscription map. Drop every account-scoped
-                // cache before reloading the newly persisted credentials so
-                // a failed refresh cannot fall back to the previous account.
-                self.clear_catalogue_state();
-                self.init(&reqwest::Client::new(), store);
-                Ok(true)
-            }
-            Err(_) => {
-                // The OTP can verify and the token exchange still fail, which
-                // has already replaced the account's credentials; the previous
-                // account's caches must not outlive that.
-                if self.credentials_marker() != before {
-                    self.clear_catalogue_state();
-                }
-                Ok(false)
-            }
+
+        // The service has accepted this OTP; do not reuse it even if token exchange or save fails.
+        *pending = PendingLogin::default();
+        if !exchanged {
+            anyhow::bail!("JioTV+ accepted the code but could not finish signing in. Request a new code and try again.");
         }
+
+        // The snapshot is still current. Persist and adopt while holding the provider lock so a
+        // logout/import/new login cannot be overwritten between validation and commit.
+        match candidate.save(store) {
+            Ok(()) => {}
+            Err(error) if error.committed() => {
+                tracing::warn!("extras: verified login was saved but not made durable: {error}")
+            }
+            Err(error) => anyhow::bail!("the verified JioTV+ login could not be saved: {error}"),
+        }
+        drop(pending);
+        client.set_credentials(Some(candidate));
+        self.clear_catalogue_state();
+        self.init(&reqwest::Client::new(), store);
+        on_installed(exchanged);
+        Ok(exchanged)
     }
 
     /// extras channels and their next two days' programmes, for
@@ -799,6 +837,8 @@ impl ExtrasState {
     }
 
     pub fn logout(&self, store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+        self.transition_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let result = crate::extras::delete_credentials(store);
         // On success, or when the rename already removed the login but only durability could not
         // be confirmed, the store no longer holds the account. Drop the runtime copy to match it.
@@ -1164,11 +1204,12 @@ mod tests {
             number: old.number.clone(),
             connections: Vec::new(),
             identifier: "test-identifier".into(),
+            nonce: 1,
         };
         let marker_before = s.credentials_marker();
 
         assert!(s
-            .verify_otp(&old.number, "1234", &store, || {})
+            .verify_otp(&old.number, "1234", &store, |_| {})
             .await
             .unwrap());
 

@@ -117,7 +117,7 @@ async fn ensure_fresh_with(
     client: &crate::login::LoginClient,
 ) {
     let _guard = tv.refresh_lock.lock().await;
-    let Some(mut creds) = tv.creds.read().unwrap().clone() else {
+    let (Some(mut creds), mut epoch) = tv.refresh_snapshot() else {
         return;
     };
     let now = SystemTime::now()
@@ -142,7 +142,7 @@ async fn ensure_fresh_with(
         // Compare under the same lock that protects the write, then keep that newer session.
         let unchanged = {
             let current = tv.creds.read().unwrap();
-            session_matches(&current, &creds)
+            tv.login_epoch() == epoch && session_matches(&current, &creds)
         };
         if !unchanged {
             tracing::debug!("JioTV access token refresh discarded: the provider session changed");
@@ -162,6 +162,7 @@ async fn ensure_fresh_with(
                 // save could persist a token this process deliberately kept out of memory.
                 if apply_saved_credentials(tv, refreshed.clone(), result, "access token") {
                     creds = refreshed;
+                    epoch = tv.login_epoch();
                 }
             }
             Err(e) => tracing::warn!("JioTV access token refresh failed: {e}"),
@@ -176,7 +177,7 @@ async fn ensure_fresh_with(
             SSO_FALLBACK_LEAD,
             now,
         );
-    if sso_due {
+    if sso_due && tv.login_epoch() == epoch {
         // Remember exactly which session this request belongs to; the result is only applied while
         // that session is still the live one.
         let expected = creds.clone();
@@ -184,7 +185,7 @@ async fn ensure_fresh_with(
         let _provider_guard = crate::provider_lock::acquire().await;
         let unchanged = {
             let current = tv.creds.read().unwrap();
-            session_matches(&current, &expected)
+            tv.login_epoch() == epoch && session_matches(&current, &expected)
         };
         if !unchanged {
             tracing::debug!("JioTV SSO token refresh discarded: the provider session changed");
@@ -329,6 +330,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_refresh_result_is_discarded_when_a_transfer_replaced_the_session() {
+        check_replaced_session("imported-access").await;
+    }
+
+    #[tokio::test]
+    async fn logout_and_reimport_of_identical_credentials_still_invalidates_old_refresh() {
+        check_replaced_session("old-access").await;
+    }
+
+    async fn check_replaced_session(replacement: &str) {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(
@@ -353,15 +363,19 @@ mod tests {
             tokio::spawn(async move { ensure_fresh_with(&tv, &store, &client).await })
         };
         wait_for_request(&server).await;
-        // A transfer import replaces the account while the renewal request is still in flight.
-        tv.set_credentials(access_only("imported-access"));
+        // A logout and reimport replace the session. The credential bytes may be identical.
+        {
+            let _provider_guard = crate::provider_lock::acquire().await;
+            tv.clear_credentials();
+            tv.set_credentials(access_only(replacement));
+        }
         task.await.unwrap();
 
         // The newer session survives and the stale renewal is never written over it.
         assert!(crate::login::load(&store).is_none());
         assert_eq!(
             tv.creds.read().unwrap().as_ref().unwrap().access_token,
-            "imported-access"
+            replacement
         );
     }
 

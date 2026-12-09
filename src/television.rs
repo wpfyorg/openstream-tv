@@ -534,19 +534,31 @@ impl Television {
     }
 
     pub fn set_credentials(&self, c: Credentials) {
-        *self.creds.write().unwrap() = Some(c);
-        self.login_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.replace_credentials(Some(c));
+    }
+
+    pub fn clear_credentials(&self) {
+        self.replace_credentials(None);
+    }
+
+    fn replace_credentials(&self, credentials: Option<Credentials>) {
+        {
+            let mut current = self.creds.write().unwrap();
+            *current = credentials;
+            self.login_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         *self.channels_cache.write().unwrap() = None;
         *self.plan_summary_cache.write().unwrap() = None;
     }
 
-    pub fn clear_credentials(&self) {
-        *self.creds.write().unwrap() = None;
-        self.login_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        *self.channels_cache.write().unwrap() = None;
-        *self.plan_summary_cache.write().unwrap() = None;
+    pub(crate) fn login_epoch(&self) -> u64 {
+        self.login_epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn refresh_snapshot(&self) -> (Option<Credentials>, u64) {
+        let current = self.creds.read().unwrap();
+        (current.clone(), self.login_epoch())
     }
 
     /// Stable, non-secret digest used to bind account-sensitive caches to

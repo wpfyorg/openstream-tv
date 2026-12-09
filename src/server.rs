@@ -340,7 +340,22 @@ impl Service<Request> for GatedService {
     fn call(&mut self, req: Request) -> Self::Future {
         let mut router = self.router.clone();
         let state = self.state.clone();
-        Box::pin(async move { Ok(route_request(state, &mut router, req).await) })
+        Box::pin(async move {
+            let path = req.uri().path();
+            let transfer = path.starts_with("/api/provider-login-transfer/")
+                || path
+                    .strip_prefix(crate::access::KEY_PREFIX)
+                    .and_then(|rest| rest.split_once('/'))
+                    .is_some_and(|(_, route)| route.starts_with("api/provider-login-transfer/"));
+            let mut response = route_request(state, &mut router, req).await;
+            if transfer {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                );
+            }
+            Ok(response)
+        })
     }
 }
 
@@ -880,12 +895,9 @@ mod tests {
         }
 
         let path = "/api/provider-login-transfer/export";
-        assert_eq!(
-            post(state.clone(), path, body.clone(), None, true)
-                .await
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
+        let unauthorized = post(state.clone(), path, body.clone(), None, true).await;
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(unauthorized.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(
             post(state.clone(), path, body.clone(), Some(&session), false)
                 .await

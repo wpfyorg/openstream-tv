@@ -140,9 +140,21 @@ impl Store {
     /// the same (previous) state — except when the replacement already happened
     /// and only its durability could not be confirmed.
     fn mutate<T>(&self, apply: impl FnOnce(&mut FileFormat) -> T) -> Result<T, StoreError> {
+        self.mutate_conditional(|_| None, apply)
+    }
+
+    fn mutate_conditional<T>(
+        &self,
+        refuse: impl FnOnce(&FileFormat) -> Option<T>,
+        apply: impl FnOnce(&mut FileFormat) -> T,
+    ) -> Result<T, StoreError> {
         let mut guard = self.inner.lock().unwrap();
         let _lock = self.lock()?;
         let (mut current, needs_create) = self.read_from_disk()?;
+        if let Some(result) = refuse(&current) {
+            *guard = current;
+            return Ok(result);
+        }
         let previous = current.data.clone();
         let result = apply(&mut current);
         if needs_create || current.data != previous {
@@ -245,28 +257,21 @@ impl Store {
         file.sync_all()
             .map_err(|e| WriteFailure::BeforeReplace(e.into()))?;
         std::fs::rename(tmp, &self.path).map_err(|e| WriteFailure::BeforeReplace(e.into()))?;
+        self.sync_directory(dir)
+            .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))
+    }
+
+    fn sync_directory(&self, dir: &Path) -> std::io::Result<()> {
         #[cfg(test)]
         if self.fail_dir_sync.load(Ordering::Relaxed) {
-            return Err(WriteFailure::AfterReplace(StoreError::NotDurable(
-                std::io::Error::other("injected directory sync failure"),
-            )));
+            return Err(std::io::Error::other("injected directory sync failure"));
         }
-        // Making the rename itself durable needs a directory handle, which
-        // Windows cannot open this way. On Unix a failure here means the new
-        // content is in place but may not survive a power cut, so it is
-        // reported (and the caller publishes the new state).
+        // Windows cannot open a directory handle this way. On Unix a failure means the
+        // visible rename may not yet survive a power cut.
         #[cfg(unix)]
-        {
-            let dir_handle = File::open(dir)
-                .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
-            dir_handle
-                .sync_all()
-                .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
-        }
+        File::open(dir)?.sync_all()?;
         #[cfg(not(unix))]
-        {
-            let _ = dir;
-        }
+        let _ = dir;
         Ok(())
     }
 
@@ -354,11 +359,19 @@ impl Store {
     }
 
     pub fn clear_many(&self, keys: &[&str]) -> Result<(), StoreError> {
-        self.mutate(|current| {
+        let removed = self.mutate(|current| {
+            let mut removed = false;
             for key in keys {
-                current.data.remove(*key);
+                removed |= current.data.remove(*key).is_some();
             }
-        })
+            removed
+        })?;
+        if !removed {
+            // A no-op logout can be a retry after a rename that was not made durable.
+            let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
+            self.sync_directory(dir).map_err(StoreError::NotDurable)?;
+        }
+        Ok(())
     }
 
     /// Copies a legacy key to its current name only while the legacy value is still the one the
@@ -403,25 +416,27 @@ impl Store {
         pairs: &[(&str, &str)],
         condition: impl FnOnce() -> bool,
     ) -> Result<ConditionalWrite, StoreError> {
-        self.mutate(|current| {
-            if absent_keys.iter().any(|key| {
-                current
-                    .data
-                    .get(*key)
-                    .is_some_and(|value| !value.is_empty())
-            }) {
-                return ConditionalWrite::Conflict;
-            }
-            if !condition() {
-                return ConditionalWrite::ConditionFailed;
-            }
-            for (key, value) in pairs {
-                current
-                    .data
-                    .insert((*key).to_string(), (*value).to_string());
-            }
-            ConditionalWrite::Written
-        })
+        self.mutate_conditional(
+            |current| {
+                if absent_keys.iter().any(|key| {
+                    current
+                        .data
+                        .get(*key)
+                        .is_some_and(|value| !value.is_empty())
+                }) {
+                    return Some(ConditionalWrite::Conflict);
+                }
+                (!condition()).then_some(ConditionalWrite::ConditionFailed)
+            },
+            |current| {
+                for (key, value) in pairs {
+                    current
+                        .data
+                        .insert((*key).to_string(), (*value).to_string());
+                }
+                ConditionalWrite::Written
+            },
+        )
     }
 
     pub fn delete(&self, key: &str) -> Result<(), StoreError> {
@@ -633,6 +648,34 @@ mod tests {
             ConditionalWrite::ConditionFailed
         );
         assert!(store.get_opt("accessToken").is_none());
+    }
+
+    #[test]
+    fn rejected_conditional_write_does_not_recreate_a_missing_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        std::fs::remove_file(&store.path).unwrap();
+        store.fail_dir_sync_for_test();
+        assert_eq!(
+            store
+                .set_many_if_absent_while(&["accessToken"], &[("accessToken", "value")], || false)
+                .unwrap(),
+            ConditionalWrite::ConditionFailed,
+        );
+        assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn no_op_clear_rechecks_previous_rename_durability() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        store.set("accessToken", "value").unwrap();
+        store.fail_dir_sync_for_test();
+        assert!(store.clear_many(&["accessToken"]).unwrap_err().committed());
+        assert!(store.get_opt("accessToken").is_none());
+        assert!(store.clear_many(&["accessToken"]).unwrap_err().committed());
+        store.fail_dir_sync.store(false, Ordering::Relaxed);
+        assert!(store.clear_many(&["accessToken"]).is_ok());
     }
 
     #[test]

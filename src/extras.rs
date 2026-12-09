@@ -421,16 +421,14 @@ impl Client {
         Ok(resp.json().await?)
     }
 
-    /// `on_installed` runs right after the verified credentials replace the
-    /// client's current ones, before the token exchange's network round trip.
-    /// It is not called when the OTP is rejected, because nothing was installed.
-    pub async fn verify_otp(
+    /// Performs OTP verification and token exchange without mutating the live client session.
+    /// The caller validates its captured transition before persisting and adopting credentials.
+    pub async fn verify_otp_candidate(
         &self,
         number: &str,
         identifier: &str,
         otp: &str,
-        on_installed: impl FnOnce(),
-    ) -> Result<Credentials, ExtrasError> {
+    ) -> Result<(Credentials, bool), ExtrasError> {
         let n = normalize_number(number)?;
         #[derive(Serialize)]
         struct PlatformInfo {
@@ -525,23 +523,35 @@ impl Client {
             unique: v.session_attributes.user.unique,
             ..Default::default()
         };
-        self.set_credentials(Some(cr.clone()));
-        on_installed();
-        match self.exchange_token().await {
-            Ok(()) => {
-                cr = self.credentials().unwrap();
+        let exchanged = match self.exchange_credentials(&cr).await {
+            Ok(updated) => {
+                cr = updated;
+                true
             }
-            Err(e) => {
-                // The SSO token is still valid even if the exchange failed;
-                // the caller saves it so the OTP isn't wasted.
-                return Err(e);
-            }
-        }
-        Ok(cr)
+            Err(_) => false,
+        };
+        Ok((cr, exchanged))
     }
 
-    pub async fn exchange_token(&self) -> Result<(), ExtrasError> {
-        let mut cr = self.credentials().ok_or(ExtrasError::NotLoggedIn)?;
+    /// Historical immediate-install helper retained for unit-level callers.
+    pub async fn verify_otp(
+        &self,
+        number: &str,
+        identifier: &str,
+        otp: &str,
+        on_installed: impl FnOnce(),
+    ) -> Result<Credentials, ExtrasError> {
+        let (credentials, exchanged) = self.verify_otp_candidate(number, identifier, otp).await?;
+        self.set_credentials(Some(credentials.clone()));
+        on_installed();
+        if !exchanged {
+            return Err(ExtrasError::Api("exchangetoken failed".into(), 500));
+        }
+        Ok(credentials)
+    }
+
+    async fn exchange_credentials(&self, cr: &Credentials) -> Result<Credentials, ExtrasError> {
+        let mut cr = cr.clone();
         if cr.sso_token.is_empty() {
             return Err(ExtrasError::NotLoggedIn);
         }
@@ -593,8 +603,7 @@ impl Client {
         if !x.subscriber_id.is_empty() {
             cr.subscriber_id = x.subscriber_id;
         }
-        self.set_credentials(Some(cr));
-        Ok(())
+        Ok(cr)
     }
 
     /// Renew the exact captured session without publishing it. The state owner compares and
