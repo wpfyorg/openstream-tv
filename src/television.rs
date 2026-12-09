@@ -534,19 +534,26 @@ impl Television {
     }
 
     pub fn set_credentials(&self, c: Credentials) {
-        self.replace_credentials(Some(c));
+        self.replace_credentials(Some(c), true);
     }
 
     pub fn clear_credentials(&self) {
-        self.replace_credentials(None);
+        self.replace_credentials(None, true);
     }
 
-    fn replace_credentials(&self, credentials: Option<Credentials>) {
+    /// A renewal already verified the active account under the provider writer lock.
+    pub(crate) fn set_refreshed_credentials(&self, c: Credentials) {
+        self.replace_credentials(Some(c), false);
+    }
+
+    fn replace_credentials(&self, credentials: Option<Credentials>, account_transition: bool) {
         {
             let mut current = self.creds.write().unwrap();
             *current = credentials;
-            self.login_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            if account_transition {
+                self.login_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            }
         }
         *self.channels_cache.write().unwrap() = None;
         *self.plan_summary_cache.write().unwrap() = None;

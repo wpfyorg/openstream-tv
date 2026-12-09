@@ -129,12 +129,12 @@ impl Credentials {
             .ok()?;
         let claims: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
         let exp = claims.get("exp")?.as_u64()?;
-        Some(UNIX_EPOCH + Duration::from_secs(exp))
+        UNIX_EPOCH.checked_add(Duration::from_secs(exp))
     }
 
     pub fn needs_refresh(&self, now: SystemTime, margin: Duration) -> bool {
         match self.auth_token_expiry() {
-            Some(exp) => now + margin >= exp,
+            Some(exp) => now.checked_add(margin).is_none_or(|due| due >= exp),
             None => true,
         }
     }
@@ -239,6 +239,10 @@ pub enum ExtrasError {
     NotSubscribed,
     #[error("extras: {0} returned HTTP {1}")]
     Api(String, u16),
+    #[error("extras: {0} transport failed")]
+    Transport(&'static str),
+    #[error("extras: OTP was rejected")]
+    OtpRejected,
     #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
@@ -332,6 +336,30 @@ pub struct Client {
     pub device: Device,
     endpoints: RwLock<Endpoints>,
     creds: RwLock<Option<Credentials>>,
+    #[cfg(test)]
+    pub(crate) exchange_gate: RwLock<Option<std::sync::Arc<ExchangeGate>>>,
+}
+
+#[cfg(test)]
+pub(crate) struct ExchangeGate {
+    entered: tokio::sync::Notify,
+    released: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+impl ExchangeGate {
+    pub(crate) fn new() -> Self {
+        Self {
+            entered: tokio::sync::Notify::new(),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+    pub(crate) async fn wait_entered(&self) {
+        self.entered.notified().await;
+    }
+    pub(crate) fn release(&self) {
+        self.released.notify_one();
+    }
 }
 
 impl Client {
@@ -341,6 +369,8 @@ impl Client {
             device,
             endpoints: RwLock::new(Endpoints::default()),
             creds: RwLock::new(None),
+            #[cfg(test)]
+            exchange_gate: RwLock::new(None),
         }
     }
 
@@ -507,7 +537,11 @@ impl Client {
             .json(&body)
             .timeout(crate::http_client::METADATA_TIMEOUT)
             .send()
-            .await?;
+            .await
+            .map_err(|_| ExtrasError::Transport("verifyotp"))?;
+        if matches!(resp.status().as_u16(), 400 | 401 | 403) {
+            return Err(ExtrasError::OtpRejected);
+        }
         check_status(&resp, "verifyotp")?;
         let v: VerifyOtpResponse = resp.json().await?;
         if v.sso_token.is_empty() {
@@ -528,6 +562,8 @@ impl Client {
                 cr = updated;
                 true
             }
+            // The OTP has been accepted. Exchange failure is represented as an incomplete
+            // candidate, without exposing provider response bodies or credential-bearing errors.
             Err(_) => false,
         };
         Ok((cr, exchanged))
@@ -551,6 +587,14 @@ impl Client {
     }
 
     async fn exchange_credentials(&self, cr: &Credentials) -> Result<Credentials, ExtrasError> {
+        #[cfg(test)]
+        {
+            let gate = self.exchange_gate.read().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.entered.notify_one();
+                gate.released.notified().await;
+            }
+        }
         let mut cr = cr.clone();
         if cr.sso_token.is_empty() {
             return Err(ExtrasError::NotLoggedIn);
@@ -1613,6 +1657,19 @@ mod tests {
         ] {
             assert!(json.contains(key), "missing {key} in {json}");
         }
+    }
+
+    #[test]
+    fn credentials_treat_an_unrepresentable_expiry_as_unknown() {
+        use base64::Engine;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"exp":{}}}"#, u64::MAX));
+        let cr = Credentials {
+            auth_token: format!("header.{payload}.signature"),
+            ..Default::default()
+        };
+        assert!(cr.auth_token_expiry().is_none());
+        assert!(cr.needs_refresh(SystemTime::now(), Duration::from_secs(3600)));
     }
 
     #[test]
