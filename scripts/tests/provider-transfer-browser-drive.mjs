@@ -1,0 +1,194 @@
+// Chrome DevTools driver for the provider-login browser regression. Expects the ports and the
+// synthetic admin password from provider-transfer-browser-test.sh; never uses real credentials.
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const srcPort = process.env.SRC_PORT;
+const dstPort = process.env.DST_PORT;
+const cdpPort = process.env.CDP_PORT;
+const root = process.env.ROOT;
+const pass = process.env.PASS;
+const mode = process.env.MODE || "pass";
+const passphrase = "correct horse battery staple regression";
+const downloadDir = path.join(root, "downloads");
+await fs.rm(downloadDir, { recursive: true, force: true });
+await fs.mkdir(downloadDir, { recursive: true });
+
+const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+const target = targets.find((t) => t.type === "page");
+if (!target) throw new Error("no page target");
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  ws.onopen = resolve;
+  ws.onerror = reject;
+});
+let nextId = 1;
+const pending = new Map();
+ws.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+    else resolve(msg.result);
+  }
+};
+function send(method, params = {}) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const result = await send("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text || "evaluation failed");
+  return result.result.value;
+}
+async function waitFor(expression, timeout = 25000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    try {
+      if (await evaluate(expression)) return true;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`timeout waiting for ${expression}`);
+}
+async function waitText(text, timeout = 25000) {
+  return waitFor(`document.body && document.body.innerText.includes(${JSON.stringify(text)})`, timeout);
+}
+async function clickText(text) {
+  const ok = await evaluate(`(() => {
+    const nodes = [...document.querySelectorAll('button,a')];
+    const node = nodes.find((n) => (n.textContent || '').trim().includes(${JSON.stringify(text)}));
+    if (!node) return false;
+    node.click();
+    return true;
+  })()`);
+  if (!ok) throw new Error(`no clickable text ${text}`);
+}
+async function fillPlaceholder(placeholder, value) {
+  const ok = await evaluate(`(() => {
+    const el = [...document.querySelectorAll('input')].find((n) => n.placeholder === ${JSON.stringify(placeholder)});
+    if (!el) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  if (!ok) throw new Error(`no input placeholder ${placeholder}`);
+}
+async function setFile(filePath) {
+  const doc = await send("DOM.getDocument", { depth: -1, pierce: true });
+  const found = await send("DOM.querySelector", {
+    nodeId: doc.root.nodeId,
+    selector: 'input[type="file"]',
+  });
+  if (!found.nodeId) throw new Error("no file input");
+  await send("DOM.setFileInputFiles", { files: [filePath], nodeId: found.nodeId });
+  await evaluate("document.querySelector('input[type=file]')?.dispatchEvent(new Event('change', { bubbles: true }))");
+}
+async function goto(url) {
+  await send("Page.navigate", { url });
+  await waitFor("document.readyState === 'complete'");
+}
+async function waitForDownload(timeout = 30000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const names = (await fs.readdir(downloadDir)).filter(
+      (n) => n.endsWith(".ostv") && !n.endsWith(".crdownload"),
+    );
+    if (names.length) {
+      const file = path.join(downloadDir, names[0]);
+      const st = await fs.stat(file).catch(() => null);
+      if (st && st.size > 0) return file;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("download did not appear");
+}
+async function ensureSettings(port) {
+  await goto(`http://127.0.0.1:${port}/#/settings`);
+  const needsLogin = await evaluate(
+    "document.body.innerText.includes('Enter the admin password') || document.body.innerText.includes('Choose an admin password') || document.body.innerText.includes('No admin password is set yet')",
+  );
+  if (needsLogin) {
+    await fillPlaceholder("Password", pass);
+    await clickText("Sign in");
+    await waitFor("!document.body.innerText.includes('Enter the admin password')");
+  }
+  await waitText("Encrypted login file");
+  await waitText("Export login");
+}
+
+await send("Page.enable");
+await send("Runtime.enable");
+await send("Network.enable");
+await send("Network.setBlockedURLs", {
+  urls: ["*jio.com*", "*jiocinema*", "*akamaized*", "*cloudfront*"],
+});
+try {
+  await send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+} catch {
+  await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+}
+
+console.log("source-settings");
+await ensureSettings(srcPort);
+console.log("source-export");
+await clickText("Export login");
+await waitText("Encrypted login file");
+await fillPlaceholder("Strong passphrase (12+ characters)", passphrase);
+await fillPlaceholder("Repeat passphrase", passphrase);
+await clickText("Download encrypted file");
+const exported = await waitForDownload();
+const magic = (await fs.readFile(exported)).subarray(0, 8).toString("latin1");
+if (magic !== "OSTVXFER") throw new Error(`bad export magic ${magic}`);
+console.log(`source-export-ok ${magic}`);
+
+console.log("destination-settings");
+await ensureSettings(dstPort);
+await clickText("Import login");
+await waitFor("!!document.querySelector('input[type=file]')");
+await setFile(exported);
+await waitText("Selected:");
+await fillPlaceholder("Passphrase for this file", passphrase);
+await clickText("Preview import");
+await waitText("Confirm import");
+console.log("destination-preview-ok");
+
+await clickText("Confirm import");
+if (mode === "success") {
+  await waitText("Provider login imported");
+  console.log("destination-success-message");
+} else if (mode === "committed") {
+  await waitText("could not confirm the write was durable");
+  console.log("destination-committed-message");
+} else if (mode === "drop") {
+  await waitText("result is unknown");
+  console.log("destination-unknown-message");
+} else {
+  throw new Error(`unknown mode ${mode}`);
+}
+
+const text = await evaluate("document.body.innerText");
+const formRetained = text.includes("Selected:") && text.includes("Confirm import");
+if (mode === "drop" && !formRetained) {
+  throw new Error("unknown outcome cleared the import form");
+}
+if (mode !== "drop" && formRetained) {
+  throw new Error("successful/committed outcome left the import form armed");
+}
+
+const status = await evaluate("fetch('/api/status').then((r) => r.json())");
+if (status.jiotv?.loggedIn !== true || status.extras?.connected !== true) {
+  throw new Error(`status not connected after ${mode}: ${JSON.stringify(status)}`);
+}
+console.log(`destination-status-ok mode=${mode}`);
+ws.close();

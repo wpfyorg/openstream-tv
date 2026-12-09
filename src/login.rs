@@ -264,37 +264,60 @@ pub const TOUCH_ALL: Touch = Touch {
 
 /// Saves the login under the same store keys as the Go version
 /// (`WriteJIOTVCredentials`), so either binary can use the store.
-pub fn save(store: &crate::store::Store, creds: &Credentials, touch: Touch) -> anyhow::Result<()> {
-    store.set("ssoToken", &creds.sso_token)?;
-    store.set("crm", &creds.crm)?;
-    store.set("uniqueId", &creds.unique_id)?;
-    store.set("accessToken", &creds.access_token)?;
-    store.set("refreshToken", &creds.refresh_token)?;
+pub fn save(
+    store: &crate::store::Store,
+    creds: &Credentials,
+    touch: Touch,
+) -> Result<(), crate::store::StoreError> {
+    let timestamps = store.get_many(&["lastTokenRefreshTime", "lastSSOTokenRefreshTime"]);
     let now = now_unix();
-    if touch.access || store.get_opt("lastTokenRefreshTime").is_none() {
-        store.set("lastTokenRefreshTime", &now)?;
-    }
-    if touch.sso || store.get_opt("lastSSOTokenRefreshTime").is_none() {
-        store.set("lastSSOTokenRefreshTime", &now)?;
-    }
-    let _ = store.delete("jiotv_credentials");
+    let access_timestamp = if touch.access || timestamps[0].is_none() {
+        now.clone()
+    } else {
+        timestamps[0].clone().unwrap_or_default()
+    };
+    let sso_timestamp = if touch.sso || timestamps[1].is_none() {
+        now
+    } else {
+        timestamps[1].clone().unwrap_or_default()
+    };
+    store.set_many_and_remove(
+        &[
+            ("ssoToken", &creds.sso_token),
+            ("crm", &creds.crm),
+            ("uniqueId", &creds.unique_id),
+            ("accessToken", &creds.access_token),
+            ("refreshToken", &creds.refresh_token),
+            ("lastTokenRefreshTime", &access_timestamp),
+            ("lastSSOTokenRefreshTime", &sso_timestamp),
+        ],
+        &["jiotv_credentials"],
+    )?;
     Ok(())
 }
 
 /// Loads the login saved by either this or the Go version.
 pub fn load(store: &crate::store::Store) -> Option<Credentials> {
-    let access_token = store.get_opt("accessToken").unwrap_or_default();
-    let sso_token = store.get_opt("ssoToken").unwrap_or_default();
+    let values = store.get_many(&[
+        "accessToken",
+        "ssoToken",
+        "crm",
+        "uniqueId",
+        "refreshToken",
+        "jiotv_credentials",
+    ]);
+    let access_token = values[0].clone().unwrap_or_default();
+    let sso_token = values[1].clone().unwrap_or_default();
     if access_token.is_empty() && sso_token.is_empty() {
         // Written by earlier builds of this rewrite.
-        return serde_json::from_str(&store.get_opt("jiotv_credentials")?).ok();
+        return serde_json::from_str(&values[5].clone()?).ok();
     }
     Some(Credentials {
         sso_token,
-        crm: store.get_opt("crm").unwrap_or_default(),
-        unique_id: store.get_opt("uniqueId").unwrap_or_default(),
+        crm: values[2].clone().unwrap_or_default(),
+        unique_id: values[3].clone().unwrap_or_default(),
         access_token,
-        refresh_token: store.get_opt("refreshToken").unwrap_or_default(),
+        refresh_token: values[4].clone().unwrap_or_default(),
     })
 }
 
@@ -308,8 +331,8 @@ pub fn last_refresh(store: &crate::store::Store, sso: bool) -> Option<u64> {
     store.get_opt(key)?.parse().ok()
 }
 
-pub fn clear(store: &crate::store::Store) -> anyhow::Result<()> {
-    for key in [
+pub fn clear(store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+    store.clear_many(&[
         "ssoToken",
         "crm",
         "uniqueId",
@@ -318,9 +341,7 @@ pub fn clear(store: &crate::store::Store) -> anyhow::Result<()> {
         "lastTokenRefreshTime",
         "lastSSOTokenRefreshTime",
         "jiotv_credentials",
-    ] {
-        let _ = store.delete(key);
-    }
+    ])?;
     Ok(())
 }
 
@@ -449,5 +470,46 @@ mod tests {
         assert_eq!(loaded.unique_id, "c");
         clear(&store).unwrap();
         assert!(load(&store).is_none());
+    }
+
+    #[test]
+    fn a_committed_save_reports_durability_but_leaves_the_login_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        store.fail_dir_sync_for_test();
+        let creds = Credentials {
+            sso_token: "a".into(),
+            crm: "b".into(),
+            unique_id: "c".into(),
+            access_token: "d".into(),
+            refresh_token: "e".into(),
+        };
+        let error = save(&store, &creds, TOUCH_ALL).unwrap_err();
+        assert!(error.committed());
+        assert_eq!(store.get_opt("accessToken").as_deref(), Some("d"));
+        assert_eq!(load(&store).unwrap().refresh_token, "e");
+        let reopened = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(reopened.get_opt("accessToken").as_deref(), Some("d"));
+    }
+
+    #[test]
+    fn a_committed_clear_reports_durability_but_removes_the_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let creds = Credentials {
+            sso_token: "a".into(),
+            crm: "b".into(),
+            unique_id: "c".into(),
+            access_token: "d".into(),
+            refresh_token: "e".into(),
+        };
+        save(&store, &creds, TOUCH_ALL).unwrap();
+        store.fail_dir_sync_for_test();
+        let error = clear(&store).unwrap_err();
+        assert!(error.committed());
+        assert!(load(&store).is_none());
+        assert!(store.get_opt("accessToken").is_none());
+        let reopened = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        assert!(reopened.get_opt("accessToken").is_none());
     }
 }

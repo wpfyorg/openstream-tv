@@ -7,6 +7,7 @@ mod airtel_state;
 #[path = "beta_stub_airtel_state.rs"]
 mod airtel_state;
 mod api;
+mod api_transfer;
 mod autostart;
 mod catchup;
 mod cli;
@@ -22,6 +23,7 @@ mod fastway_state;
 mod http_client;
 mod keyed_locks;
 mod login;
+mod login_transfer;
 #[cfg(feature = "beta")]
 mod playbox;
 #[cfg(feature = "beta")]
@@ -29,6 +31,7 @@ mod playbox_state;
 #[cfg(not(feature = "beta"))]
 #[path = "beta_stub_playbox_state.rs"]
 mod playbox_state;
+mod provider_lock;
 mod public_origin;
 mod secureurl;
 mod server;

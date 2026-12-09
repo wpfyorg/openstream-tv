@@ -53,11 +53,39 @@ fn should_refresh(
     }
 }
 
+/// Whether a failed save already replaced the store. The in-memory snapshot must follow a
+/// committed replacement even though durability could not be confirmed.
+fn apply_saved_credentials(
+    tv: &crate::television::Television,
+    credentials: crate::television::Credentials,
+    result: Result<(), crate::store::StoreError>,
+    label: &str,
+) -> bool {
+    match result {
+        Ok(()) => {
+            tv.set_credentials(credentials);
+            true
+        }
+        Err(error) if error.committed() => {
+            // Keep memory on the same tokens the store already published; rolling back would make
+            // playback use an older access token than a restart.
+            tracing::warn!("JioTV {label} refresh was saved but not made durable: {error}");
+            tv.set_credentials(credentials);
+            true
+        }
+        Err(error) => {
+            tracing::warn!("JioTV {label} refresh was not saved: {error}");
+            false
+        }
+    }
+}
+
 /// Refreshes the JioTV access and SSO tokens when they are due, like
 /// `EnsureFreshTokens`. Failures are logged and the request carries on with
 /// the tokens it has.
 pub async fn ensure_fresh(state: &AppState) {
     let _guard = state.tv.refresh_lock.lock().await;
+    let _provider_guard = crate::provider_lock::acquire().await;
     let Some(mut creds) = state.tv.creds.read().unwrap().clone() else {
         return;
     };
@@ -79,16 +107,19 @@ pub async fn ensure_fresh(state: &AppState) {
     if access_due {
         match client.refresh(&creds, &device_id).await {
             Ok(refreshed) => {
-                creds = refreshed;
-                let _ = crate::login::save(
+                let result = crate::login::save(
                     &state.store,
-                    &creds,
+                    &refreshed,
                     crate::login::Touch {
                         access: true,
                         sso: false,
                     },
                 );
-                state.tv.set_credentials(creds.clone());
+                // Carry only a committed access token into the SSO refresh. Otherwise a later SSO
+                // save could persist a token this process deliberately kept out of memory.
+                if apply_saved_credentials(&state.tv, refreshed.clone(), result, "access token") {
+                    creds = refreshed;
+                }
             }
             Err(e) => tracing::warn!("JioTV access token refresh failed: {e}"),
         }
@@ -105,7 +136,7 @@ pub async fn ensure_fresh(state: &AppState) {
     if sso_due {
         match client.refresh_sso(&creds, &device_id).await {
             Ok(refreshed) => {
-                let _ = crate::login::save(
+                let result = crate::login::save(
                     &state.store,
                     &refreshed,
                     crate::login::Touch {
@@ -113,7 +144,7 @@ pub async fn ensure_fresh(state: &AppState) {
                         sso: true,
                     },
                 );
-                state.tv.set_credentials(refreshed);
+                apply_saved_credentials(&state.tv, refreshed, result, "SSO token");
             }
             Err(e) => tracing::warn!("JioTV SSO token refresh failed: {e}"),
         }
@@ -146,5 +177,50 @@ mod tests {
     #[test]
     fn non_jwt_token_has_no_exp() {
         assert_eq!(jwt_exp("not-a-jwt"), None);
+    }
+
+    fn refreshed(access: &str) -> crate::television::Credentials {
+        crate::television::Credentials {
+            sso_token: "sso".into(),
+            crm: "crm".into(),
+            unique_id: "unique".into(),
+            access_token: access.into(),
+            refresh_token: "refresh".into(),
+        }
+    }
+
+    #[test]
+    fn a_committed_refresh_save_is_adopted_in_memory() {
+        let tv = crate::television::Television::new(reqwest::Client::new());
+        apply_saved_credentials(
+            &tv,
+            refreshed("new-access"),
+            Err(crate::store::StoreError::NotDurable(std::io::Error::other(
+                "injected directory sync failure",
+            ))),
+            "access token",
+        );
+        assert_eq!(
+            tv.creds.read().unwrap().as_ref().unwrap().access_token,
+            "new-access"
+        );
+    }
+
+    #[test]
+    fn an_uncommitted_refresh_save_leaves_memory_on_the_previous_token() {
+        let tv = crate::television::Television::new(reqwest::Client::new());
+        tv.set_credentials(refreshed("old-access"));
+        apply_saved_credentials(
+            &tv,
+            refreshed("new-access"),
+            Err(crate::store::StoreError::Io(std::io::Error::other(
+                "injected write failure",
+            ))),
+            "access token",
+        );
+        assert_eq!(
+            tv.creds.read().unwrap().as_ref().unwrap().access_token,
+            "old-access"
+        );
     }
 }

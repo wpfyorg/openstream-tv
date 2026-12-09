@@ -11,9 +11,10 @@ export class ApiError extends Error {
 // The /k/<key>/ prefix when the page was opened through a key link.
 export const keyBase = location.pathname.match(/^\/k\/[0-9a-f]{32}\//)?.[0] ?? null;
 
-export async function api(path, { method = "GET", body } = {}) {
+export async function api(path, { method = "GET", body, signal } = {}) {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),

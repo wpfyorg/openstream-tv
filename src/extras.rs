@@ -80,7 +80,7 @@ impl Device {
 
 /// Tokens from a completed login. JSON field names match the Go struct's
 /// tags exactly (store compatibility).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Credentials {
     pub number: String,
     #[serde(rename = "ssoToken", default)]
@@ -95,6 +95,22 @@ pub struct Credentials {
     pub auth_token: String,
     #[serde(rename = "refreshToken", default)]
     pub refresh_token: String,
+}
+
+/// Why saving a JioTV+ login failed. The encode case never touched the store; the store case
+/// distinguishes a write that never landed from one whose rename already committed.
+#[derive(Debug, thiserror::Error)]
+pub enum CredentialsSaveError {
+    #[error("could not encode the JioTV+ login: {0}")]
+    Encode(#[from] serde_json::Error),
+    #[error(transparent)]
+    Store(#[from] crate::store::StoreError),
+}
+
+impl CredentialsSaveError {
+    pub fn committed(&self) -> bool {
+        matches!(self, CredentialsSaveError::Store(error) if error.committed())
+    }
 }
 
 impl Credentials {
@@ -123,31 +139,51 @@ impl Credentials {
         }
     }
 
+    fn decode(json: &str) -> Option<Credentials> {
+        let cr: Credentials = serde_json::from_str(json).ok()?;
+        if cr.sso_token.is_empty() {
+            return None;
+        }
+        Some(cr)
+    }
+
+    /// Loads a saved login and migrates a legacy `tvplus_credentials` record when it is still the
+    /// record this caller read. The migration is compare-and-swap under the store lock, so a
+    /// concurrent logout that removes both keys cannot be undone by an older read.
     pub fn load(store: &crate::store::Store) -> Option<Credentials> {
         let (json, from_old) = match store.get_opt(STORE_KEY_CREDENTIALS) {
             Some(j) => (j, false),
             None => (store.get_opt(STORE_KEY_CREDENTIALS_OLD)?, true),
         };
-        let cr: Credentials = serde_json::from_str(&json).ok()?;
-        if cr.sso_token.is_empty() {
-            return None;
-        }
+        let cr = Self::decode(&json)?;
         if from_old {
-            let _ = store.set(STORE_KEY_CREDENTIALS, &json);
+            let _ = store.migrate_legacy_key(
+                STORE_KEY_CREDENTIALS_OLD,
+                &json,
+                STORE_KEY_CREDENTIALS,
+                &json,
+            );
         }
         Some(cr)
     }
 
-    pub fn save(&self, store: &crate::store::Store) -> anyhow::Result<()> {
+    /// Reads either the current or legacy record without writing anything. Transfer discovery,
+    /// status, preview and export use this so a read cannot resurrect a just-logged-out session.
+    pub fn load_read_only(store: &crate::store::Store) -> Option<Credentials> {
+        let json = store
+            .get_opt(STORE_KEY_CREDENTIALS)
+            .or_else(|| store.get_opt(STORE_KEY_CREDENTIALS_OLD))?;
+        Self::decode(&json)
+    }
+
+    pub fn save(&self, store: &crate::store::Store) -> Result<(), CredentialsSaveError> {
         store.set(STORE_KEY_CREDENTIALS, &serde_json::to_string(self)?)?;
         Ok(())
     }
 }
 
-pub fn delete_credentials(store: &crate::store::Store) -> anyhow::Result<()> {
-    let _ = store.delete(STORE_KEY_CREDENTIALS);
-    let _ = store.delete(STORE_KEY_CREDENTIALS_OLD);
-    Ok(())
+pub fn delete_credentials(store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+    store.clear_many(&[STORE_KEY_CREDENTIALS, STORE_KEY_CREDENTIALS_OLD])
 }
 
 /// Maps an extra-source channel ID (`ex_<contentId>`) to its content ID, or
@@ -377,7 +413,10 @@ impl Client {
             .header("number", n)
             .header("identifierid", identifier_id)
             .body("");
-        let resp = req.send().await?;
+        let resp = req
+            .timeout(crate::http_client::METADATA_TIMEOUT)
+            .send()
+            .await?;
         check_status(&resp, "sendotp")?;
         Ok(resp.json().await?)
     }
@@ -466,7 +505,11 @@ impl Client {
         for (k, v) in self.login_headers() {
             req = req.header(&k, v);
         }
-        let resp = req.json(&body).send().await?;
+        let resp = req
+            .json(&body)
+            .timeout(crate::http_client::METADATA_TIMEOUT)
+            .send()
+            .await?;
         check_status(&resp, "verifyotp")?;
         let v: VerifyOtpResponse = resp.json().await?;
         if v.sso_token.is_empty() {
@@ -533,6 +576,7 @@ impl Client {
             .header("persistentRefreshToken", "true")
             .header("x-platform", PLATFORM)
             .json(&Body { number: number_b64 })
+            .timeout(crate::http_client::METADATA_TIMEOUT)
             .send()
             .await?;
         check_status(&resp, "exchangetoken")?;
@@ -587,6 +631,7 @@ impl Client {
                 app_name: APP_NAME.to_string(),
                 device_id: self.device.android_id.clone(),
             })
+            .timeout(crate::http_client::METADATA_TIMEOUT)
             .send()
             .await?;
         check_status(&resp, "refreshtoken")?;

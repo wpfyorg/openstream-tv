@@ -76,6 +76,7 @@ pub async fn auth_state(
         "passwordSet": state.access.has_password(),
         "authenticated": authed,
         "keyPresented": key_presented,
+        "authDisabled": state.config.disable_auth,
     }))
 }
 
@@ -205,6 +206,15 @@ pub async fn status(State(state): State<SharedState>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
         "jiotv": {"loggedIn": state.tv.logged_in()},
         "extras": {"enabled": state.extras.enabled(), "connected": state.extras.connected()},
+        "providerTransfer": {
+            "jiotv": crate::login::load(&state.store)
+                .map(|credentials| crate::login_transfer::jiotv_credentials_complete(&credentials))
+                .unwrap_or(false),
+            "jiotv_plus": state.extras.enabled()
+                && crate::extras::Credentials::load_read_only(&state.store)
+                    .map(|credentials| crate::login_transfer::jiotv_plus_credentials_complete(&credentials))
+                    .unwrap_or(false),
+        },
         "fastway": {"enabled": state.fastway.enabled(), "connected": state.fastway.connected()},
         "catalogue": {
             "activeProduct": state.active_product().as_str(),
@@ -434,8 +444,20 @@ pub async fn jiotv_verify_otp(
             );
         }
     };
-    if crate::login::save(&state.store, &creds, crate::login::TOUCH_ALL).is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "cannot save the login");
+    let _provider_guard = crate::provider_lock::acquire().await;
+    match crate::login::save(&state.store, &creds, crate::login::TOUCH_ALL) {
+        Ok(()) => {}
+        // The rename already published the login. Adopt it below and report success rather than
+        // telling the user the OTP failed after their session was actually written.
+        Err(e) if e.committed() => {
+            tracing::warn!("JioTV login was saved but not made durable: {e}");
+        }
+        Err(e) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("cannot save the login: {e}"),
+            );
+        }
     }
     // Signing in to a provider makes it the one the catalogue is drawn from.
     if let Err(e) = state.set_active_product(crate::state::ActiveProduct::Tv) {
@@ -455,13 +477,34 @@ pub async fn jiotv_logout(State(state): State<SharedState>) -> Response {
     if state.config.disable_logout {
         return err(StatusCode::FORBIDDEN, "logout is disabled");
     }
-    let _ = crate::login::clear(&state.store);
+    let _provider_guard = crate::provider_lock::acquire().await;
+    match crate::login::clear(&state.store) {
+        Ok(()) => {
+            clear_jiotv_runtime(&state);
+            Json(json!({"status": true})).into_response()
+        }
+        // The store already removed the login. Clear runtime state to match it, but do not claim
+        // a confirmed logout when a restart might still restore the file.
+        Err(e) if e.committed() => {
+            clear_jiotv_runtime(&state);
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the JioTV login was cleared but not made durable: {e}"),
+            )
+        }
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("cannot clear the saved JioTV login: {e}"),
+        ),
+    }
+}
+
+fn clear_jiotv_runtime(state: &std::sync::Arc<AppState>) {
     state.invalidate_context();
     state.tv.clear_credentials();
     state.extras.invalidate_account_context();
     state.invalidate_context();
-    crate::epg::trigger_regeneration(&state);
-    Json(json!({"status": true})).into_response()
+    crate::epg::trigger_regeneration(state);
 }
 
 pub async fn rotate_key(State(state): State<SharedState>) -> Response {
@@ -525,6 +568,7 @@ pub async fn extras_verify_otp(
     if !state.extras.enabled() {
         return err(StatusCode::BAD_REQUEST, "extras is not enabled");
     }
+    let _provider_guard = crate::provider_lock::acquire().await;
     let before = state.extras.credentials_marker();
     // Rotate the moment verified credentials replace the old account's, not when
     // the token exchange that follows finishes: for that whole network wait the
@@ -570,6 +614,7 @@ pub async fn extras_logout(State(state): State<SharedState>) -> Response {
     if state.config.disable_logout {
         return err(StatusCode::FORBIDDEN, "logout is disabled");
     }
+    let _provider_guard = crate::provider_lock::acquire().await;
     state.invalidate_context();
     match state.extras.logout(&state.store) {
         Ok(()) => {
@@ -577,7 +622,20 @@ pub async fn extras_logout(State(state): State<SharedState>) -> Response {
             crate::epg::trigger_regeneration(&state);
             Json(json!({"status": true})).into_response()
         }
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        // `logout` already dropped the runtime credentials when the remove committed. Report the
+        // durability failure instead of a plain success.
+        Err(e) if e.committed() => {
+            state.invalidate_context();
+            crate::epg::trigger_regeneration(&state);
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the JioTV+ login was cleared but not made durable: {e}"),
+            )
+        }
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("cannot clear the saved JioTV+ login: {e}"),
+        ),
     }
 }
 
@@ -2373,6 +2431,119 @@ mod tests {
         assert_eq!(s.secure.current_epoch(), before + 2, "logout");
     }
 
+    fn jiotv_store_credentials() -> crate::television::Credentials {
+        crate::television::Credentials {
+            sso_token: "redacted-sso".into(),
+            crm: "1000000001".into(),
+            unique_id: "redacted-unique".into(),
+            access_token: "redacted-access".into(),
+            refresh_token: "redacted-refresh".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_committed_jiotv_logout_clears_runtime_and_reports_durability() {
+        let s = state();
+        crate::login::save(
+            &s.store,
+            &jiotv_store_credentials(),
+            crate::login::TOUCH_ALL,
+        )
+        .unwrap();
+        s.tv.set_credentials(jiotv_store_credentials());
+        s.store.fail_dir_sync_for_test();
+
+        let response = jiotv_logout(State(s.clone())).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!s.tv.logged_in());
+        assert!(crate::login::load(&s.store).is_none());
+        let body = response_json(response).await;
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("not made durable"));
+    }
+
+    #[tokio::test]
+    async fn a_jiotv_logout_that_never_replaced_the_store_keeps_the_runtime_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_str().unwrap()).unwrap());
+        let s = state_with(
+            store,
+            Arc::new(crate::extras_state::ExtrasState::new(false, None)),
+        );
+        crate::login::save(
+            &s.store,
+            &jiotv_store_credentials(),
+            crate::login::TOUCH_ALL,
+        )
+        .unwrap();
+        s.tv.set_credentials(jiotv_store_credentials());
+        std::fs::remove_dir_all(dir.path()).unwrap();
+
+        let response = jiotv_logout(State(s.clone())).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(s.tv.logged_in(), "the saved login still exists");
+        assert!(crate::login::load(&s.store).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_committed_extras_logout_clears_runtime_and_reports_durability() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_str().unwrap()).unwrap());
+        let extras = Arc::new(crate::extras_state::ExtrasState::new(true, None));
+        let s = state_with(store, extras);
+        let credentials = crate::extras::Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "redacted-access".into(),
+            refresh_token: "redacted-refresh".into(),
+        };
+        credentials.save(&s.store).unwrap();
+        s.extras.init(&s.http, &s.store);
+        assert!(s.extras.connected());
+        s.store.fail_dir_sync_for_test();
+
+        let response = extras_logout(State(s.clone())).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!s.extras.connected());
+        assert!(crate::extras::Credentials::load(&s.store).is_none());
+        let body = response_json(response).await;
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("not made durable"));
+    }
+
+    #[tokio::test]
+    async fn an_extras_logout_that_never_replaced_the_store_keeps_the_runtime_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_str().unwrap()).unwrap());
+        let extras = Arc::new(crate::extras_state::ExtrasState::new(true, None));
+        let s = state_with(store, extras);
+        let credentials = crate::extras::Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "redacted-access".into(),
+            refresh_token: "redacted-refresh".into(),
+        };
+        credentials.save(&s.store).unwrap();
+        s.extras.init(&s.http, &s.store);
+        assert!(s.extras.connected());
+        std::fs::remove_dir_all(dir.path()).unwrap();
+
+        let response = extras_logout(State(s.clone())).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(s.extras.connected(), "the saved login still exists");
+        assert!(crate::extras::Credentials::load(&s.store).is_some());
+    }
+
     #[test]
     fn session_cookie_is_secure_only_for_tls_logins() {
         assert!(session_cookie_header("abc", true).ends_with("; Secure"));
@@ -2402,6 +2573,67 @@ mod tests {
                 assert_eq!(json[provider]["connected"], false, "{provider} connected");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn status_does_not_offer_transfer_for_disabled_extras() {
+        let s = state();
+        crate::extras::Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "redacted-access".into(),
+            refresh_token: "redacted-refresh".into(),
+        }
+        .save(&s.store)
+        .unwrap();
+
+        let json = response_json(status(State(s)).await).await;
+        assert_eq!(json["providerTransfer"]["jiotv_plus"], false);
+    }
+
+    #[tokio::test]
+    async fn status_reads_legacy_extras_without_migrating_or_resurrecting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_str().unwrap()).unwrap());
+        let extras = Arc::new(crate::extras_state::ExtrasState::new(true, None));
+        let s = state_with(store, extras);
+        s.extras.init(&s.http, &s.store);
+        let credentials = crate::extras::Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "redacted-access".into(),
+            refresh_token: "redacted-refresh".into(),
+        };
+        s.store
+            .set(
+                crate::extras::STORE_KEY_CREDENTIALS_OLD,
+                &serde_json::to_string(&credentials).unwrap(),
+            )
+            .unwrap();
+
+        let json = response_json(status(State(s.clone())).await).await;
+        assert_eq!(json["providerTransfer"]["jiotv_plus"], true);
+        assert!(
+            s.store
+                .get_opt(crate::extras::STORE_KEY_CREDENTIALS)
+                .is_none(),
+            "status must not migrate a legacy record"
+        );
+
+        s.store
+            .clear_many(&[
+                crate::extras::STORE_KEY_CREDENTIALS,
+                crate::extras::STORE_KEY_CREDENTIALS_OLD,
+            ])
+            .unwrap();
+        let json = response_json(status(State(s)).await).await;
+        assert_eq!(json["providerTransfer"]["jiotv_plus"], false);
     }
 
     #[cfg(feature = "beta")]
