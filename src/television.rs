@@ -658,47 +658,66 @@ impl Television {
     }
 
     async fn plans(&self) -> Option<std::sync::Arc<ActivePlansResponse>> {
-        let _guard = self.plan_lock.lock().await;
-        let (creds, revision) = {
-            let current = self.creds.read().unwrap();
-            (
-                current.clone()?,
-                self.plan_revision
-                    .load(std::sync::atomic::Ordering::Acquire),
-            )
-        };
-        let scope = creds.learned_account();
-        if scope.is_empty() {
-            return None;
-        }
-        if let Some((owner, plan, at)) = self.plan_summary_cache.read().unwrap().as_ref() {
-            if revision == *owner
-                && at.elapsed()
-                    < if plan.is_some() {
-                        PLAN_SUMMARY_CACHE_TTL
-                    } else {
-                        Duration::from_secs(30)
-                    }
-            {
-                return plan.clone();
+        let epoch = self.login_epoch();
+        let deadline = tokio::time::Instant::now() + crate::http_client::METADATA_TIMEOUT;
+        let _guard = tokio::time::timeout_at(deadline, self.plan_lock.lock())
+            .await
+            .ok()?;
+        for _ in 0..2 {
+            let (creds, revision) = {
+                let current = self.creds.read().unwrap();
+                if self.login_epoch() != epoch {
+                    return None;
+                }
+                (
+                    current.clone()?,
+                    self.plan_revision
+                        .load(std::sync::atomic::Ordering::Acquire),
+                )
+            };
+            if creds.learned_account().is_empty() {
+                return None;
             }
-        }
-        // Unit tests supply their endpoint explicitly; catalogue fixtures never contact Jio.
-        let plan = self
-            .plans_from(self.plans_endpoint.as_deref()?, &creds)
+            if let Some((owner, plan, at)) = self.plan_summary_cache.read().unwrap().as_ref() {
+                if revision == *owner
+                    && at.elapsed()
+                        < if plan.is_some() {
+                            PLAN_SUMMARY_CACHE_TTL
+                        } else {
+                            Duration::from_secs(30)
+                        }
+                {
+                    return plan.clone();
+                }
+            }
+            if self.login_epoch() != epoch || tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            // A same-account renewal can invalidate the request, but not the caller's account.
+            // Retry once with the renewed credentials inside the original metadata deadline.
+            // Unit tests supply their endpoint explicitly; catalogue fixtures never contact Jio.
+            let plan = tokio::time::timeout_at(
+                deadline,
+                self.plans_from(self.plans_endpoint.as_deref()?, &creds),
+            )
             .await
             .ok()
+            .and_then(Result::ok)
             .map(std::sync::Arc::new);
-        let mut cache = self.plan_summary_cache.write().unwrap();
-        if self
-            .plan_revision
-            .load(std::sync::atomic::Ordering::Acquire)
-            != revision
-        {
-            return None;
+            let mut cache = self.plan_summary_cache.write().unwrap();
+            if self.login_epoch() != epoch {
+                return None;
+            }
+            if self
+                .plan_revision
+                .load(std::sync::atomic::Ordering::Acquire)
+                == revision
+            {
+                *cache = Some((revision, plan.clone(), Instant::now()));
+                return plan;
+            }
         }
-        *cache = Some((revision, plan.clone(), Instant::now()));
-        plan
+        None
     }
 
     async fn plans_from(
@@ -1657,28 +1676,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn renewing_credentials_discards_a_pending_old_token_plan_failure() {
+    async fn renewing_credentials_retries_an_old_token_plan_failure() {
+        check_plan_transition(true, true).await;
+    }
+
+    #[tokio::test]
+    async fn renewing_credentials_keeps_the_available_view_filtered() {
+        check_plan_transition(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn replacing_the_account_does_not_retry_the_old_lookup() {
+        check_plan_transition(false, false).await;
+    }
+
+    async fn check_plan_transition(renewal: bool, old_request_fails: bool) {
         use axum::response::IntoResponse;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
+        let requests = Arc::new(AtomicUsize::new(0));
         let now = crate::availability::now();
         let app = axum::Router::new().route(
             "/plans",
             axum::routing::get({
                 let entered = entered.clone();
                 let release = release.clone();
+                let requests = requests.clone();
                 move |headers: axum::http::HeaderMap| async move {
-                    if headers.get("accesstoken").and_then(|v| v.to_str().ok())
-                        == Some("fixture-old")
-                    {
+                    requests.fetch_add(1, Ordering::Relaxed);
+                    let old = headers.get("accesstoken").and_then(|v| v.to_str().ok())
+                        == Some("fixture-old");
+                    if old {
                         entered.notify_one();
                         release.notified().await;
-                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                        if old_request_fails {
+                            return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                        }
                     }
+                    let channel = if old { 99 } else { 1 };
                     axum::Json(serde_json::json!({"PackageInfo":[{
                         "subscriptionstart": now-5, "subscriptionend": now+600,
-                        "packageDetail": {"channels":[{"id":1}]}
+                        "packageDetail": {"channels":[{"id":channel}]}
                     }]}))
                     .into_response()
                 }
@@ -1698,22 +1738,37 @@ mod tests {
         let tv = Arc::new(tv);
         let pending = tokio::spawn({
             let tv = tv.clone();
-            async move { tv.plan_summary().await }
+            async move { tv.plans().await }
         });
         tokio::time::timeout(Duration::from_secs(5), entered.notified())
             .await
             .unwrap();
-        tv.set_refreshed_credentials(Credentials {
-            access_token: "fixture-renewed".into(),
-            ..creds
-        });
-        assert_eq!(tv.login_epoch(), epoch);
+        if renewal {
+            tv.set_refreshed_credentials(Credentials {
+                access_token: "fixture-renewed".into(),
+                ..creds
+            });
+            assert_eq!(tv.login_epoch(), epoch);
+        } else {
+            tv.set_credentials(Credentials {
+                access_token: "fixture-new".into(),
+                unique_id: "fixture-other-account".into(),
+                ..creds
+            });
+            assert_ne!(tv.login_epoch(), epoch);
+        }
         release.notify_one();
-        assert!(tokio::time::timeout(Duration::from_secs(5), pending)
+        let plan = tokio::time::timeout(Duration::from_secs(5), pending)
             .await
             .unwrap()
-            .unwrap()
-            .is_none());
+            .unwrap();
+        if renewal {
+            assert_eq!(plan.unwrap().channel_ids(now), HashSet::from(["1".into()]));
+            assert_eq!(requests.load(Ordering::Relaxed), 2);
+        } else {
+            assert!(plan.is_none());
+            assert_eq!(requests.load(Ordering::Relaxed), 1);
+        }
         assert_eq!(
             tv.current_plan_channels().await,
             HashSet::from(["1".into()])
