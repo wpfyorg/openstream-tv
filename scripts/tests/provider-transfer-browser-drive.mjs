@@ -169,11 +169,41 @@ await clickText("Preview import");
 await waitText("Confirm import");
 console.log("destination-preview-ok");
 
+if (mode === "navigated") {
+  // Pause delivery to the Settings instance, not the server write. The operation must finish
+  // after the hash router destroys the form and be visible in the replacement Settings view.
+  await evaluate(`(() => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, options) => {
+      const response = originalFetch(input, options);
+      if (input === "/api/provider-login-transfer/import") {
+        const resumed = new Promise((resolve) => { window.fixtureResumeImport = resolve; });
+        await resumed;
+      }
+      return response;
+    };
+  })()`);
+}
 await clickText("Confirm import");
+if (mode === "navigated") {
+  await waitFor("typeof window.fixtureResumeImport === 'function'");
+  await evaluate("location.hash = '#/channels'");
+  await waitFor("!document.body.innerText.includes('Encrypted login file')");
+  const canUnload = "window.dispatchEvent(new Event('beforeunload', { cancelable: true }))";
+  if (await evaluate(canUnload)) throw new Error("leaving Settings lost the pending import guard");
+  await evaluate("window.fixtureResumeImport()");
+  await waitFor(canUnload);
+  await evaluate("location.hash = '#/settings'");
+  await waitText("could not confirm the write was durable");
+  if (await evaluate("document.querySelector('input[type=file]') !== null")) {
+    throw new Error("returning to Settings restored the abandoned import form");
+  }
+  console.log("destination-navigated-warning-retained");
+}
 if (mode === "success") {
   await waitText("Provider login imported");
   console.log("destination-success-message");
-} else if (mode === "committed") {
+} else if (mode === "committed" || mode === "navigated") {
   await waitText("could not confirm the write was durable");
   console.log("destination-committed-message");
 } else if (mode === "drop") {
