@@ -724,35 +724,6 @@ pub fn jiotv_transfer_session(
     )
 }
 
-/// Whether the stored JioTV login has every token the transfer file requires. The status endpoint
-/// uses the same rule as export so the UI never offers a login that export would refuse.
-pub fn jiotv_credentials_complete(credentials: &television::Credentials) -> bool {
-    [
-        credentials.access_token.as_str(),
-        credentials.crm.as_str(),
-        credentials.refresh_token.as_str(),
-        credentials.sso_token.as_str(),
-        credentials.unique_id.as_str(),
-    ]
-    .iter()
-    .all(|value| !value.is_empty())
-}
-
-/// Whether the stored JioTV+ login has every token the transfer file requires.
-pub fn jiotv_plus_credentials_complete(credentials: &extras::Credentials) -> bool {
-    [
-        credentials.auth_token.as_str(),
-        credentials.number.as_str(),
-        credentials.refresh_token.as_str(),
-        credentials.sso_token.as_str(),
-        credentials.subscriber_id.as_str(),
-        credentials.unique.as_str(),
-        credentials.user_id.as_str(),
-    ]
-    .iter()
-    .all(|value| !value.is_empty())
-}
-
 /// Builds the portable JioTV+ session. Device identity (`extras_device`) never enters the file.
 pub fn jiotv_plus_transfer_session(
     credentials: &extras::Credentials,

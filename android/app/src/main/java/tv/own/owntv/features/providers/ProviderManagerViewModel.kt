@@ -415,7 +415,9 @@ class ProviderManagerViewModel(
                 ProviderSessionMutationFailure.STALE_LOGIN,
                 ProviderSessionMutationFailure.ACCOUNT_MISMATCH,
                 ProviderSessionMutationFailure.INVALID_SESSION,
-                ProviderSessionMutationFailure.EXISTING_SESSION -> null
+                ProviderSessionMutationFailure.EXISTING_SESSION,
+                ProviderSessionMutationFailure.EXPIRED_SESSION,
+                ProviderSessionMutationFailure.INVALID_CLOCK -> null
             }
         }
         _state.update { it.copy(mutationNotice = notice) }
@@ -530,7 +532,9 @@ class ProviderManagerViewModel(
                     )
                 ProviderSessionMutationFailure.INVALID_SESSION ->
                     setLogin(LoginState.Failed(provider, LoginFailure.Expired))
-                ProviderSessionMutationFailure.EXISTING_SESSION ->
+                ProviderSessionMutationFailure.EXISTING_SESSION,
+                ProviderSessionMutationFailure.EXPIRED_SESSION,
+                ProviderSessionMutationFailure.INVALID_CLOCK ->
                     setLogin(LoginState.Failed(provider, LoginFailure.Expired))
             }
         }

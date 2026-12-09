@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,15 @@ import tv.own.owntv.ui.components.OwnTVSpinner
 @Composable
 fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val vm: SettingsViewModel = koinViewModel()
+    val profileSettings = org.koin.compose.koinInject<tv.own.owntv.core.settings.SettingsRepository>()
+    val profileDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.ProfileDao>()
+    var activeAdultProfile by remember { mutableStateOf(false) }
+    LaunchedEffect(profileSettings, profileDao) {
+        profileSettings.activeProfileId.collect { id ->
+            val profile = if (id >= 0L) profileDao.observeById(id).first() else null
+            activeAdultProfile = tv.own.owntv.features.setup.shouldShowPairedPhonePlaylistInput(id, profile?.isKids != false)
+        }
+    }
     val sources by vm.sources.collectAsStateWithLifecycle()
     val importState by vm.importState.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
@@ -82,6 +93,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var showAdd by remember { mutableStateOf(false) }
     // Within "Add source": null = the provider chooser, else the chosen path.
     var addMode by remember { mutableStateOf<AddMode?>(null) }
+    var typeM3uFromPairedPhone by remember { mutableStateOf(false) }
     // The native Provider Manager, opened from the add-source chooser: sign-in, provider switch and
     // sign-out with its own controls and dialogs. It is the only way a playlist can be added here.
     var showProviders by remember { mutableStateOf(false) }
@@ -219,6 +231,10 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 SettingsViewModel.ImportState.Idle -> when (addMode) {
                     null -> AddSourceChooserScreen(
                         onProviders = { showProviders = true },
+                        onManualPlaylist = { typeM3uFromPairedPhone = false; addMode = AddMode.MANUAL },
+                        onTypeFromPairedPhone = if (activeAdultProfile) {
+                            { typeM3uFromPairedPhone = true; addMode = AddMode.MANUAL }
+                        } else null,
                         onBack = { showAdd = false },
                         modifier = Modifier,
                     )
@@ -233,6 +249,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         modifier = Modifier,
                     )
                     AddMode.MANUAL -> AddSourceScreen(
+                        typeM3uFromPairedPhone = typeM3uFromPairedPhone,
                         onStartXtream = { n, server, u, p, ua, ref, epg, autoRefresh, live, movies, series, isDefault, preferHls, catchupPreferHls ->
                             vm.addXtream(n.ifBlank { defaultIptvName }, server, u, p, ua, epg, autoRefresh, live, movies, series, isDefault, preferHls, catchupPreferHls, httpReferer = ref)
                         },

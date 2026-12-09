@@ -3,9 +3,10 @@ import { channelVisibility } from "./channelAvailability.js";
 import { signsOutOn401 } from "./authPolicy.js";
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, committed = false) {
     super(message);
     this.status = status;
+    this.committed = committed;
   }
 }
 
@@ -31,7 +32,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
     if (res.status === 401 && signsOutOn401(path, data?.message)) {
       window.dispatchEvent(new CustomEvent("openstream:signed-out"));
     }
-    throw new ApiError(res.status, data?.message || res.statusText);
+    throw new ApiError(res.status, data?.message || res.statusText, data?.committed === true);
   }
   return data;
 }
