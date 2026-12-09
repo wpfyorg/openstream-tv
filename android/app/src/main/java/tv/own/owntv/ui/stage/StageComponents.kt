@@ -878,6 +878,7 @@ fun StageStill(
     lineSize: Int,
     modifier: Modifier = Modifier,
     progress: Float? = null,
+    channelTile: Boolean = false,
     artwork: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -887,7 +888,7 @@ fun StageStill(
     Column(
         modifier
             .width(width)
-            .stageLift(focused, StageFocus.POSTER)
+            .then(if (channelTile) Modifier else Modifier.stageLift(focused, StageFocus.POSTER))
             .stageClickable(interaction, true, onClick, null),
     ) {
         Box(
@@ -907,7 +908,10 @@ fun StageStill(
                 .clip(RoundedCornerShape(r)),
         ) {
             artwork()
-            if (progress != null && progress > 0f) {
+            if (channelTile && progress != null && progress > 0f) {
+                StageProgress(progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = 12.mpx, end = 12.mpx, bottom = 8.mpx), flat = true)
+            } else if (progress != null && progress > 0f) {
                 Box(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.mpx)
                         .background(Color.Black.copy(alpha = 0.5f)),

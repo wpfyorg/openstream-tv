@@ -63,6 +63,8 @@ fun HomeLiveRow(
     start: Dp,
     track: (FocusRequester) -> Unit,
     modifier: Modifier = Modifier,
+    spotlightStyle: Boolean = false,
+    onChannelFocused: (ChannelEntity) -> Unit = {},
 ) {
     val onNow = mode == HomeLiveRowMode.ON_NOW
     val shown = if (onNow) guide.channels else channels
@@ -71,20 +73,37 @@ fun HomeLiveRow(
         HomeRowHeader(title, small = if (onNow) stringResource(R.string.home_row_on_now) else null, start = start)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(20.mpx),
-            contentPadding = PaddingValues(start = start, end = 64.mpx),
+            contentPadding = PaddingValues(start = start, end = 64.mpx, top = if (spotlightStyle) 8.mpx else 0.mpx),
             modifier = Modifier.focusRestorer().focusGroup(),
         ) {
             itemsIndexed(shown, key = { _, c -> c.id }) { index, channel ->
-                OnNowCard(
-                    channel = channel,
-                    programme = if (onNow) currentProgramme(guide.programmes[channel.id].orEmpty(), guide.now) else null,
-                    now = guide.now,
-                    onClick = { onChannelClick(channel.id, shown) },
-                    modifier = Modifier
-                        .then(if (index == 0 && firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
-                        .tracked(track = track)
-                        .onFocusChanged { if (it.hasFocus) onFocus() },
-                )
+                val programme = if (onNow) currentProgramme(guide.programmes[channel.id].orEmpty(), guide.now) else null
+                val card = Modifier
+                    .then(if (index == 0 && firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                    .tracked(track = track)
+                    .onFocusChanged { if (it.hasFocus) { onFocus(); onChannelFocused(channel) } }
+                if (spotlightStyle) {
+                    tv.own.owntv.ui.stage.StageStill(
+                        title = channel.name,
+                        line = programme?.title,
+                        onClick = { onChannelClick(channel.id, shown) },
+                        width = 250.mpx,
+                        height = 141.mpx,
+                        channelTile = true,
+                        titleSize = 19,
+                        lineSize = 15,
+                        progress = programme?.let { programmeProgress(it, guide.now) },
+                        modifier = card,
+                    ) { HomeChannelLogoStill(channel) }
+                } else {
+                    OnNowCard(
+                        channel = channel,
+                        programme = programme,
+                        now = guide.now,
+                        onClick = { onChannelClick(channel.id, shown) },
+                        modifier = card,
+                    )
+                }
             }
         }
     }

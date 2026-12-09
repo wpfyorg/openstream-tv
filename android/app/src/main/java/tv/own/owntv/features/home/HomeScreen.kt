@@ -343,6 +343,34 @@ fun HomeScreen(
     }
 
     val hero = state.heroItems.getOrNull(state.activeHeroIndex)
+    val firstLiveCard = (state.heroItems.firstOrNull() as? HeroItem.LiveHero)?.channel
+        ?.takeIf { renderRows.firstOrNull() == HomeRow.HERO }
+    var focusedHomeChannelId by remember(firstLiveCard?.id) { mutableStateOf<Long?>(null) }
+    val liveSpotlight = firstLiveCard?.let { first ->
+        listOfNotNull((hero as? HeroItem.LiveHero)?.channel)
+            .plus(state.recentLive).plus(state.favoriteLive)
+            .firstOrNull { it.id == focusedHomeChannelId } ?: first
+    }
+    var homeClock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(liveSpotlight != null) {
+        if (liveSpotlight == null) return@LaunchedEffect
+        while (true) {
+            homeClock = System.currentTimeMillis()
+            kotlinx.coroutines.delay(60_000L - homeClock % 60_000L)
+        }
+    }
+    val resolvedSpotlight by androidx.compose.runtime.produceState<Pair<Long, HomeSpotlightProgramme>?>(null, liveSpotlight?.id, homeClock) {
+        value = null
+        val channel = liveSpotlight ?: return@produceState
+        // Fast D-pad moves only update the still; pause before asking the local guide.
+        kotlinx.coroutines.delay(180)
+        value = channel.id to vm.spotlightProgramme(channel, homeClock)
+    }
+    val spotlightProgramme = liveSpotlight?.let { channel ->
+        val entries = state.recentGuide.programmes[channel.id].orEmpty()
+            .ifEmpty { state.favoriteGuide.programmes[channel.id].orEmpty() }
+        resolvedSpotlight?.takeIf { it.first == channel.id }?.second ?: homeSpotlightProgramme(entries, homeClock)
+    }
     // Scroll only as far as the focused row needs to be fully on screen (focus on Favourite
     // channels leaves Keep watching and the folded title where they are). The TV default instead pins
     // the focused item a third of the way down, which slid the whole page up on every ▼. The hero
@@ -528,10 +556,16 @@ fun HomeScreen(
                             }
 
                             HomeRow.HERO -> if (state.heroItems.isNotEmpty()) {
+                                if (liveSpotlight != null && spotlightProgramme != null) {
+                                    HomeChannelSpotlight(liveSpotlight, spotlightProgramme, homeClock, contentStart)
+                                }
                                 KeepWatchingRow(
                                     title = row.displayTitle(),
                                     items = state.heroItems,
                                     big = fullBleed && !inRows,
+                                    spotlightStyle = liveSpotlight != null,
+                                    guide = state.recentGuide.programmes,
+                                    now = homeClock,
                                     start = contentStart,
                                     metadata = state.heroMetadata,
                                     previewIndex = previewIndex,
@@ -546,6 +580,7 @@ fun HomeScreen(
                                             }
                                             inRows = true
                                             focusedHeroIndex = index
+                                            focusedHomeChannelId = (state.heroItems.getOrNull(index) as? HeroItem.LiveHero)?.channel?.id
                                             vm.onHeroUserNavigate(index)
                                             vm.setHeroFocused(true)
                                             onChildFocused()
@@ -589,6 +624,8 @@ fun HomeScreen(
                                 guide = state.recentGuide,
                                 onChannelClick = onPlayChannel,
                                 onFocus = onNonHeroFocused,
+                                spotlightStyle = liveSpotlight != null,
+                                onChannelFocused = { focusedHomeChannelId = it.id },
                                 firstItemFocusRequester = firstItemFocusRequester,
                                 start = contentStart,
                                 track = track,
@@ -602,6 +639,8 @@ fun HomeScreen(
                                 guide = state.favoriteGuide,
                                 onChannelClick = onPlayChannel,
                                 onFocus = onNonHeroFocused,
+                                spotlightStyle = liveSpotlight != null,
+                                onChannelFocused = { focusedHomeChannelId = it.id },
                                 firstItemFocusRequester = firstItemFocusRequester,
                                 start = contentStart,
                                 track = track,
@@ -1169,6 +1208,9 @@ private fun KeepWatchingRow(
     title: String,
     items: List<HeroItem>,
     big: Boolean,
+    spotlightStyle: Boolean,
+    guide: Map<Long, List<tv.own.owntv.core.database.entity.EpgProgrammeEntity>>,
+    now: Long,
     start: Dp,
     metadata: Map<String, HomeHeroMetadata>,
     previewIndex: Int,
@@ -1199,7 +1241,7 @@ private fun KeepWatchingRow(
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy((if (big) 24 else 20).mpx),
-            contentPadding = PaddingValues(start = start, end = 64.mpx),
+            contentPadding = PaddingValues(start = start, end = 64.mpx, top = if (spotlightStyle) 8.mpx else 0.dp),
             modifier = Modifier.onFocusChanged { rowHasFocus = it.hasFocus }.focusRestorer().focusGroup(),
         ) {
             itemsIndexed(items, key = { _, item -> item.heroKey() }) { index, item ->
@@ -1209,19 +1251,23 @@ private fun KeepWatchingRow(
                     is HeroItem.SeriesHero -> homeStill(meta?.backdropUrl, item.series.backdropUrl, item.series.posterUrl, null)
                     is HeroItem.LiveHero -> homeStill(null, null, null, item.channel.logoUrl)
                 }
+                val featuredLive = (item as? HeroItem.LiveHero)?.takeIf { spotlightStyle }
+                val current = featuredLive?.let { live -> homeSpotlightProgramme(guide[live.channel.id].orEmpty(), now).current }
                 StageStill(
                     title = when (item) {
                         is HeroItem.MovieHero -> item.item.title
                         is HeroItem.SeriesHero -> item.series.name
                         is HeroItem.LiveHero -> item.channel.name
                     },
-                    line = keepWatchingLine(item),
+                    line = current?.title ?: keepWatchingLine(item),
                     onClick = { onPlay(item) },
-                    width = w.mpx,
-                    height = h.mpx,
+                    width = if (spotlightStyle) 250.mpx else w.mpx,
+                    height = if (spotlightStyle) 141.mpx else h.mpx,
+                    channelTile = featuredLive != null,
                     titleSize = if (big) 20 else 19,
                     lineSize = if (big) 16 else 15,
-                    progress = item.durationMs.takeIf { it > 0 }?.let { item.positionMs.toFloat() / it },
+                    progress = current?.let { ((now - it.startMs).toDouble() / (it.stopMs - it.startMs)).toFloat() }
+                        ?: item.durationMs.takeIf { it > 0 }?.let { item.positionMs.toFloat() / it },
                     modifier = Modifier
                         .then(if (index == 0) Modifier.focusRequester(firstFocusRequester) else Modifier)
                         .tracked(track = track)
@@ -1230,7 +1276,9 @@ private fun KeepWatchingRow(
                     // The video sits under the still, which lifts off once frames arrive. (A TextureView
                     // hidden at alpha 0 is never drawn, so it never gets the surface the engine needs.)
                     if (index == previewIndex) PreviewTexture(engine, Modifier.fillMaxSize())
-                    if (index != previewIndex || engineState != HeroPreviewEngine.State.PLAYING) StillArtwork(still)
+                    if (index != previewIndex || engineState != HeroPreviewEngine.State.PLAYING) {
+                        if (featuredLive != null) HomeChannelLogoStill(featuredLive.channel) else StillArtwork(still)
+                    }
                 }
             }
         }

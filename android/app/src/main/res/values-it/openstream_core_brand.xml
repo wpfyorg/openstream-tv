@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_help_language">
+        <item quantity="one">La lingua di tutti i menu e messaggi di OpenStream TV. <xliff:g id="count">%1$d</xliff:g> lingua; segue la lingua del TV finché non ne scegli una.</item>
+        <item quantity="many">La lingua di tutti i menu e messaggi di OpenStream TV. <xliff:g id="count">%1$d</xliff:g> lingue; segue la lingua del TV finché non ne scegli una.</item>
+        <item quantity="other">La lingua di tutti i menu e messaggi di OpenStream TV. <xliff:g id="count">%1$d</xliff:g> lingue; segue la lingua del TV finché non ne scegli una.</item>
+    </plurals>
+    <string name="app_icon_restart_message">Hai scelto una nuova icona e un nuovo logo. Verranno applicati al riavvio di OpenStream TV.</string>
+    <string name="app_icon_restart_title">Riavviare OpenStream TV?</string>
+    <string name="auto_start_notification_text">OpenStream TV si apre quando la TV si risveglia</string>
+    <string name="common_own_tv_user">Utente OpenStream TV</string>
+    <string name="companion_add_page_title">OpenStream TV — Aggiungi fonte</string>
+    <string name="companion_backup_description">Scegli un file di backup di OpenStream TV (.own oppure un precedente .json) e premi Invia. Verrà trasferito alla TV: prendi il telecomando e scegli lì cosa ripristinare.</string>
+    <string name="companion_backup_page_title">OpenStream TV — Ripristina backup</string>
+    <string name="companion_download_description">La TV ha preparato un file di backup di OpenStream TV. Tocca il pulsante per salvarlo su questo dispositivo (owntv-backup.own). Conservalo in un luogo sicuro: potrai ripristinarlo in seguito.</string>
+    <string name="companion_download_page_title">OpenStream TV — Scarica backup</string>
+    <string name="companion_edit_page_title">OpenStream TV — Modifica fonte</string>
+    <string name="companion_image_page_title">OpenStream TV — Immagine di sfondo</string>
+    <string name="companion_pin_page_title">OpenStream TV — Inserisci PIN</string>
+    <string name="companion_saved_page_title">OpenStream TV — Inviato</string>
+    <string name="content_epg_own_player">Player OpenStream TV</string>
+    <string name="content_exit_owntv">Uscire da OpenStream TV?</string>
+    <string name="content_storage_folder_fallback">La cartella dei download non è disponibile al momento, quindi i download vengono salvati nella cartella di OpenStream TV finché non torna disponibile.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g> vuole sincronizzarsi da solo con questo dispositivo ogni volta che OpenStream TV è aperto su entrambi. Entra solo ciò che consenti su questo dispositivo, e ciascuno dei due può disattivarla.</string>
+    <string name="local_auto_sync_listen_description">Attivo: i dispositivi abbinati possono sincronizzarsi con questo ogni volta che OpenStream TV è aperto qui. Disattivo: solo mentre la modalità sincronizzazione è attiva.</string>
+    <string name="local_sync_browser_body">Questo indirizzo è per l\'app OpenStream TV sull\'altro dispositivo. Apri lì Sincronizzazione locale e scegli questo dispositivo dall\'elenco.</string>
+    <string name="local_sync_browser_title">Sincronizzazione locale OpenStream TV</string>
+    <string name="local_sync_error_unreachable">Impossibile raggiungere questo dispositivo. Su di esso apri OpenStream TV → Altro → Sincronizzazione locale e attiva la Modalità sincronizzazione. Entrambi devono essere sulla stessa rete Wi-Fi.</string>
+    <string name="player_trailer_blocked_title">Questo trailer non può essere riprodotto in OpenStream TV</string>
+    <string name="recording_failed_drm">Questo canale è protetto da DRM, quindi può essere guardato ma non registrato. La protezione è del tuo provider, non di OpenStream TV.</string>
+    <string name="recovery_title">OpenStream TV non ha potuto aprire il proprio database</string>
+    <string name="settings_app_icon_sheet_mobile">Come appare OpenStream TV nella tua schermata Home. L’app si riavvia una volta.</string>
+    <string name="settings_app_icon_summary">Colore dell\'icona e del logo di OpenStream TV</string>
+    <string name="settings_app_startup_description">Cosa apre OpenStream TV all\'avvio</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description">Questo dispositivo esegue Android <xliff:g id="android_version">%1$s</xliff:g>. Sotto Android 12 il TV non può comunicare a OpenStream TV a quali frequenze di aggiornamento può passare senza problemi, quindi cambiare la frequenza potrebbe far andare in nero lo schermo per un secondo o due — a volte più di una volta durante un programma.\n\nTi consigliamo di lasciare disattivata qui la frequenza di aggiornamento automatica. Se il tuo TV cambia frequenza senza intoppi, attivala e prova: puoi disattivarla di nuovo in qualsiasi momento.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description_mobile">Questo dispositivo esegue Android <xliff:g id="android_version">%1$s</xliff:g>. Sotto Android 12 il dispositivo non può comunicare a OpenStream TV a quali frequenze di aggiornamento può passare senza problemi, quindi cambiare la frequenza potrebbe far andare in nero lo schermo per un secondo o due — a volte più di una volta durante un programma.\n\nTi consigliamo di lasciare disattivata qui la frequenza di aggiornamento automatica. Se il tuo schermo cambia frequenza senza intoppi, attivala e prova: puoi disattivarla di nuovo in qualsiasi momento.</string>
+    <string name="settings_auto_start_boot_description">Apri OpenStream TV quando la TV si accende</string>
+    <string name="settings_auto_start_wake_description">Apri OpenStream TV quando la TV esce dallo standby</string>
+    <string name="settings_catchup_player_internal">Player di OpenStream TV</string>
+    <string name="settings_dns_toggle_description">Risolvi tutte le ricerche dei domini di OpenStream TV tramite un server DNS personalizzato.</string>
+    <string name="settings_ffmpeg_audio_description">Attivo: ExoPlayer può decodificare anche l\'audio per cui il dispositivo non ha un decoder, come DTS, TrueHD o MP2. I decoder del dispositivo restano prioritari. Disattivo: ExoPlayer usa solo i decoder del dispositivo. mpv decodifica sempre con FFmpeg. Modificarlo riavvia OpenStream TV.</string>
+    <string name="settings_ffmpeg_audio_restart_message">Il decoder audio cambia dopo il riavvio di OpenStream TV.</string>
+    <string name="settings_help_app_icon">L’icona di OpenStream TV nella schermata Home del TV. Il launcher potrebbe impiegare un momento a mostrare la modifica.</string>
+    <string name="settings_help_auto_start_boot">Apre OpenStream TV da solo quando la TV ha finito di avviarsi, sulla schermata scelta in Avvio dell’app. Android permette a un’app di aprirsi da sola solo se può essere mostrata sopra altre app, quindi attivando questa opzione si apre la schermata di quel permesso. Alcune TV non lo offrono e lì l’avvio automatico non può funzionare.</string>
+    <string name="settings_help_auto_start_wake">Apre OpenStream TV ogni volta che la TV esce dallo standby, anche se l’hai risvegliata per un’altra app. Se Avvio dell’app apre un canale, ogni risveglio avvia quel flusso. Finché è attivo, OpenStream TV tiene un piccolo servizio in background con una notifica silenziosa. Come l’avvio automatico all’accensione, richiede il permesso di essere mostrato sopra altre app.</string>
+    <string name="settings_help_bg_background">Stage mostra i colori tenui di OpenStream TV. Immagine mostra una tua immagine dietro ogni schermata. Semplice è un fondo scuro e uniforme.</string>
+    <string name="settings_help_brand_accent">Il logo di OpenStream TV nel menu, in Informazioni e nella configurazione mostra il triangolo di riproduzione nel tuo colore d’accento. L’icona nella schermata Home mantiene i suoi colori.</string>
+    <string name="settings_help_check_updates">Cerca subito su GitHub una versione più recente di OpenStream TV e propone di installarla. Playlist, preferiti e impostazioni restano come sono.</string>
+    <string name="settings_help_fonts">Il carattere usato in tutto OpenStream TV e la dimensione del testo. Le finestre usano lo stesso carattere.</string>
+    <string name="settings_help_pip">Premi Home o apri un’altra app mentre un video è a schermo intero o nel mini player e continuerà in una piccola finestra sopra il resto della TV. Riapri OpenStream TV per tornare a schermo intero; chiudi la finestra per interrompere la riproduzione. Multivista resta in OpenStream TV.</string>
+    <string name="settings_help_startup">Cosa mostra OpenStream TV all’avvio: la Home, l’ultimo canale guardato, i preferiti o un canale a tua scelta.</string>
+    <string name="settings_help_theme">OpenStream TV è pensato per il tema scuro. Sistema segue l’impostazione del TV, se c’è; Chiaro è adatto a una stanza luminosa.</string>
+    <string name="settings_help_update_startup">Cerca una nuova versione a ogni avvio di OpenStream TV e ti avvisa se c’è. Nulla viene installato senza chiederlo.</string>
+    <string name="settings_language_contribution_description">Scansiona il codice QR oppure apri il link per scegliere una qualsiasi lingua disponibile e contribuire a tutti e sei i componenti di traduzione di OpenStream TV.</string>
+    <string name="settings_language_contribution_qr_description">Codice QR della panoramica del progetto di traduzione di OpenStream TV</string>
+    <string name="settings_language_help_translate">Aiutaci a tradurre OpenStream TV nella tua lingua</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help">Usa <xliff:g id="language">%1$s</xliff:g> in OpenStream TV, qualunque sia la lingua del televisore.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV segue la lingua del televisore (ora <xliff:g id="language">%1$s</xliff:g>). Scegline una qui sotto per usarla solo in OpenStream TV.</string>
+    <string name="settings_live_tune_timeout_description">Se entro questo tempo un canale in diretta non ha mostrato immagini, OpenStream TV smette di provare e te lo dice, invece di lasciare uno schermo nero mentre passa in rassegna tutti i suoi lettori. «Mai» continua a provare, cosa che su un canale rimosso dal tuo provider può richiedere ben oltre un minuto. Le attese richieste dal provider non vengono conteggiate.</string>
+    <string name="settings_metadata_clear_advanced_message">La tua chiave API TMDB e l’indirizzo del tuo server verranno eliminati da questo dispositivo e OpenStream TV tornerà al servizio condiviso integrato con la sua quota giornaliera.</string>
+    <string name="settings_metadata_fair_share">Il servizio di metadati integrato è condiviso da tutti gli utenti di OpenStream TV, quindi ogni dispositivo riceve ogni giorno la propria quota. Se esaurisci la tua quota, locandine e descrizioni si interrompono finché non viene rinnovata: le informazioni della tua playlist continuano a funzionare normalmente. Aggiungere una tua chiave API TMDB o un tuo server elimina il limite: è gratuito e una chiave personale non ha praticamente alcun limite.</string>
+    <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · nessuna configurazione</string>
+    <string name="settings_open_subtitles_access_priority">Lascia entrambi i campi vuoti per usare il Worker condiviso di OpenStream TV. Un URL Worker personalizzato ha priorità su una chiave API diretta. Le sessioni dell’account restano specifiche per profilo.</string>
+    <string name="settings_proxy_description">Instrada tutto il traffico e la riproduzione di OpenStream TV attraverso un proxy HTTP.</string>
+    <string name="settings_recording_timers_inexact">Questo dispositivo non permette a OpenStream TV di impostare sveglie esatte, quindi una registrazione può partire con qualche minuto di ritardo. Le registrazioni iniziano prima per compensare.</string>
+    <string name="settings_restore_remote_description">Su qualsiasi dispositivo con browser sulla stessa Wi-Fi — telefono, computer o un’altra TV — scansiona il QR (o apri l’URL), inserisci questo PIN, scegli il file di backup di OpenStream TV e invialo. Poi scegli qui cosa ripristinare.</string>
+    <string name="settings_sources_probe_unknown">OpenStream TV non è riuscito a stabilire quanti canali consente questo provider.</string>
+    <string name="settings_sources_probe_warning">Molti provider non dicono mai quanti canali puoi guardare contemporaneamente, così OpenStream TV lo scopre aprendone alcuni e vedendo quali resistono. Tutto ciò che è in riproduzione si fermerà e l’operazione può richiedere fino a due minuti.</string>
+    <string name="settings_surround_forced_description">Surround — invia Dolby/DTS a un vero ricevitore 5.1/7.1. Se l\'audio va in muto o ha degli intoppi, OpenStream TV torna comunque allo stereo e te lo segnala.</string>
+    <string name="setup_byo_source_description">OpenStream TV è un player: aggiungi la tua fonte Xtream, M3U o Stalker.</string>
+    <string name="setup_disclaimer">OpenStream TV è solo un player multimediale. Non include canali, playlist né contenuti. Sei responsabile dell\'aggiunta delle tue fonti Xtream, M3U o Stalker accessibili legalmente.</string>
+    <string name="setup_line_app_icon">Come appare OpenStream TV nella schermata iniziale della TV</string>
+    <string name="setup_line_app_icon_mobile">Come appare OpenStream TV nella tua schermata Home</string>
+    <string name="setup_set_up_owntv">Configura OpenStream TV</string>
+    <string name="setup_sync_device_description">Copia tutto dall’altro dispositivo OpenStream TV tramite Wi-Fi</string>
+    <string name="setup_welcome_title">Benvenuto in OpenStream TV</string>
+    <string name="sports_alerts_footnote">Con OpenStream TV chiuso, gli avvisi arrivano di solito entro un minuto. Se il telefono resta a lungo fermo con lo schermo spento, Android può trattenerli fino a circa 15 minuti. La scheda risultato in diretta non viene trattenuta.</string>
+    <string name="sports_alerts_when_closed">Avvisi con OpenStream TV chiuso</string>
+    <string name="sports_no_playlist_body">Risultati, classifiche e avvisi funzionano anche senza. Con una playlist, OpenStream TV trova ogni canale che trasmette questa partita.</string>
+    <string name="sports_sport_buttons_description">I miei sport: solo quelli che hai scelto. Tutti gli sport: ogni campionato che OpenStream TV conosce, con un caricamento più lungo.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> è pronto (hai la v<xliff:g id="current">%2$s</xliff:g>).</string>
+</resources>

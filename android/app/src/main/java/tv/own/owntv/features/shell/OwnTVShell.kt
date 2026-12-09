@@ -470,6 +470,27 @@ fun OwnTVShell(
     }
     val historyChannels = remember(historyEntries) { historyEntries.map { it.channel } }
     val historyWatchedAt = remember(historyEntries) { historyEntries.associate { it.channel.id to it.watchedAt } }
+    // Fullscreen history is scoped to the active profile/source and rechecked against current parental
+    // and customization eligibility. The HUD gets channel identity/art only, never stream URLs.
+    val recentHudChannels by produceState(emptyList<tv.own.owntv.core.database.entity.ChannelEntity>(), playerMode, zapSource, activeProfileId, activePlaylistId, previewChannel?.id) {
+        if (playerMode != PlayerMode.FULLSCREEN || zapSource != MainSection.LIVE_TV || activeProfileId == null) {
+            value = emptyList()
+        } else {
+            value = runCatching {
+                liveVm.historyChannels(8).map { it.channel }
+                    .filter { liveVm.isVisibleToActiveProfile(it) }
+                    .distinctBy { it.id }
+                    .take(6)
+            }.getOrDefault(emptyList())
+        }
+    }
+    val selectRecentHudChannel: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit = { channel ->
+        scope.launch {
+            if (liveVm.isVisibleToActiveProfile(channel)) {
+                liveVm.ensurePlayingByIdAsync(channel.id)
+            }
+        }
+    }
     val historyNowPlaying = overlayNowPlaying // one shared map; the history rail adds to it below
     LaunchedEffect(historyChannels) { liveVm.ensureNowPlaying(historyChannels) }
     // The single most-recent resumable item, surfaced as a shared top-bar "Continue" chip.
@@ -1981,25 +2002,16 @@ fun OwnTVShell(
                             val epg by liveVm.nowNext.collectAsStateWithLifecycle()
                             val archiveEpg by liveVm.archiveNowNext.collectAsStateWithLifecycle()
                             val watching by liveVm.watchingWallMs.collectAsStateWithLifecycle()
-                            // Stacked: what was on air at the replayed moment, then what is on air now.
-                            // The live row is dimmed while an archive plays — it is context, not the
-                            // thing being watched — and returns to full strength back at the live edge.
-                            androidx.compose.foundation.layout.Column(
-                                horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(7.dp),
-                            ) {
-                                if (watching != null) {
-                                    tv.own.owntv.features.shell.components.LiveEpgCard(
-                                        epg = archiveEpg,
-                                        variant = tv.own.owntv.features.shell.components.EpgCardVariant.ARCHIVE,
-                                        atMs = watching,
-                                    )
-                                }
-                                tv.own.owntv.features.shell.components.LiveEpgCard(
-                                    epg = epg,
-                                    modifier = if (watching == null) Modifier else Modifier.alpha(0.55f),
-                                )
-                            }
+                            // The Final Player's Now Playing header: what was on air at the replayed
+                            // moment is the title, and the live edge's current programme is the side
+                            // column. At the live edge the guide's own now/next pair is the header.
+                            tv.own.owntv.features.shell.components.LiveNowPlayingHeader(
+                                epg = epg,
+                                archive = archiveEpg.takeIf { watching != null },
+                                atMs = watching,
+                                channelName = previewChannel?.name.orEmpty(),
+                                showProgress = !(isTunedLive && canRewindLive),
+                            )
                         }
                     } else null,
                     matchLine = matchSession?.takeIf { sportsConfig.scoreInInfoBar }?.let { s ->
@@ -2013,8 +2025,8 @@ fun OwnTVShell(
                     sources = previewChannel?.takeIf { isTunedLive }?.let { ch ->
                         tv.own.owntv.player.HudSources(load = { channelVersions.of(ch) }, playingId = ch.id, onPick = liveVm::ensurePlaying)
                     },
-
-
+                    recentLiveChannels = recentHudChannels,
+                    onSelectRecentLiveChannel = selectRecentHudChannel,
                     modifier = Modifier.fillMaxSize(),
                 )
                 goalToast?.let { a ->

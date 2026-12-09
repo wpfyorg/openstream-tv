@@ -7,6 +7,7 @@
   translated strings continue to serve the screens they own.
 -->
 <resources>
+    <string name="ost_home_programme_next">Up next %1$s · %2$s</string>
     <string name="ost_accent_openstream_red">OpenStream red</string>
     <string name="ost_app_name">OpenStream TV</string>
     <!-- The first-run welcome is a brand surface too; keep the native Name, not upstream's. -->
@@ -150,4 +151,8 @@
     <!-- The player's quality badge: the tier of the picture the engine is decoding right now
          (design node R0fNp, beside the LIVE badge). These are the four tiers as the design names
          them; a translator may shorten or re-case them but should not change the tiering. -->
+    <string name="ost_player_quality_sd">SD</string>
+    <string name="ost_player_quality_hd">HD</string>
+    <string name="ost_player_quality_fhd">FHD</string>
+    <string name="ost_player_quality_uhd">4K</string>
 </resources>
