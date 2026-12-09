@@ -337,6 +337,7 @@ internal fun hlsKeyFailureDiagnostics(
     keyPolicy: PlaybackHeaderPolicy,
     mediaPolicy: PlaybackHeaderPolicy,
     keyUriAuthorization: HlsKeyUriAuthorization? = null,
+    allowKeyUriHdnea: Boolean = false,
 ): HlsKeyFailureDiagnostics {
     val url = runCatching { requestUri.toString().toHttpUrl() }.getOrNull()
     val endpoint = url?.let(keyPolicy::endpointMatch)
@@ -350,7 +351,8 @@ internal fun hlsKeyFailureDiagnostics(
     }
     val mediaHeaders = url?.let(mediaPolicy::headersFor).orEmpty()
     val keyHeadersPresent = keyHeaders.isNotEmpty()
-    val keyTargetMatches = endpoint?.matches == true
+    // Match keyTransport's authorization decision: exact headers or playlist proof, not just URL shape.
+    val keyTargetMatches = exactKeyHeaders.isNotEmpty() || playlistAuthorized
     val mediaFallbackMatches = mediaHeaders.isNotEmpty()
     val profile = when {
         keyHeadersPresent -> HlsKeyHeaderProfile.KEY
@@ -358,7 +360,7 @@ internal fun hlsKeyFailureDiagnostics(
         else -> HlsKeyHeaderProfile.NONE
     }
     val cookieSource = when {
-        keyHeadersPresent && url?.let(::keyUriHdneaToken) != null -> HlsKeyCookieSource.KEY_URI
+        allowKeyUriHdnea && keyTargetMatches && url?.let(::keyUriHdneaToken) != null -> HlsKeyCookieSource.KEY_URI
         keyHeadersPresent && hasHdneaCookie(keyHeaders) -> HlsKeyCookieSource.ROOT_MANIFEST
         mediaFallbackMatches && hasHdneaCookie(mediaHeaders) -> HlsKeyCookieSource.ROOT_MANIFEST
         else -> HlsKeyCookieSource.NONE
@@ -403,6 +405,7 @@ internal class NativeHlsDataSourceFactory(
     private val rootManifestUri: Uri? = null,
     private val onHttpFailure: ((HlsDataSourceStage, Int, Uri) -> Unit)? = null,
     private val keyUriAuthorization: HlsKeyUriAuthorization? = null,
+    private val logicalPlaylistUri: ((Uri, Uri) -> Uri?)? = null,
     private val manifest: DataSource.Factory = media,
 ) : HlsDataSourceFactory {
     override fun createDataSource(dataType: Int): DataSource {
@@ -412,7 +415,7 @@ internal class NativeHlsDataSourceFactory(
             else -> media.createDataSource()
         }
         if (dataType == C.DATA_TYPE_MANIFEST && keyUriAuthorization != null) {
-            source = HlsPlaylistProvenanceDataSource(source, keyUriAuthorization)
+            source = HlsPlaylistProvenanceDataSource(source, keyUriAuthorization, logicalPlaylistUri)
         }
         val listener = onHttpFailure ?: return source
         return HlsStageDataSource(source, dataType, rootManifestUri, listener)

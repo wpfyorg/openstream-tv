@@ -91,10 +91,25 @@ internal class RollingDashMedia(
         if (manifest != null && request.url != playback.manifestUrl) return clean
         val builder = clean.newBuilder()
         playback.headers.forEach { (k, v) -> if (k.equals("Cookie", true) || k.equals("User-Agent", true)) builder.header(k, v) }
+        // Keep the provider-issued URI untouched. If it already carries an HDNEA query value,
+        // never add a different cookie credential beside it; the query remains the authorized
+        // request identity until the provider supplies a fresh MPD URL.
+        val uriHdnea = request.url.queryParameterValues("hdnea") + request.url.queryParameterValues("__hdnea__")
+        if (uriHdnea.isNotEmpty()) {
+            val cookies = builder.build().header("Cookie").orEmpty().split(';').map(String::trim)
+            val consistent = cookies.filter { part ->
+                val name = part.substringBefore('=').trim()
+                name !in setOf("hdnea", "__hdnea__") ||
+                    part.substringAfter('=', "") in uriHdnea
+            }
+            if (consistent.isEmpty()) builder.removeHeader("Cookie")
+            else builder.header("Cookie", consistent.joinToString("; "))
+        }
         // Null in a manifest snapshot means that generation has no CDN override.
         val cookie = if (manifest != null) manifest.cookie else manifestCookie
         cookie?.takeIf {
-            it.matches(request.url) && it.expiresAt > System.currentTimeMillis()
+            it.matches(request.url) && it.expiresAt > System.currentTimeMillis() &&
+                (uriHdnea.isEmpty() || uriHdnea.all { value -> value == it.value })
         }?.let {
             builder.header("Cookie", "__hdnea__=${it.value}")
         }

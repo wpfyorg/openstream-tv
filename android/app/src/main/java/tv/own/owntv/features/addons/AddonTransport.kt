@@ -10,6 +10,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Callback
@@ -221,7 +222,8 @@ internal object AddonMediaFormats {
  * failure so the caller falls back to Media3's progressive source rather than failing playback.
  */
 internal suspend fun probeMediaMimeType(client: OkHttpClient, url: HttpUrl, stopOnAuthDenial: Boolean = false): String? =
-    withContext(Dispatchers.IO) {
+    withTimeoutOrNull(PROBE_TIMEOUT_SECONDS * 1_000L) {
+        withContext(Dispatchers.IO) {
         val probeClient = client.newBuilder()
             .callTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
@@ -263,6 +265,7 @@ internal suspend fun probeMediaMimeType(client: OkHttpClient, url: HttpUrl, stop
                 },
             )
         }
+    }
     }
 
 /**

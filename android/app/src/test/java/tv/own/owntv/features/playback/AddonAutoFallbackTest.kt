@@ -11,11 +11,18 @@ import kotlinx.coroutines.runBlocking
 import tv.own.owntv.features.addons.AddonStream
 
 class AddonAutoFallbackTest {
-    private fun stream(path: String) = AddonStream(
-        name = null, title = null, description = null,
-        url = "https://media.example.test/$path".toHttpUrl(),
-        unsupported = null, filename = null, videoSize = null,
-    )
+    private fun stream(path: String, userAgent: String? = null) : AddonStream {
+        val url = "https://media.example.test/$path".toHttpUrl()
+        val headers = userAgent?.let {
+            tv.own.owntv.features.addons.AddonMediaHeaders.parse(
+                org.json.JSONObject().put("request", org.json.JSONObject().put("User-Agent", it)), url,
+            )
+        } ?: tv.own.owntv.features.addons.AddonMediaHeaders.empty
+        return AddonStream(
+            name = null, title = null, description = null,
+            url = url, unsupported = null, filename = null, videoSize = null, mediaHeaders = headers,
+        )
+    }
 
     @Test
     fun `retryable player failure resolves only the next advertised candidate`() = runBlocking {
@@ -48,6 +55,17 @@ class AddonAutoFallbackTest {
         assertSame(first, cursor.first())
         assertNull(cursor.afterFailure(AddonPlaybackFailure.HTTP, stillCurrent = true))
         assertEquals(3, index)
+    }
+
+    @Test
+    fun `same URL with different scoped playback headers remains a distinct request`() = runBlocking {
+        val plain = stream("same.m3u8", "Agent One")
+        val alternate = stream("same.m3u8", "Agent Two")
+        var index = 0
+        val cursor = AddonAutoFallback({ listOf(plain, alternate).getOrNull(index++) }, automatic = true)
+        assertSame(plain, cursor.first())
+        assertSame(alternate, cursor.afterFailure(AddonPlaybackFailure.HTTP, stillCurrent = true))
+        assertEquals(2, index)
     }
 
     @Test

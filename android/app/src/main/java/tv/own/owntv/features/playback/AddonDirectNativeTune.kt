@@ -75,7 +75,12 @@ internal class AddonDirectNativeTune(
                 prepare(candidate, expected)
             } catch (error: AddonException) {
                 ensureActive()
-                fail(if (error.failure == AddonFailure.AUTHORIZATION) NativeLiveFailure.UNAUTHORIZED else NativeLiveFailure.UNAVAILABLE)
+                if (isCurrent(expected)) {
+                    fail(if (error.failure == AddonFailure.AUTHORIZATION) NativeLiveFailure.UNAUTHORIZED else NativeLiveFailure.UNAVAILABLE)
+                }
+            } catch (_: Exception) {
+                ensureActive()
+                if (isCurrent(expected)) fail(NativeLiveFailure.UNAVAILABLE)
             }
         }
     }
@@ -99,6 +104,9 @@ internal class AddonDirectNativeTune(
             } catch (_: IllegalArgumentException) {
                 ensureActive()
                 advance(AddonPlaybackFailure.UNSUPPORTED, expected)
+            } catch (_: Exception) {
+                ensureActive()
+                if (isCurrent(expected)) fail(NativeLiveFailure.UNAVAILABLE)
             }
         }
     }

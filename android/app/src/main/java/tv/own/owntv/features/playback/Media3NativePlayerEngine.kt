@@ -133,6 +133,8 @@ internal class Media3NativePlayerEngine(
     private var released = false
     private var positionJob: Job? = null
     private var diagnosticsJob: Job? = null
+    /** Incremented on every observed pause/buffer transition so unsampled interruptions break steady time. */
+    private var playbackInterruptionGeneration = 0L
 
     init {
         player.volume = _volume.value / 100f
@@ -141,7 +143,9 @@ internal class Media3NativePlayerEngine(
         // from Media3 would let one of the app's own listeners pause the other after Ready.
         val ownsAudioFocus = !audioManagedByPlaybackSession && !silentPreview
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, ownsAudioFocus)
-        player.setHandleAudioBecomingNoisy(ownsAudioFocus)
+        // PlaybackSession owns focus, not route-disconnect semantics: audible shell playback still
+        // pauses on headphone removal. Silent previews disable both behaviors.
+        player.setHandleAudioBecomingNoisy(!silentPreview)
         if (silentPreview) {
             // Muted browse previews neither decode audio nor compete for system audio focus.
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -149,6 +153,7 @@ internal class Media3NativePlayerEngine(
         }
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != Player.STATE_READY) playbackInterruptionGeneration++
                 val sink = eventSink ?: return
                 when (playbackState) {
                     Player.STATE_READY -> {
@@ -162,6 +167,10 @@ internal class Media3NativePlayerEngine(
                     // Temporary buffering stays a separate state and reports nothing.
                     Player.STATE_ENDED -> sink.invoke(NativePlayerEvent.Ended)
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) playbackInterruptionGeneration++
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
@@ -308,11 +317,13 @@ internal class Media3NativePlayerEngine(
             // exact per-tune proof from the HTTPS playlist consumed by Media3.
             val diagnoseHlsMediaStages = BuildConfig.DEBUG && jioHls
             val keyPolicy = requireNotNull(keyPolicy)
+            var playlistLogicalUri: ((Uri, Uri) -> Uri?)? = null
             val playlistFactory = keyUriAuthorization?.let { authorization ->
                 val playlistBuilder = mediaClient.newBuilder().cache(null).cookieJar(CookieJar.NO_COOKIES)
                 if (jioTvPlusHls) {
                     val cookies = HlsPlaylistCookies(PlaybackOrigin.of(playback.manifestUrl))
                     activeHlsPlaylistCookies = cookies
+                    playlistLogicalUri = cookies::logicalUriFor
                     playlistBuilder.addInterceptor(cookies.captureAndRetry())
                         .addNetworkInterceptor(cookies.applyReplacement())
                 }
@@ -333,7 +344,7 @@ internal class Media3NativePlayerEngine(
                     rootManifestUri = if (diagnoseHlsMediaStages) Uri.parse(request.manifestUrl) else null,
                     onHttpFailure = if (diagnoseHlsMediaStages) { stage, status, uri ->
                         val keyDiagnostics = if (stage == HlsDataSourceStage.AES_KEY) {
-                            hlsKeyFailureDiagnostics(uri, key, keyPolicy, policy, keyUriAuthorization)
+                            hlsKeyFailureDiagnostics(uri, key, keyPolicy, policy, keyUriAuthorization, allowKeyUriHdnea = jioTvPlusHls)
                         } else {
                             null
                         }
@@ -342,6 +353,7 @@ internal class Media3NativePlayerEngine(
                         null
                     },
                     keyUriAuthorization = keyUriAuthorization,
+                    logicalPlaylistUri = playlistLogicalUri,
                     manifest = playlistFactory,
                 ),
             )
@@ -574,8 +586,16 @@ internal class Media3NativePlayerEngine(
             var lastRendered = -1
             var advancingMs = 0L
             var logged = false
+            var interruptionGeneration = playbackInterruptionGeneration
             while (isActive) {
                 delay(POSITION_SAMPLE_MS)
+                val currentInterruptionGeneration = playbackInterruptionGeneration
+                if (currentInterruptionGeneration != interruptionGeneration) {
+                    interruptionGeneration = currentInterruptionGeneration
+                    lastPosition = -1L
+                    lastRendered = -1
+                    advancingMs = 0L
+                }
                 if (!player.isPlaying) {
                     lastPosition = -1L
                     lastRendered = -1

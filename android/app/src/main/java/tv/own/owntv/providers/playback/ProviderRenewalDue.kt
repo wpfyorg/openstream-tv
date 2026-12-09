@@ -32,13 +32,17 @@ internal fun jiotvSsoRenewalDue(session: ProviderSession, nowMillis: Long): Bool
     val sso = session.credentials.value("ssoToken")?.takeIf { it.isNotBlank() } ?: return false
     return when (val expiry = tokenExpiry(sso, nowMillis)) {
         TokenExpiry.Expired -> true
-        is TokenExpiry.At -> nearExpiry(expiry.epochMillis, session.issuedAtEpochMillis, nowMillis, 3_600_000L)
+        is TokenExpiry.At -> expiresWithinLead(expiry.epochMillis, nowMillis, 3_600_000L)
         TokenExpiry.Unknown -> aged(session.credentials.value("lastSSOTokenRefreshTime"), nowMillis, 23L * 3_600_000L)
     }
 }
 
 private fun nearExpiry(expires: Long, issued: Long, now: Long, lead: Long): Boolean =
     expires <= now || expires - now <= minOf(lead, (expires - issued).coerceAtLeast(0) / 4)
+
+/** SSO has its own JWT lifetime; the access-token issue time cannot cap its renewal lead. */
+private fun expiresWithinLead(expires: Long, now: Long, lead: Long): Boolean =
+    expires <= now || expires - now <= lead
 
 private fun aged(seconds: String?, now: Long, age: Long): Boolean {
     val last = seconds?.toLongOrNull()?.takeIf { it in 1L..(now / 1_000L) } ?: return false

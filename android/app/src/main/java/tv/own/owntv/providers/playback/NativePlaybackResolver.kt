@@ -146,7 +146,7 @@ internal class NativePlaybackResolver(
             val usable = try {
                 refreshForRetry(source, requested, dueAt = now)
             } catch (failure: PlaybackResolutionException) {
-                if (failure.reason != PlaybackFailure.UNAVAILABLE ||
+                if (failure.reason != PlaybackFailure.UNAVAILABLE && failure.reason != PlaybackFailure.UNAUTHORIZED ||
                     requested.session.isExpiredAt(nowMillis()) ||
                     activeSession(provider, revision)?.session != requested.session
                 ) throw failure

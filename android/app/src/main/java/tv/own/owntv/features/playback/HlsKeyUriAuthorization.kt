@@ -234,23 +234,33 @@ internal class HlsKeyUriAuthorization(
 internal class HlsPlaylistProvenanceDataSource(
     private val delegate: DataSource,
     private val authorization: HlsKeyUriAuthorization,
+    private val logicalUriFor: ((Uri, Uri) -> Uri?)? = null,
 ) : DataSource by delegate {
+    private var parserUri: Uri? = null
+
     override fun open(dataSpec: DataSpec): Long {
+        parserUri = null
         authorization.beginPlaylistFetch(dataSpec.uri)
         try {
             val length = delegate.open(dataSpec)
-            authorization.finishPlaylistFetch(delegate.uri)
+            val resolved = delegate.uri
+            parserUri = resolved?.let { logicalUriFor?.invoke(dataSpec.uri, it) ?: it }
+            authorization.finishPlaylistFetch(parserUri)
             return length
         } catch (error: Exception) {
+            parserUri = null
             authorization.clearPlaylistFetch()
             throw error
         }
     }
 
+    override fun getUri(): Uri? = parserUri ?: delegate.uri
+
     override fun close() {
         try {
             delegate.close()
         } finally {
+            parserUri = null
             authorization.clearPlaylistFetch()
         }
     }

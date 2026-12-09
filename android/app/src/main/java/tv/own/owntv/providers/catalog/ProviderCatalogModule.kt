@@ -34,7 +34,7 @@ internal val providerCatalogModule = module {
     single<IptvOrgCatalog> { get<IptvOrgFeed>() }
     single { JioTvAvailabilityStore.forApp(androidContext()) }
     single { JioTvPlanReader(get(), get()) }
-    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get(), planReader = get()) }
+    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.FASTWAY)) { FastwayCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.AIRTEL_XSTREAM)) { AirtelCatalogSource(get()) }
