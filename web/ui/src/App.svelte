@@ -22,6 +22,34 @@
   let searchOpen = $state(false);
 
   let auth = $state({ loading: true, passwordSet: false, authenticated: false });
+
+  // The response can arrive after Settings unmounts. Keep only the operation ID and outcome
+  // in the authenticated app shell, never the file, passphrase, provider IDs, or raw errors.
+  let providerImport = $state(null);
+  let nextProviderImport = 0;
+
+  function beginProviderImport() {
+    if (!auth.authenticated || providerImport?.outcome === "pending") return null;
+    const id = ++nextProviderImport;
+    providerImport = { id, outcome: "pending" };
+    return id;
+  }
+
+  function finishProviderImport(id, outcome) {
+    if (providerImport?.id !== id) return false;
+    providerImport = { id, outcome };
+    return true;
+  }
+
+  function clearProviderImport() {
+    if (providerImport?.outcome !== "pending") providerImport = null;
+  }
+
+  function warnBeforeImportUnload(event) {
+    if (providerImport?.outcome !== "pending") return;
+    event.preventDefault();
+    event.returnValue = "";
+  }
   // The sidebar collapses to an icon rail; the choice survives a reload.
   let collapsed = $state(false);
   const SIDEBAR_KEY = "sidebarCollapsed";
@@ -114,9 +142,11 @@
     try {
       const s = await api("/api/auth/state");
       auth = { loading: false, ...s };
+      if (!auth.authenticated) providerImport = null;
       await refreshProviderStatus();
     } catch {
       auth = { loading: false, passwordSet: true, authenticated: false };
+      providerImport = null;
       activeProduct = "";
       providerConnected = false;
     }
@@ -125,6 +155,7 @@
   async function signOut() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     auth = { ...auth, authenticated: false };
+    providerImport = null;
     activeProduct = "";
     providerConnected = false;
   }
@@ -149,15 +180,18 @@
     window.addEventListener("openstream:extras-changed", refreshProviderStatus);
     const onSignedOut = () => {
       auth = { ...auth, authenticated: false };
+      providerImport = null;
       activeProduct = "";
       providerConnected = false;
     };
     window.addEventListener("openstream:signed-out", onSignedOut);
+    window.addEventListener("beforeunload", warnBeforeImportUnload);
     return () => {
       disposed = true;
       window.clearTimeout(statusTimer);
       window.removeEventListener("openstream:extras-changed", refreshProviderStatus);
       window.removeEventListener("openstream:signed-out", onSignedOut);
+      window.removeEventListener("beforeunload", warnBeforeImportUnload);
     };
   });
 </script>
@@ -255,7 +289,12 @@
         {:else if route.name === "play"}
           <VodPlayer id={route.param} />
         {:else if route.name === "settings"}
-          <Settings />
+          <Settings
+            importOutcome={providerImport?.outcome || null}
+            {beginProviderImport}
+            {finishProviderImport}
+            {clearProviderImport}
+          />
         {:else}
           <div class="panel">
             <h2>Nothing here</h2>
