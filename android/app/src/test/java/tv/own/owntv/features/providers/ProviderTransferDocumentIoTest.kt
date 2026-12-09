@@ -124,7 +124,7 @@ class ProviderTransferDocumentIoTest {
                 request.attach(java.io.Closeable {
                     started.incrementAndGet()
                     allStarted.countDown()
-                    release.await(3, TimeUnit.SECONDS)
+                    release.await()
                 })
             }
             val caller = thread(name = "cancel-document-requests") { requests.forEach { it.cancel() } }
@@ -136,6 +136,99 @@ class ProviderTransferDocumentIoTest {
         } finally {
             release.countDown()
             runner.shutdown()
+        }
+    }
+
+    @Test
+    fun `a rejected asynchronous close never runs on the cancelling caller`() {
+        val closedExecutor = ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1), daemonThreads("rejected-close-test"),
+        ).apply { shutdownNow() }
+        val request = DocumentIoRequest(closedExecutor)
+        val closed = AtomicInteger(0)
+        assertTrue(request.attach(java.io.Closeable { closed.incrementAndGet() }))
+        request.cancel()
+        assertTrue(request.isCancelled())
+        assertEquals(0, closed.get())
+        assertTrue(request.cleanupFailure is java.util.concurrent.RejectedExecutionException)
+    }
+
+    @Test
+    fun `a watchdog close holds the permit after the worker returns`() {
+        val limiter = DocumentIoLimiter(maxLiveReads = 1)
+        val runner = runner(limiter)
+        val request = runner.request()
+        val opened = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        val releaseIo = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        val result = CompletableFuture<DocumentIoOutcome<Unit>>()
+        val caller = thread(name = "watchdog-test") {
+            result.complete(runner.run(DocumentIoKind.READ, request, LONG_DEADLINE, GRACE) {
+                assertTrue(request.attach(java.io.Closeable {
+                    closing.countDown()
+                    releaseClose.await()
+                }))
+                opened.countDown()
+                releaseIo.await()
+            })
+        }
+        try {
+            assertTrue(opened.await(3, TimeUnit.SECONDS))
+            request.cancel()
+            assertTrue(closing.await(3, TimeUnit.SECONDS))
+            releaseIo.countDown()
+            assertEquals(DocumentIoOutcome.Cancelled, result.get(3, TimeUnit.SECONDS))
+            assertFalse(limiter.tryAcquire(DocumentIoKind.READ))
+            releaseClose.countDown()
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
+        } finally {
+            releaseIo.countDown()
+            releaseClose.countDown()
+            runner.shutdown()
+            caller.join(3_000)
+        }
+    }
+
+    @Test
+    fun `an open that completes after cancellation skips reading and closes on its worker`() {
+        val limiter = DocumentIoLimiter(maxLiveReads = 1)
+        val runner = runner(limiter)
+        val request = runner.request()
+        val openedLate = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        val result = CompletableFuture<DocumentIoOutcome<ImportRead>>()
+        val started = CountDownLatch(1)
+        val caller = thread(name = "late-open-test") {
+            result.complete(runner.run(DocumentIoKind.READ, request, LONG_DEADLINE, GRACE) {
+                started.countDown()
+                openedLate.await()
+                val stream = object : InputStream() {
+                    override fun read(): Int = throw AssertionError("read after cancellation")
+                    override fun close() {
+                        closing.countDown()
+                        releaseClose.await()
+                    }
+                }
+                val attached = request.attach(stream)
+                readAndClosePreservingTooLarge(stream, 1024) { !attached || request.isCancelled() }
+            })
+        }
+        try {
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            request.cancel()
+            openedLate.countDown()
+            assertTrue(closing.await(3, TimeUnit.SECONDS))
+            assertFalse(limiter.tryAcquire(DocumentIoKind.READ))
+            releaseClose.countDown()
+            assertEquals(DocumentIoOutcome.Cancelled, result.get(3, TimeUnit.SECONDS))
+            assertTrue(awaitTrue { limiter.live(DocumentIoKind.READ) == 0 })
+        } finally {
+            openedLate.countDown()
+            releaseClose.countDown()
+            runner.shutdown()
+            caller.join(3_000)
         }
     }
 

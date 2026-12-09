@@ -51,6 +51,10 @@ data class ProviderTransferUiState(
     val importFileName: String = "",
     val importSelection: Set<ProviderId> = emptySet(),
     val importApplied: Boolean = false,
+    /** Form identity whose import committed; older completions must not reset a newer form. */
+    val importAppliedFormId: Long? = null,
+    /** The currently selected document is still being read. */
+    val importReadLoading: Boolean = false,
     /** An import write owns the file/preview; a late read must not replace it. */
     val importInProgress: Boolean = false,
 )
@@ -74,6 +78,12 @@ class ProviderTransferViewModel(
     /** The preview/file generation; a reply is published only while its token is current. */
     private val previewGeneration = TransferGeneration()
     private var previewToken: Long? = null
+    private val candidateGeneration = CandidateLoadGeneration()
+
+    /** A form identity must survive leaving and re-entering the screen with this view model. */
+    private val importFormGeneration = TransferGeneration()
+
+    fun nextImportFormId(): Long = importFormGeneration.begin()
 
     /** Export completion ownership; abandoning the workflow invalidates a pending export. */
     private val exportGeneration = TransferGeneration()
@@ -90,8 +100,18 @@ class ProviderTransferViewModel(
     }
 
     private suspend fun loadCandidates() {
-        val candidates = service.exportCandidates()
+        val token = candidateGeneration.begin()
+        val candidates = try {
+            service.exportCandidates()
+        } catch (e: TransferException) {
+            if (candidateGeneration.isCurrent(token)) {
+                _state.update { it.copy(failure = e.failure) }
+            }
+            return
+        }
+        if (!candidateGeneration.isCurrent(token)) return
         _state.update { current ->
+            if (!candidateGeneration.isCurrent(token)) return@update current
             val available = candidates.map { it.provider }.toSet()
             current.copy(
                 candidates = candidates,
@@ -185,9 +205,18 @@ class ProviderTransferViewModel(
         _state.update { it.copy(preview = null, failure = null) }
     }
 
-    fun beginImportRead(): Long = previewGeneration.begin()
+    fun beginImportRead(): Long {
+        val token = previewGeneration.begin()
+        _state.update { it.copy(importReadLoading = true, importBytes = null, importFileName = "", preview = null) }
+        return token
+    }
 
     fun isImportReadCurrent(token: Long): Boolean = previewGeneration.isCurrent(token)
+
+    fun finishImportRead(token: Long) {
+        if (!previewGeneration.isCurrent(token)) return
+        _state.update { it.copy(importReadLoading = false) }
+    }
 
     fun publishImportFile(token: Long, fileName: String, bytes: ByteArray) {
         if (!previewGeneration.isCurrent(token)) return
@@ -197,6 +226,7 @@ class ProviderTransferViewModel(
             it.copy(
                 importFileName = fileName,
                 importBytes = bytes,
+                importReadLoading = false,
                 preview = null,
                 importSelection = emptySet(),
                 failure = null,
@@ -215,6 +245,7 @@ class ProviderTransferViewModel(
             it.copy(
                 importFileName = "",
                 importBytes = null,
+                importReadLoading = false,
                 preview = null,
                 importSelection = emptySet(),
             )
@@ -223,14 +254,14 @@ class ProviderTransferViewModel(
 
     fun importReadFailure(token: Long, failure: TransferFailure) {
         if (!previewGeneration.isCurrent(token)) return
-        _state.update { it.copy(failure = failure) }
+        _state.update { it.copy(importReadLoading = false, failure = failure) }
     }
 
     fun setImportSelection(selection: Set<ProviderId>) = _state.update {
         it.copy(importSelection = selection)
     }
 
-    fun clearImportApplied() = _state.update { it.copy(importApplied = false) }
+    fun clearImportApplied() = _state.update { it.copy(importApplied = false, importAppliedFormId = null) }
 
     fun beginExport(selected: Set<ProviderId>, passphrase: CharArray) {
         // BUSY here means a previous destination write has not returned yet; it clears itself as
@@ -323,7 +354,12 @@ class ProviderTransferViewModel(
         }
     }
 
-    fun beginImport(file: ByteArray, selected: Set<ProviderId>, passphrase: CharArray) {
+    fun beginImport(
+        file: ByteArray,
+        selected: Set<ProviderId>,
+        passphrase: CharArray,
+        formId: Long = 0L,
+    ) {
         if (!operation.tryLock()) {
             passphrase.fill('\u0000')
             _state.update { it.copy(failure = TransferFailure.BUSY) }
@@ -349,14 +385,16 @@ class ProviderTransferViewModel(
                         // completion and refresh session-dependent state even if the user left.
                         previewToken = null
                         _state.update {
+                            val ownsCurrentPreview = previewGeneration.isCurrent(token)
                             it.copy(
                                 working = false,
                                 importApplied = true,
+                                importAppliedFormId = formId,
                                 failure = null,
-                                preview = null,
-                                importBytes = null,
-                                importFileName = "",
-                                importSelection = emptySet(),
+                                preview = if (ownsCurrentPreview) null else it.preview,
+                                importBytes = if (ownsCurrentPreview) null else it.importBytes,
+                                importFileName = if (ownsCurrentPreview) "" else it.importFileName,
+                                importSelection = if (ownsCurrentPreview) emptySet() else it.importSelection,
                             )
                         }
                         loadCandidates()
@@ -407,6 +445,14 @@ class ProviderTransferViewModel(
  * providers that disappeared. Before the user touches the checkboxes, available providers are the
  * default selection, so a refresh that completes after the form opens selects the fresh list.
  */
+internal class CandidateLoadGeneration {
+    private val generation = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun begin(): Long = generation.incrementAndGet()
+
+    fun isCurrent(token: Long): Boolean = generation.get() == token
+}
+
 internal fun reconciledExportSelection(
     current: Set<ProviderId>,
     available: Set<ProviderId>,

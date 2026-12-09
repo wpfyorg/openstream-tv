@@ -86,9 +86,10 @@ sealed interface ProviderSessionMutation {
  * at most one active provider, and the pending-login flows that lead to sessions.
  *
  * Consistency rules, all under one lock and one atomic store:
- * - a mutation persists first and updates memory only when the store accepted the write, so a
- *   process restart after a failed write sees exactly what the manager still shows;
- * - after a failed write, memory is reconciled against whatever actually reached the store;
+ * - a mutation persists first; after a refused write, memory is reconciled from store read-back when
+ *   possible, but an unreadable read leaves commit status unconfirmed;
+ * - after a failed write, the manager reads the store back and reconciles memory when the read is
+ *   conclusive; an unreadable read cannot confirm whether the attempted snapshot committed;
  * - logging out the active provider leaves no active provider (there is no implicit fallback);
  * - pending logins are memory-only and are cleared when their provider authenticates or logs out.
  *
@@ -425,8 +426,9 @@ class ProviderSessionManager(
             ProviderSessionMutation.Applied(currentStateLocked())
         }
         is ProviderSessionWrite.Failed -> {
-            // A partially applied write cannot be assumed away: reconcile memory with whatever
-            // actually reached the store, so what the process shows is what a restart would load.
+            // A partially applied write cannot be assumed away: read back and reconcile if the
+            // result is conclusive. If the store is unreadable, report refusal because commit status
+            // is unknown; callers must not claim that nothing was persisted.
             val read = reconcileAfterFailedWriteLocked()
             val persisted = when (read) {
                 is ProviderSessionRead.Loaded ->

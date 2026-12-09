@@ -148,6 +148,53 @@ class ProviderLoginTransferServiceTest {
     }
 
     @Test
+    fun `export checks expiry after loading all selected sessions`() = runBlocking {
+        val repository = FakeRepository()
+        manager(repository).apply {
+            storeSession(jiotvSession().copy(expiresAtEpochMillis = now))
+            storeSession(jiotvPlusSession())
+        }
+        var clockMillis = now - 1L
+        val delayed = object : ProviderSessionRepository by repository {
+            override fun read(): ProviderSessionRead {
+                clockMillis = now
+                return repository.read()
+            }
+        }
+        val source = ProviderSessionManager(delayed, Dispatchers.Unconfined)
+        val service = ProviderLoginTransferService(source, installationIds()) { clockMillis }
+        try {
+            service.export(setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS), passphrase)
+            fail("a session that expired while loading must not be exported")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.EXPIRED_SESSION, error.failure)
+        }
+    }
+
+    @Test
+    fun `export uses one nonnegative clock reading for expiry and exportedAt including zero`() = runBlocking {
+        val source = manager()
+        source.storeSession(jiotvSession().copy(issuedAtEpochMillis = 0L, expiresAtEpochMillis = 60_000L))
+        var clockCalls = 0
+        val exportService = ProviderLoginTransferService(source, installationIds()) {
+            clockCalls += 1
+            0L
+        }
+
+        val exported = exportService.export(setOf(ProviderId.JIOTV), passphrase)
+        assertEquals(1, clockCalls)
+        assertEquals(0L, ProviderLoginTransferCrypto.decrypt(exported, passphrase).exportedAtEpochSeconds)
+
+        try {
+            ProviderLoginTransferService(source, installationIds()) { -1L }
+                .export(setOf(ProviderId.JIOTV), passphrase)
+            fail("pre-epoch clock must be rejected on export")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.INVALID_CLOCK, error.failure)
+        }
+    }
+
+    @Test
     fun `preview marks existing logins and import never overwrites or changes active`() = runBlocking {
         val source = manager()
         source.storeSession(jiotvSession(), makeActive = true)
