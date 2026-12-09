@@ -90,19 +90,15 @@ internal class JioTvPlaybackSource(
 
         val dash = links.dashCandidate()
         val rawLicense = links.licenseUrl()
-        if (dash.isNotEmpty() && dash.toHttpUrlOrNull() != null &&
-            (rawLicense.isEmpty() || rawLicense.toHttpUrlOrNull() != null)
-        ) {
+        val license = rawLicense.toHttpUrlOrNull()
+        if (dash.toHttpUrlOrNull() != null && (license != null || rawLicense.isEmpty() && !links.isDrm)) {
             val manifest = absoluteHttpUrl(withCommonHdnea(dash, links.dashUrls))
-            val license = rawLicense
-            val drm = when {
-                license.isNotEmpty() -> PlaybackDrm(
+            val drm = license?.let {
+                PlaybackDrm(
                     scheme = PlaybackDrmScheme.WIDEVINE,
-                    licenseUrl = absoluteHttpUrl(license),
+                    licenseUrl = it,
                     headers = licenseHeaders(session, channel),
                 )
-                links.isDrm -> throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
-                else -> null
             }
             return NativePlayback(
                 manifestUrl = manifest,
@@ -128,6 +124,11 @@ internal class JioTvPlaybackSource(
             )
         }
 
+        // An incomplete protected DASH candidate doesn't invalidate a separately issued HLS
+        // candidate, but must never be played as clear DASH if there's no usable fallback.
+        if (dash.isNotEmpty() && links.isDrm && license == null) {
+            throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
+        }
         throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
     }
 
