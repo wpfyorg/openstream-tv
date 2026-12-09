@@ -560,12 +560,13 @@ internal class AddonsViewModel(
         val entry = entry(route.addonId) ?: return false
         val catalog = catalogOf(entry, route) ?: return false
         if (!catalog.supportsSkip || state.catalogLoading || !state.catalogRemoteHasMore) return false
-        if (state.catalogPageSize <= 0) return false
         if (localCatalog.size >= AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) return false
-        // Advance by what the add-on actually returned, not by an assumed 100-item page: a server
-        // with smaller pages would otherwise skip items on every request.
-        val skip = state.catalogSkip + state.catalogPageSize
-        if (skip > AddonLimits.MAX_SKIP) return false
+        val skip = try {
+            AddonUrls.nextOffset(state.catalogSkip, state.catalogPageSize, catalog.supportsSkip) ?: return false
+        } catch (failure: AddonException) {
+            if (failure.failure != AddonFailure.LIMIT) throw failure
+            return false
+        }
         _state.update { it.copy(catalogLoading = true, catalogFailure = null) }
         loadCatalog(entry, catalog, state.catalogSearch, state.catalogGenre, skip = skip, append = true)
         return true
