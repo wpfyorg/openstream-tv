@@ -866,9 +866,7 @@ private fun AddonsItemsPage(
     var searchFocusReset by remember { mutableIntStateOf(0) }
     var focusedOnce by remember(route.addonId, route.catalogType, route.catalogId) { mutableStateOf(false) }
     var loadMoreRequested by remember(route.addonId, route.catalogType, route.catalogId) { mutableStateOf(false) }
-    val showLoadMore = state.catalogCanSkip && state.catalogRemoteHasMore &&
-        state.catalogPageSize > 0 &&
-        state.catalogSkip + state.catalogPageSize <= AddonLimits.MAX_SKIP
+    val showLoadMore = state.catalogNextSkip != null
     LaunchedEffect(searchFocusReset) {
         if (searchFocusReset == 0) return@LaunchedEffect
         kotlinx.coroutines.delay(60)

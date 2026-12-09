@@ -234,6 +234,28 @@ class AddonsViewModelTest {
         assertEquals(4, vm.state.value.catalogItems.size)
     }
 
+    @Test fun `load more follows advertised steps and disappears at their end`() {
+        val source = FakeSource().apply {
+            manifest = manifest.copy(catalogs = manifest.catalogs.map { catalog ->
+                if (catalog.type == "movie") {
+                    catalog.copy(extras = catalog.extras.filterNot { it.name == "skip" } +
+                        AddonExtra("skip", false, listOf("0", "50", "200")))
+                } else catalog
+            })
+        }
+        val vm = viewModel(source)
+        vm.openAddon(source.manifest.id)
+        vm.openCatalog(source.manifest.catalogs.first { it.type == "movie" })
+        assertEquals(50, vm.state.value.catalogNextSkip)
+        assertTrue(vm.loadMore())
+        assertEquals(200, vm.state.value.catalogNextSkip)
+        assertTrue(vm.loadMore())
+        assertNull(vm.state.value.catalogNextSkip)
+        assertFalse(vm.loadMore())
+        assertEquals(listOf(null, 50, 200), source.catalogSkips)
+        assertEquals(6, vm.state.value.catalogItems.size)
+    }
+
     @Test fun `load more reports no start without advertised skip`() {
         val source = FakeSource()
         val vm = viewModel(source)
@@ -253,7 +275,8 @@ class AddonsViewModelTest {
         vm.loadMore()
         vm.searchCatalog("synthetic news")
         assertEquals("synthetic news", source.lastSearch)
-        assertEquals(0, vm.state.value.catalogSkip)
+        assertEquals(listOf(null, 2, null), source.catalogSkips)
+        assertEquals(2, vm.state.value.catalogNextSkip)
         assertEquals(2, vm.state.value.catalogItems.size)
     }
 

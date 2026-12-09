@@ -72,17 +72,14 @@ internal data class AddonsUiState(
     val catalogs: List<AddonCatalog> = emptyList(),
     val catalogItems: List<AddonMetaPreview> = emptyList(),
     val catalogCanSearch: Boolean = false,
-    val catalogCanSkip: Boolean = false,
     val catalogGenres: List<String> = emptyList(),
     val catalogGenre: String? = null,
     val catalogRequiresGenre: Boolean = false,
     val catalogRequiresSearch: Boolean = false,
     val catalogWindow: AddonCatalogWindow? = null,
     val catalogSearch: String = "",
-    val catalogSkip: Int = 0,
-    val catalogPageSize: Int = 0,
-    /** Remote paging status is independent from the bounded local presentation window. */
-    val catalogRemoteHasMore: Boolean = false,
+    /** The next admitted server offset, independent of the local presentation window. */
+    val catalogNextSkip: Int? = null,
     val catalogLoading: Boolean = false,
     val catalogFailure: AddonFailure? = null,
     val detail: AddonMeta? = null,
@@ -262,7 +259,6 @@ internal class AddonsViewModel(
                 route = AddonRoute.Items(addonId, offered.type, offered.id, offered.name),
                 catalogs = catalogsFor(entry),
                 catalogCanSearch = offered.supportsSearch,
-                catalogCanSkip = offered.supportsSkip,
                 catalogGenres = offered.genres,
                 catalogRequiresGenre = offered.requiresGenre,
                 catalogRequiresSearch = offered.requiresSearch,
@@ -532,9 +528,7 @@ internal class AddonsViewModel(
                 catalogGenre = genre,
                 catalogItems = emptyList(),
                 catalogWindow = null,
-                catalogSkip = 0,
-                catalogPageSize = 0,
-                catalogRemoteHasMore = false,
+                catalogNextSkip = null,
                 catalogLoading = ready,
                 catalogFailure = null,
             )
@@ -559,14 +553,8 @@ internal class AddonsViewModel(
         val route = state.route as? AddonRoute.Items ?: return false
         val entry = entry(route.addonId) ?: return false
         val catalog = catalogOf(entry, route) ?: return false
-        if (!catalog.supportsSkip || state.catalogLoading || !state.catalogRemoteHasMore) return false
-        if (localCatalog.size >= AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) return false
-        val skip = try {
-            AddonUrls.nextOffset(state.catalogSkip, state.catalogPageSize, catalog.supportsSkip) ?: return false
-        } catch (failure: AddonException) {
-            if (failure.failure != AddonFailure.LIMIT) throw failure
-            return false
-        }
+        if (!catalog.supportsSkip || state.catalogLoading) return false
+        val skip = state.catalogNextSkip ?: return false
         _state.update { it.copy(catalogLoading = true, catalogFailure = null) }
         loadCatalog(entry, catalog, state.catalogSearch, state.catalogGenre, skip = skip, append = true)
         return true
@@ -824,6 +812,16 @@ internal class AddonsViewModel(
                 val merged = (previous + admitted).distinctBy { it.type to it.id }
                     .take(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
                 val stalled = append && admitted.isNotEmpty() && merged.size == previous.size
+                // Filtering affects the local rows, not the server offset. When the declared
+                // schedule ends or reaches the limit, there is no remote action to advertise.
+                val nextSkip = if (catalog.supportsSkip && !stalled && merged.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) {
+                    try {
+                        AddonUrls.nextOffset(skip ?: 0, items.size, catalog)
+                    } catch (failure: AddonException) {
+                        if (failure.failure != AddonFailure.LIMIT && failure.failure != AddonFailure.NOT_SUPPORTED) throw failure
+                        null
+                    }
+                } else null
                 localCatalog = merged
                 val needsWindow = merged.size > AddonLimits.MAX_CATALOG_ITEMS
                 val window = if (needsWindow) AddonCatalogWindow(
@@ -835,12 +833,7 @@ internal class AddonsViewModel(
                         catalogItems = if (window == null) merged.take(AddonLimits.MAX_LOADED_ITEMS)
                             else merged.subList(window.start, window.end).toList(),
                         catalogWindow = window,
-                        catalogSkip = skip ?: 0,
-                        // Keep the raw offset increment even if section filtering hides every row.
-                        // Empty or repeated pages stop remote paging; windowing is local-only.
-                        catalogPageSize = items.size,
-                        catalogRemoteHasMore = items.isNotEmpty() && !stalled &&
-                            merged.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS,
+                        catalogNextSkip = nextSkip,
                         catalogLoading = false,
                         catalogFailure = null,
                     )

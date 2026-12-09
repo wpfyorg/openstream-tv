@@ -301,6 +301,21 @@ class AddonCombinedChannelsTest {
     }
 
     @Test
+    fun `combined channels finish at the last advertised offset`() = runBlocking {
+        val source = FakeSource()
+        source.pagesFor = { _, _, skip ->
+            val id = skip ?: 0
+            listOf(preview("cnc:step:$id", "Scheduled $id"))
+        }
+        val catalog = tvCatalog("tv.all").copy(extras = listOf(AddonExtra("skip", false, listOf("0", "50", "200"))))
+        val entries = listOf(bridgeEntry("profile-a", bridgeManifest("install.paged", "Paged", listOf(catalog))))
+        val result = collectCombinedChannels(source, entries)
+        assertEquals(listOf(null, 50, 200), source.calls.map { it.skip })
+        assertEquals(3, result.groups.size)
+        assertTrue(result.status.isComplete)
+    }
+
+    @Test
     fun `mixed-type pages advance by the raw page length and miss no TV rows`() = runBlocking {
         val source = FakeSource()
         source.pagesFor = { _, _, skip ->

@@ -371,23 +371,43 @@ internal object AddonUrls {
         if (catalog.supportsSearch && !search.isNullOrBlank()) extras["search"] = search
         if (skip != null && !catalog.supportsSkip) throw AddonException(AddonFailure.NOT_SUPPORTED)
         if (catalog.supportsSkip && (catalog.requiresSkip || skip != null)) {
-            // Required skip starts at 0; an explicit offset must fit without clamping.
             val offset = skip ?: 0
             if (offset !in 0..AddonLimits.MAX_SKIP) throw AddonException(AddonFailure.LIMIT)
-            extras["skip"] = offset.toString()
+            val steps = skipOptions(catalog)
+            val advertised = steps.firstOrNull { skipStep(it) == offset.toLong() }
+            if (skip != null && steps.isNotEmpty() && advertised == null) {
+                throw AddonException(AddonFailure.NOT_SUPPORTED)
+            }
+            // An implicit required first page starts at zero. Preserve the wire spelling of
+            // advertised offsets rather than substituting a normalized number.
+            extras["skip"] = advertised ?: offset.toString()
         }
         return extras
     }
 
-    /** Advance by the raw upstream page length, including rows hidden by local filters. */
-    fun nextOffset(currentOffset: Int, returnedItems: Int, supportsSkip: Boolean): Int? {
+    /** Follow advertised steps, or advance by the unfiltered upstream page length. */
+    fun nextOffset(currentOffset: Int, returnedItems: Int, catalog: AddonCatalog): Int? {
         require(currentOffset >= 0 && returnedItems >= 0)
         if (returnedItems == 0) return null
-        if (!supportsSkip) throw AddonException(AddonFailure.NOT_SUPPORTED)
-        val next = currentOffset.toLong() + returnedItems
+        if (!catalog.supportsSkip) throw AddonException(AddonFailure.NOT_SUPPORTED)
+        val steps = skipOptions(catalog)
+        val next = if (steps.isEmpty()) {
+            currentOffset.toLong() + returnedItems
+        } else {
+            val parsed = steps.mapNotNull(::skipStep)
+            if (parsed.isEmpty()) throw AddonException(AddonFailure.NOT_SUPPORTED)
+            parsed.filter { it > currentOffset }.minOrNull() ?: return null
+        }
         if (next > AddonLimits.MAX_SKIP) throw AddonException(AddonFailure.LIMIT)
         return next.toInt()
     }
+
+    private fun skipOptions(catalog: AddonCatalog): List<String> =
+        catalog.extras.firstOrNull { it.name == "skip" }?.options.orEmpty()
+
+    private fun skipStep(value: String): Long? = value
+        .takeIf { it.isNotEmpty() && it.all { digit -> digit in '0'..'9' } }
+        ?.let { it.toLongOrNull() ?: Long.MAX_VALUE }
 
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
