@@ -658,8 +658,15 @@ impl Television {
     }
 
     async fn plans(&self) -> Option<std::sync::Arc<ActivePlansResponse>> {
+        self.plans_before(tokio::time::Instant::now() + crate::http_client::METADATA_TIMEOUT)
+            .await
+    }
+
+    async fn plans_before(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Option<std::sync::Arc<ActivePlansResponse>> {
         let epoch = self.login_epoch();
-        let deadline = tokio::time::Instant::now() + crate::http_client::METADATA_TIMEOUT;
         let _guard = tokio::time::timeout_at(deadline, self.plan_lock.lock())
             .await
             .ok()?;
@@ -701,11 +708,13 @@ impl Television {
                 self.plans_from(self.plans_endpoint.as_deref()?, &creds),
             )
             .await
+            .ok()?
             .ok()
-            .and_then(Result::ok)
             .map(std::sync::Arc::new);
             let mut cache = self.plan_summary_cache.write().unwrap();
-            if self.login_epoch() != epoch {
+            // Running out of the caller's budget is not evidence against the renewed token.
+            // The inner request may also finish in the same poll as the outer timeout.
+            if self.login_epoch() != epoch || tokio::time::Instant::now() >= deadline {
                 return None;
             }
             if self
@@ -1773,6 +1782,86 @@ mod tests {
             tv.current_plan_channels().await,
             HashSet::from(["1".into()])
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn plan_retry_deadline_does_not_cache_failure_for_the_renewed_token() {
+        use axum::response::IntoResponse;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        let original_started = Arc::new(Notify::new());
+        let release_original = Arc::new(Notify::new());
+        let retried = Arc::new(AtomicBool::new(false));
+        let now = crate::availability::now();
+        let app = axum::Router::new().route(
+            "/plans",
+            axum::routing::get({
+                let original_started = original_started.clone();
+                let release_original = release_original.clone();
+                let retried = retried.clone();
+                move |headers: axum::http::HeaderMap| {
+                    let original_started = original_started.clone();
+                    let release_original = release_original.clone();
+                    let retried = retried.clone();
+                    async move {
+                        if headers.get("accesstoken").and_then(|v| v.to_str().ok())
+                            == Some("fixture-original")
+                        {
+                            original_started.notify_one();
+                            release_original.notified().await;
+                            return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                        }
+                        if !retried.swap(true, Ordering::Relaxed) {
+                            // The first request with the renewed token deliberately misses the
+                            // caller's deadline. The next caller can immediately use it.
+                            return std::future::pending().await;
+                        }
+                        axum::Json(serde_json::json!({"PackageInfo":[{
+                            "subscriptionstart": now-5, "subscriptionend": now+600,
+                            "packageDetail": {"channels":[{"id":1}]}
+                        }]}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut tv = Television::new(reqwest::Client::new());
+        tv.plans_endpoint = Some(format!("http://{}/plans", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let creds = Credentials {
+            access_token: "fixture-original".into(),
+            unique_id: "fixture-account".into(),
+            ..Default::default()
+        };
+        tv.set_credentials(creds.clone());
+        let tv = Arc::new(tv);
+        let original = tokio::spawn({
+            let tv = tv.clone();
+            async move {
+                tv.plans_before(tokio::time::Instant::now() + Duration::from_secs(2))
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(2), original_started.notified())
+            .await
+            .unwrap();
+        tv.set_refreshed_credentials(Credentials {
+            access_token: "fixture-renewed".into(),
+            ..creds
+        });
+        release_original.notify_one();
+        assert!(original.await.unwrap().is_none());
+        assert!(retried.load(Ordering::Relaxed));
+        assert!(tv.plan_summary_cache.read().unwrap().is_none());
+        let plan = tv
+            .plans_before(tokio::time::Instant::now() + Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(plan.channel_ids(now), HashSet::from(["1".into()]));
         server.abort();
     }
 
