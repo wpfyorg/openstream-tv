@@ -217,15 +217,35 @@ class AddonProtocolTest {
         assertTrue(runCatching { AddonUrls.catalogExtras(noSkip, null, 1) }.exceptionOrNull() is AddonException)
         val withSkip = noSkip.copy(extras = listOf(AddonExtra("skip", false, emptyList())))
         assertEquals("0", AddonUrls.catalogExtras(withSkip, null, 0)["skip"])
-        assertEquals(125, AddonUrls.nextOffset(100, 25, true))
-        assertNull(AddonUrls.nextOffset(100, 0, true))
-        assertTrue(runCatching { AddonUrls.nextOffset(0, 1, false) }.exceptionOrNull() is AddonException)
+        assertEquals(125, AddonUrls.nextOffset(100, 25, withSkip))
+        assertNull(AddonUrls.nextOffset(100, 0, withSkip))
+        assertTrue(runCatching { AddonUrls.nextOffset(0, 1, noSkip) }.exceptionOrNull() is AddonException)
         val genreCatalog = noSkip.copy(extras = listOf(AddonExtra("genre", false, listOf(" News "))))
         assertEquals(" News ", AddonUrls.catalogExtras(genreCatalog, null, null, " News ")["genre"])
         assertEquals("genre=%20News%20.json", AddonUrls.resource(
             AddonUrls.validateManifest("https://addon.example/manifest.json"),
             "catalog", "movie", "films", AddonUrls.catalogExtras(genreCatalog, null, null, " News "),
         ).encodedPath.substringAfter("/films/"))
+    }
+
+    @Test
+    fun `advertised catalog schedule chooses only listed offsets and preserves their wire spelling`() {
+        val catalog = AddonCatalog("movie", "films", "Films", listOf(
+            AddonExtra("skip", false, listOf("200", "0", "050", "not-an-offset")),
+        ))
+        assertFalse(AddonUrls.catalogExtras(catalog, null, null).containsKey("skip"))
+        assertEquals(50, AddonUrls.nextOffset(0, 100, catalog))
+        assertEquals("050", AddonUrls.catalogExtras(catalog, null, 50)["skip"])
+        assertEquals(200, AddonUrls.nextOffset(50, 10, catalog))
+        assertNull(AddonUrls.nextOffset(200, 75, catalog))
+        assertNull(AddonUrls.nextOffset(50, 0, catalog))
+        val unadvertised = runCatching { AddonUrls.catalogExtras(catalog, null, 100) }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.NOT_SUPPORTED, unadvertised.failure)
+
+        val beyondLimit = catalog.copy(extras = listOf(AddonExtra("skip", true, listOf("5000000000"))))
+        assertEquals("0", AddonUrls.catalogExtras(beyondLimit, null, null)["skip"])
+        val capped = runCatching { AddonUrls.nextOffset(0, 1, beyondLimit) }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.LIMIT, capped.failure)
     }
 
     @Test
