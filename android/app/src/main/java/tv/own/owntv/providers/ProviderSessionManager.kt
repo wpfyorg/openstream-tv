@@ -63,6 +63,12 @@ enum class ProviderSessionMutationFailure {
 
     /** A session already exists and the caller did not explicitly ask to replace it. */
     EXISTING_SESSION,
+
+    /** An imported session expired between preview and the atomic store write. */
+    EXPIRED_SESSION,
+
+    /** The transfer clock is before the Unix epoch and cannot safely validate expiry. */
+    INVALID_CLOCK,
 }
 
 /** The outcome of a session mutation. Memory changes only after the store accepted the write. */
@@ -219,6 +225,7 @@ class ProviderSessionManager(
     suspend fun importSessions(
         sessions: List<ProviderSession>,
         replaceExisting: Boolean = false,
+        nowEpochMillis: (() -> Long)? = null,
     ): ProviderSessionMutation =
         withContext(ioDispatcher) {
             if (sessions.isEmpty() || sessions.map { it.provider }.toSet().size != sessions.size) {
@@ -229,6 +236,19 @@ class ProviderSessionManager(
             mutex.withLock {
                 ensureLoadedLocked()
                 unresolvedReadRejectionLocked()?.let { return@withLock it }
+                // Revalidate while holding the same mutex as the atomic write. An import that
+                // expired while waiting for persistence must not overwrite or partially commit.
+                val commitTime = nowEpochMillis?.invoke()
+                if (commitTime != null && commitTime < 0L) {
+                    return@withLock ProviderSessionMutation.Rejected(
+                        ProviderSessionMutationFailure.INVALID_CLOCK,
+                    )
+                }
+                if (commitTime != null && sessions.any { it.isExpiredAt(commitTime) }) {
+                    return@withLock ProviderSessionMutation.Rejected(
+                        ProviderSessionMutationFailure.EXPIRED_SESSION,
+                    )
+                }
                 if (!replaceExisting &&
                     sessions.any { snapshot.sessions.containsKey(it.provider) }
                 ) {

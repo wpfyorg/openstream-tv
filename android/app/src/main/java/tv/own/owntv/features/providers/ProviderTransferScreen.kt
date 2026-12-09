@@ -385,6 +385,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             file,
                             ProviderTransferViewModel.MAX_FILE_BYTES,
                             request,
+                            allowedRoots = localImportRoots?.map { it.file },
                         ),
                         file.name,
                     )
@@ -742,6 +743,7 @@ private fun failureText(failure: TransferFailure): String = stringResource(
         TransferFailure.INVALID_SESSION -> R.string.ost_transfer_error_session
         TransferFailure.NO_SESSIONS -> R.string.ost_transfer_error_empty
         TransferFailure.EXPIRED_SESSION -> R.string.ost_transfer_error_expired
+        TransferFailure.INVALID_CLOCK -> R.string.ost_transfer_error_session
         TransferFailure.NON_PORTABLE_SESSION -> R.string.ost_transfer_error_nonportable
         TransferFailure.EXISTING_SESSION -> R.string.ost_transfer_error_existing
         TransferFailure.STORE_WRITE -> R.string.ost_transfer_error_store_write

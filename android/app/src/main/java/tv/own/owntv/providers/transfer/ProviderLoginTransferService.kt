@@ -98,6 +98,7 @@ class ProviderLoginTransferService(
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
         val now = clock()
+        if (now < 0L) throw TransferException(TransferFailure.INVALID_CLOCK)
         val sessions = mutableListOf<ProviderSession>()
         for (provider in SUPPORTED_PROVIDERS) {
             if (provider !in providers) continue
@@ -110,7 +111,19 @@ class ProviderLoginTransferService(
             }
             sessions += localSession(transfer, now)
         }
-        return manager.importSessions(sessions)
+        return when (val result = manager.importSessions(sessions, nowEpochMillis = clock)) {
+            is ProviderSessionMutation.Rejected -> {
+                when (result.failure) {
+                    tv.own.owntv.providers.ProviderSessionMutationFailure.EXPIRED_SESSION ->
+                        throw TransferException(TransferFailure.EXPIRED_SESSION)
+                    tv.own.owntv.providers.ProviderSessionMutationFailure.INVALID_CLOCK ->
+                        throw TransferException(TransferFailure.INVALID_CLOCK)
+                    else -> Unit
+                }
+                result
+            }
+            is ProviderSessionMutation.Applied -> result
+        }
     }
 
     private fun transferSession(session: ProviderSession): TransferSession? = try {

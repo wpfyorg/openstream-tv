@@ -4,10 +4,12 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -112,6 +114,34 @@ class ProviderTransferDocumentIoTest {
     }
 
     @Test
+    fun `descriptor cleanup for separate requests can proceed concurrently`() {
+        val limiter = DocumentIoLimiter()
+        val runner = runner(limiter)
+        val started = AtomicInteger(0)
+        val release = CountDownLatch(1)
+        val allStarted = CountDownLatch(3)
+        val requests = List(3) { runner.request() }
+        try {
+            requests.forEach { request ->
+                request.attach(java.io.Closeable {
+                    started.incrementAndGet()
+                    allStarted.countDown()
+                    release.await(3, TimeUnit.SECONDS)
+                })
+            }
+            val caller = thread(name = "cancel-document-requests") { requests.forEach { it.cancel() } }
+            assertTrue("independent descriptor closes must not serialize", allStarted.await(2, TimeUnit.SECONDS))
+            assertEquals(3, started.get())
+            release.countDown()
+            caller.join(2_000)
+            assertFalse(caller.isAlive)
+        } finally {
+            release.countDown()
+            runner.shutdown()
+        }
+    }
+
+    @Test
     fun `a stream that keeps delivering past the cap is rejected, not buffered`() {
         val endless = object : InputStream() {
             override fun read(): Int = 7
@@ -122,6 +152,38 @@ class ProviderTransferDocumentIoTest {
         }
 
         assertEquals(ImportRead.TooLarge, readStreamBounded(endless, 1_024))
+    }
+
+    @Test
+    fun `too large survives a throwing close while successful read requires clean close`() {
+        val oversized = object : InputStream() {
+            override fun read(): Int = -1
+            override fun read(destination: ByteArray, offset: Int, length: Int): Int {
+                destination[offset] = 1
+                destination[offset + 1] = 2
+                return 2
+            }
+            override fun close() { throw IOException("close failed") }
+        }
+        assertEquals(ImportRead.TooLarge, readAndClosePreservingTooLarge(oversized, 1))
+
+        val exact = object : InputStream() {
+            private var delivered = false
+            override fun read(): Int = -1
+            override fun read(destination: ByteArray, offset: Int, length: Int): Int {
+                if (delivered) return -1
+                delivered = true
+                destination[offset] = 1
+                return 1
+            }
+            override fun close() { throw IOException("close failed") }
+        }
+        try {
+            readAndClosePreservingTooLarge(exact, 1)
+            throw AssertionError("successful read must fail if descriptor close fails")
+        } catch (_: IOException) {
+            // expected
+        }
     }
 
     @Test
@@ -191,29 +253,35 @@ class ProviderTransferDocumentIoTest {
         val sink = StallingOutputStream(closeUnblocks = false)
         val request = runner.request()
         ExportWriteGate.finish()
-        assertTrue(ExportWriteGate.tryStart())
+        assertTrue(ExportWriteGate.tryStart(limiter))
         try {
             val outcome = runner.run(DocumentIoKind.WRITE, request, DEADLINE, GRACE) {
                 request.attach(sink)
                 writeStreamBounded(sink, ByteArray(8))
                 true
             }
+            assertTrue("worker must enter the actual blocked write before timeout", sink.writeStarted.await(1, TimeUnit.SECONDS))
             assertEquals(DocumentIoOutcome.TimedOut, outcome)
-            // The caller must not release the gate on a UI timeout while the write may be running.
-            assertTrue(ExportWriteGate.isInFlight())
-            assertFalse(ExportWriteGate.tryStart())
+            assertEquals(1, limiter.live(DocumentIoKind.WRITE))
+            // Simulate foreground job completion while its real bounded worker is still stalled.
+            ExportWriteGate.finish()
+            assertTrue(ExportWriteGate.isInFlight(limiter))
+            assertFalse(ExportWriteGate.tryStart(limiter))
         } finally {
             sink.release()
             assertTrue(awaitTrue { limiter.live(DocumentIoKind.WRITE) == 0 })
-            // The view model releases the gate from the write job's completion.
             ExportWriteGate.finish()
+            runner.shutdown()
         }
-        assertFalse(ExportWriteGate.isInFlight())
+        assertFalse(ExportWriteGate.isInFlight(limiter))
     }
 
     private fun runner(limiter: DocumentIoLimiter): DocumentIoRunner = DocumentIoRunner(
-        workers = Executors.newCachedThreadPool(daemonThreads("document-io-test")),
-        closeScheduler = Executors.newSingleThreadScheduledExecutor(daemonThreads("document-close-test")),
+        workers = Executors.newFixedThreadPool(3, daemonThreads("document-io-test")),
+        closeScheduler = ThreadPoolExecutor(
+            3, 3, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(3),
+            daemonThreads("document-close-test"), ThreadPoolExecutor.AbortPolicy(),
+        ),
         limiter = limiter,
     )
 
@@ -278,10 +346,12 @@ private class StallingOutputStream(private val closeUnblocks: Boolean = true) : 
     private val released = CountDownLatch(1)
 
     val closeCalls = AtomicInteger(0)
+    val writeStarted = CountDownLatch(1)
 
     override fun write(byte: Int) = throw IOException("single byte writes are not used")
 
     override fun write(source: ByteArray, offset: Int, length: Int) {
+        writeStarted.countDown()
         while (true) {
             if (closeUnblocks && closed.await(5, TimeUnit.MILLISECONDS)) break
             if (released.await(5, TimeUnit.MILLISECONDS)) break

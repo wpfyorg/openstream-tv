@@ -397,7 +397,8 @@ class ScaffoldContractTest {
         val chooser = read("src/main/java/tv/own/owntv/features/setup/AddSourceChooserScreen.kt")
         // No M3U/Xtream/Stalker form and no LAN "from your phone" listener in the add-source surface.
         assertFalse(chooser.contains("onStartM3u"))
-        assertFalse(chooser.contains("onManual"))
+        assertTrue(chooser.contains("onManualPlaylist"))
+        assertTrue(chooser.contains("onTypeFromPairedPhone"))
         assertFalse(chooser.contains("onRemote"))
         val wizard = read("src/main/java/tv/own/owntv/features/setup/SetupWizard.kt")
         // The content step offers the provider session and linking existing playlists only.
@@ -408,6 +409,18 @@ class ScaffoldContractTest {
         val addContent = wizard.substringAfter("Step.ADD_CONTENT ->").substringBefore("Step.PROVIDERS ->")
         assertFalse(addContent.contains("ADD_SOURCE_REMOTE"))
         assertFalse(addContent.contains("Step.ADD_SOURCE"))
+    }
+
+    @Test
+    fun `paired phone playlist typing is reachable only through the adult-gated manual setup`() {
+        val sources = read("src/main/java/tv/own/owntv/features/settings/ManageSourcesScreen.kt")
+        assertTrue(sources.contains("shouldShowPairedPhonePlaylistInput"))
+        assertTrue(sources.contains("onTypeFromPairedPhone = if (activeAdultProfile)"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = true; addMode = AddMode.MANUAL"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = false; addMode = AddMode.MANUAL"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = typeM3uFromPairedPhone"))
+        assertTrue(read("src/main/java/tv/own/owntv/features/setup/AddSourceScreen.kt").contains("autoEdit = typeM3uFromPairedPhone && !editing"))
+        assertFalse(sources.contains("onEditFromPhone = {"))
     }
 
     @Test
