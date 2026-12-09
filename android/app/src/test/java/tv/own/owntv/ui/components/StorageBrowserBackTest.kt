@@ -58,6 +58,19 @@ class StorageBrowserBackTest {
     }
 
     @Test
+    fun `explicit roots allow canonical aliases inside but reject traversal and escaping symlinks`() {
+        val root = tempRoot()
+        val nested = root.resolve("nested").apply { mkdirs() }
+        assertTrue(isWithinStorageRoots(File(nested, ".."), listOf(root)))
+        assertEquals(false, isWithinStorageRoots(root.resolve(".."), listOf(root)))
+
+        val outside = Files.createTempDirectory("storage-browser-link-outside")
+        val link = root.toPath().resolve("escape")
+        val linked = runCatching { Files.createSymbolicLink(link, outside) }.isSuccess
+        if (linked) assertEquals(false, isWithinStorageRoots(link.resolve("file").toFile(), listOf(root)))
+    }
+
+    @Test
     fun `dot-dot spellings are compared canonically`() {
         val root = tempRoot()
         val nested = root.resolve("nested").apply { mkdirs() }

@@ -446,6 +446,7 @@ class NativePlaybackPlanTest {
             keyRequest,
             keyPolicy,
             mediaPolicy,
+            allowKeyUriHdnea = true,
         )
         val matchingMessage = hlsFailureMessage(HlsDataSourceStage.AES_KEY, 403, matching)
         assertEquals(
@@ -533,7 +534,7 @@ class NativePlaybackPlanTest {
         val emptyHeaderPolicy = PlaybackHeaderPolicy.forKey(request.copy(headers = emptyMap()))
         val emptyHeaders = diagnostics("https://tv.media.jio.com/key.pkey", emptyHeaderPolicy)
         assertTrue(emptyHeaders.requestParseValid)
-        assertTrue(emptyHeaders.keyTargetMatches)
+        assertFalse(emptyHeaders.keyTargetMatches)
         assertFalse(emptyHeaders.keyHeadersPresent)
         assertEquals(HlsKeyHeaderProfile.NONE, emptyHeaders.headerProfile)
     }

@@ -514,6 +514,18 @@ class ScaffoldContractTest {
     }
 
     @Test
+    fun `paired phone playlist typing is reachable only through the adult-gated manual setup`() {
+        val sources = read("src/main/java/tv/own/owntv/features/settings/ManageSourcesScreen.kt")
+        assertTrue(sources.contains("shouldShowPairedPhonePlaylistInput"))
+        assertTrue(sources.contains("onTypeFromPairedPhone = if (activeAdultProfile)"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = true; addMode = AddMode.MANUAL"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = false; addMode = AddMode.MANUAL"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = typeM3uFromPairedPhone"))
+        assertTrue(read("src/main/java/tv/own/owntv/features/setup/AddSourceScreen.kt").contains("autoEdit = typeM3uFromPairedPhone && !editing"))
+        assertFalse(sources.contains("onEditFromPhone = {"))
+    }
+
+    @Test
     fun `provider channels are projected into the imported screens' own tables`() {
         val sync = read("src/main/java/tv/own/owntv/providers/sync/ProviderRoomSync.kt")
         // The catalogue and guide land in the same Room tables Live/EPG/Home already read, and the

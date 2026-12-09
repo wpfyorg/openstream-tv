@@ -21,7 +21,7 @@ fun AddSourceChooserScreen(
     onProviders: () -> Unit,
     onAddons: () -> Unit,
     onManualPlaylist: () -> Unit,
-    onTypeFromPairedPhone: (() -> Unit)? = onManualPlaylist,
+    onTypeFromPairedPhone: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -72,13 +72,14 @@ fun AddSourceChooserScreen(
         )
         if (onTypeFromPairedPhone != null) {
             val phoneTitle = stringResource(R.string.ost_type_from_paired_phone)
+            val phoneHelp = stringResource(R.string.ost_type_from_paired_phone_note)
             StageSettingRow(
                 icon = OwnTVIcon.PHONE,
                 title = phoneTitle,
-                desc = stringResource(R.string.ost_type_from_paired_phone_note),
+                desc = phoneHelp,
                 value = SettingValue.Opens(null),
                 onClick = onTypeFromPairedPhone,
-                help = SettingHelp(phoneTitle, stringResource(R.string.ost_type_from_paired_phone_note), hints = hints),
+                help = SettingHelp(phoneTitle, phoneHelp, hints = hints),
             )
         }
     }

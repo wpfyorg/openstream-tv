@@ -357,6 +357,7 @@ internal object AddonUrls {
         val url = trimmed.toHttpUrlOrNull() ?: return null
         if (url.scheme != "http" && url.scheme != "https") return null
         if (url.host.isBlank() || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        if (url.toString().length > AddonLimits.MAX_URL) return null
         return url
     }
 
@@ -583,7 +584,7 @@ internal object AddonJson {
             catalogs += AddonCatalog(
                 type = required(catalog, "type", 64),
                 id = required(catalog, "id", 500),
-                name = optional(catalog, "name", 200) ?: required(catalog, "id", 500),
+                name = optional(catalog, "name", 200) ?: required(catalog, "id", 500).take(200),
                 extras = extras,
             )
         }

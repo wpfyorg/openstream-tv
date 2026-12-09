@@ -12,7 +12,6 @@ import tv.own.owntv.providers.airtel.AirtelCatalogSource
 import tv.own.owntv.providers.fastway.FastwayCatalogSource
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalog
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalogSource
-import tv.own.owntv.providers.iptvorg.IptvOrgCountries
 import tv.own.owntv.providers.iptvorg.IptvOrgFeed
 import tv.own.owntv.providers.iptvorg.IptvOrgSnapshotStore
 import tv.own.owntv.providers.jiotv.JioTvCatalogSource
@@ -33,12 +32,9 @@ internal val providerCatalogModule = module {
     single { IptvOrgSnapshotStore.forApp(androidContext()) }
     single { IptvOrgFeed(snapshotStore = get()) }
     single<IptvOrgCatalog> { get<IptvOrgFeed>() }
-    // Optional country metadata for the Live TV strip's country pill. Its own bounded reader; a
-    // failed read never touches the feed's snapshot (see IptvOrgCountries).
-    single { IptvOrgCountries() }
     single { JioTvAvailabilityStore.forApp(androidContext()) }
     single { JioTvPlanReader(get(), get()) }
-    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get(), planReader = get()) }
+    single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.FASTWAY)) { FastwayCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.AIRTEL_XSTREAM)) { AirtelCatalogSource(get()) }

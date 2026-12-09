@@ -564,6 +564,29 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun `stream URL length is checked after canonicalization`() {
+        val raw = "https://addon.example/" + "é".repeat(1_400) + ".m3u8"
+        assertTrue(raw.length < AddonLimits.MAX_URL)
+        assertNull(AddonUrls.validateStream(raw))
+    }
+
+    @Test
+    fun `restored missing catalog name uses the same bounded fallback as a fetched manifest`() {
+        val longId = "x".repeat(201)
+        val snapshot = """
+            {"version":1,"addons":[{"url":"https://addon.example/manifest.json","addedAt":0,
+              "manifest":{"id":"org.synthetic.long","version":"1","name":"Synthetic",
+                "types":["movie"],"resources":[{"name":"catalog","types":[],"idPrefixes":[]}],
+                "catalogs":[{"type":"movie","id":"$longId","extras":[]}],
+                "behaviorHints":{}}}]}
+        """.trimIndent()
+        val decoded = AddonJson.decodeEntries(snapshot)
+        assertEquals(200, decoded.single().manifest.catalogs.single().name.length)
+        assertEquals(decoded, AddonJson.decodeEntries(AddonJson.encodeEntries(decoded)))
+        assertEquals(longId, decoded.single().manifest.catalogs.single().id)
+    }
+
+    @Test
     fun `canonical manifest URL must fit the length ceiling even when the raw text does not`() {
         val raw = "https://addon.example/" + "é".repeat(1_400) + "/manifest.json"
         assertTrue(raw.length < AddonLimits.MAX_URL)

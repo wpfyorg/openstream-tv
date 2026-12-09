@@ -134,6 +134,14 @@ class NativePlaybackResolverTest {
             credentials = ProviderCredentials.of(credentials.asMap() + mapOf("deviceId" to "device", "uniqueId" to "unique")))
         assertFalse(providerRenewalDue(sso, 83_799_999L))
         assertTrue(providerRenewalDue(sso, 83_800_000L))
+        val ssoJwt = "header." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            "{\"exp\":${(83_800_000L + 30L * 60L * 1000L) / 1000L}}".toByteArray(),
+        ) + ".signature"
+        val freshAccess = sso.copy(
+            issuedAtEpochMillis = 83_800_000L,
+            credentials = ProviderCredentials.of(credentials.asMap() + ("ssoToken" to ssoJwt)),
+        )
+        assertTrue("SSO lead uses SSO expiry, not access issue time", jiotvSsoRenewalDue(freshAccess, 83_800_000L))
         assertFalse(providerRenewalDue(active.copy(provider = ProviderId.FASTWAY), 8_000_000L))
     }
 
@@ -170,6 +178,27 @@ class NativePlaybackResolverTest {
         resolver.resolve(ProviderId.JIOTV, manager.activeProviderSession()!!.revision, "channel", allowAuthRefresh = false)
         assertEquals(0, source.refreshCount)
         assertEquals(listOf(active), source.resolveCalls)
+    }
+
+    @Test
+    fun `a rejected proactive refresh falls back to a still valid active session exactly once`() = runBlocking {
+        val manager = manager()
+        val now = 1_990_000L
+        val active = session().copy(
+            credentials = ProviderCredentials.of(mapOf("refreshToken" to "synthetic", "deviceId" to "device")),
+            expiresAtEpochMillis = now + 10_000L,
+        )
+        manager.storeSession(active, makeActive = true)
+        val source = FakeSource(ProviderId.JIOTV, onResolve = { _, _ -> playback() })
+        val resolver = NativePlaybackResolver(manager, listOf(source), nowMillis = { now })
+
+        val result = resolver.resolve(ProviderId.JIOTV, manager.activeProviderSession()!!.revision, "channel")
+
+        assertEquals(1, source.refreshCount)
+        assertEquals(1, source.resolveCount)
+        assertEquals(listOf(active), source.resolveCalls)
+        assertEquals(active, manager.activeProviderSession()?.session)
+        assertTrue(result.authRefreshAttempted)
     }
 
     @Test
