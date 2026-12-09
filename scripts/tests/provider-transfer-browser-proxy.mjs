@@ -26,7 +26,9 @@ const server = http.createServer((req, res) => {
         });
         return;
       }
-      if ((isImport || isExtrasLogout) && mode === "committed" && up.statusCode >= 200 && up.statusCode < 300) {
+      const injectDurability = (isImport && (mode === "committed" || mode === "navigated")) ||
+        (isExtrasLogout && mode === "committed");
+      if (injectDurability && up.statusCode >= 200 && up.statusCode < 300) {
         up.resume();
         up.on("end", () => {
           const body = JSON.stringify({

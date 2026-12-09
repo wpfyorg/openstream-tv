@@ -500,6 +500,7 @@ pub struct Television {
     pub device_id: String,
     channels_cache: RwLock<Option<(ChannelsResponse, Instant)>>,
     plan_summary_cache: RwLock<Option<PlanCacheEntry>>,
+    plan_revision: std::sync::atomic::AtomicU64,
     login_epoch: std::sync::atomic::AtomicU64,
     plan_lock: tokio::sync::Mutex<()>,
     plans_endpoint: Option<String>,
@@ -521,6 +522,7 @@ impl Television {
             device_id,
             channels_cache: RwLock::new(None),
             plan_summary_cache: RwLock::new(None),
+            plan_revision: Default::default(),
             login_epoch: Default::default(),
             plan_lock: Default::default(),
             plans_endpoint: (!cfg!(test)).then(|| ACTIVE_PLANS_API_URL.to_owned()),
@@ -549,14 +551,17 @@ impl Television {
     fn replace_credentials(&self, credentials: Option<Credentials>, account_transition: bool) {
         {
             let mut current = self.creds.write().unwrap();
+            let mut plan_cache = self.plan_summary_cache.write().unwrap();
             *current = credentials;
+            self.plan_revision
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            *plan_cache = None;
             if account_transition {
                 self.login_epoch
                     .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             }
         }
         *self.channels_cache.write().unwrap() = None;
-        *self.plan_summary_cache.write().unwrap() = None;
     }
 
     pub(crate) fn login_epoch(&self) -> u64 {
@@ -654,14 +659,20 @@ impl Television {
 
     async fn plans(&self) -> Option<std::sync::Arc<ActivePlansResponse>> {
         let _guard = self.plan_lock.lock().await;
-        let epoch = self.login_epoch.load(std::sync::atomic::Ordering::Acquire);
-        let creds = self.creds.read().unwrap().clone()?;
+        let (creds, revision) = {
+            let current = self.creds.read().unwrap();
+            (
+                current.clone()?,
+                self.plan_revision
+                    .load(std::sync::atomic::Ordering::Acquire),
+            )
+        };
         let scope = creds.learned_account();
         if scope.is_empty() {
             return None;
         }
         if let Some((owner, plan, at)) = self.plan_summary_cache.read().unwrap().as_ref() {
-            if epoch == *owner
+            if revision == *owner
                 && at.elapsed()
                     < if plan.is_some() {
                         PLAN_SUMMARY_CACHE_TTL
@@ -679,10 +690,14 @@ impl Television {
             .ok()
             .map(std::sync::Arc::new);
         let mut cache = self.plan_summary_cache.write().unwrap();
-        if self.login_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch {
+        if self
+            .plan_revision
+            .load(std::sync::atomic::Ordering::Acquire)
+            != revision
+        {
             return None;
         }
-        *cache = Some((epoch, plan.clone(), Instant::now()));
+        *cache = Some((revision, plan.clone(), Instant::now()));
         plan
     }
 
@@ -1639,6 +1654,71 @@ mod tests {
         }
         tv.clear_credentials();
         assert!(tv.current_plan_channels().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn renewing_credentials_discards_a_pending_old_token_plan_failure() {
+        use axum::response::IntoResponse;
+        use std::sync::Arc;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let now = crate::availability::now();
+        let app = axum::Router::new().route(
+            "/plans",
+            axum::routing::get({
+                let entered = entered.clone();
+                let release = release.clone();
+                move |headers: axum::http::HeaderMap| async move {
+                    if headers.get("accesstoken").and_then(|v| v.to_str().ok())
+                        == Some("fixture-old")
+                    {
+                        entered.notify_one();
+                        release.notified().await;
+                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    axum::Json(serde_json::json!({"PackageInfo":[{
+                        "subscriptionstart": now-5, "subscriptionend": now+600,
+                        "packageDetail": {"channels":[{"id":1}]}
+                    }]}))
+                    .into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut tv = Television::new(reqwest::Client::new());
+        tv.plans_endpoint = Some(format!("http://{}/plans", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let creds = Credentials {
+            access_token: "fixture-old".into(),
+            unique_id: "fixture-account".into(),
+            ..Default::default()
+        };
+        tv.set_credentials(creds.clone());
+        let epoch = tv.login_epoch();
+        let tv = Arc::new(tv);
+        let pending = tokio::spawn({
+            let tv = tv.clone();
+            async move { tv.plan_summary().await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap();
+        tv.set_refreshed_credentials(Credentials {
+            access_token: "fixture-renewed".into(),
+            ..creds
+        });
+        assert_eq!(tv.login_epoch(), epoch);
+        release.notify_one();
+        assert!(tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            tv.current_plan_channels().await,
+            HashSet::from(["1".into()])
+        );
+        server.abort();
     }
 
     #[test]
