@@ -1,0 +1,34 @@
+{
+  "id": "org.openstream.synthetic.tv",
+  "version": "1.0.0",
+  "name": "Synthetic TV",
+  "description": "Offline fixture add-on. No real endpoint.",
+  "types": ["tv", "movie"],
+  "resources": [
+    { "name": "catalog", "types": ["tv", "movie"] },
+    { "name": "meta", "types": ["tv", "movie", "series"] },
+    { "name": "stream", "types": ["tv", "movie", "series"], "idPrefixes": ["synth"] }
+  ],
+  "catalogs": [
+    {
+      "type": "tv",
+      "id": "live",
+      "name": "Synthetic Live",
+      "extra": [
+        { "name": "search", "isRequired": false },
+        { "name": "skip", "isRequired": false }
+      ]
+    },
+    {
+      "type": "movie",
+      "id": "films",
+      "name": "Synthetic Films",
+      "extra": [
+        { "name": "skip", "isRequired": false }
+      ]
+    }
+  ],
+  "logo": "https://addon.example/assets/logo.png",
+  "background": "https://addon.example/assets/background.jpg",
+  "behaviorHints": { "adult": false, "p2p": false }
+}
