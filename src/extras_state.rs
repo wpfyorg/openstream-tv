@@ -175,6 +175,20 @@ impl ExtrasState {
             .map(|c| (c.number, c.sso_token, c.auth_token))
     }
 
+    fn account_context(
+        credentials: &Option<Credentials>,
+    ) -> Option<(String, String, String, String, String)> {
+        credentials.as_ref().map(|c| {
+            (
+                c.number.clone(),
+                c.sso_token.clone(),
+                c.subscriber_id.clone(),
+                c.unique.clone(),
+                c.user_id.clone(),
+            )
+        })
+    }
+
     /// Loads (or creates) the device and any saved login from the store.
     /// Safe to call again after login/logout, mirroring `InitExtras`.
     pub fn init(&self, http: &reqwest::Client, store: &crate::store::Store) {
@@ -225,6 +239,16 @@ impl ExtrasState {
 
     fn client(&self) -> Option<Arc<Client>> {
         self.client.read().unwrap().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_exchange_gate_for_test(
+        &self,
+        gate: Option<Arc<crate::extras::ExchangeGate>>,
+    ) {
+        if let Some(client) = self.client() {
+            *client.exchange_gate.write().unwrap() = gate;
+        }
     }
 
     /// The client, only if extras is enabled and logged in with a working
@@ -677,15 +701,18 @@ impl ExtrasState {
             .to_string();
 
         if let Some(i) = connection_index {
-            let (pending_number, conns) = {
+            let (pending_number, conns, ticket_nonce) = {
                 let p = self.pending.lock().unwrap();
-                (p.number.clone(), p.connections.clone())
+                (p.number.clone(), p.connections.clone(), p.nonce)
             };
             if pending_number != number || i >= conns.len() {
                 anyhow::bail!("Unknown connection, start again");
             }
             let resp = client.send_otp(&number, &conns[i].identifier).await?;
             let mut pending = self.pending.lock().unwrap();
+            if pending.number != pending_number || pending.nonce != ticket_nonce {
+                anyhow::bail!("the OTP request changed while sending; start again");
+            }
             pending.identifier = resp.identifier.clone();
             pending.nonce = self
                 .pending_nonce
@@ -741,7 +768,7 @@ impl ExtrasState {
             if p.number != number || p.identifier.is_empty() {
                 anyhow::bail!("Send the OTP first");
             }
-            let original_credentials = client.credentials();
+            let original_credentials = Self::account_context(&client.credentials());
             let revision = self
                 .transition_revision
                 .load(std::sync::atomic::Ordering::SeqCst);
@@ -759,7 +786,11 @@ impl ExtrasState {
         let (candidate, exchanged) =
             match client.verify_otp_candidate(&number, &identifier, otp).await {
                 Ok(candidate) => candidate,
-                Err(_) => return Ok(false),
+                Err(crate::extras::ExtrasError::OtpRejected) => return Ok(false),
+                Err(crate::extras::ExtrasError::Transport(operation)) => {
+                    anyhow::bail!("JioTV+ {operation} transport failed; retry")
+                }
+                Err(_) => anyhow::bail!("JioTV+ could not verify the OTP; retry"),
             };
         let _provider_guard = crate::provider_lock::acquire().await;
         let mut pending = self.pending.lock().unwrap();
@@ -773,7 +804,7 @@ impl ExtrasState {
                 .transition_revision
                 .load(std::sync::atomic::Ordering::SeqCst)
                 != revision
-            || client.credentials() != original_credentials
+            || Self::account_context(&client.credentials()) != original_credentials
         {
             anyhow::bail!(
                 "JioTV+ session changed while OTP verification was in progress; try again"

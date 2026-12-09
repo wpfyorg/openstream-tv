@@ -260,15 +260,20 @@ fun StageButton(
     tinted: Boolean = false,
     /** A glyph after the label: the ▾ of "● Record ▾". */
     trailingIcon: OwnTVIcon? = null,
+    enabled: Boolean = true,
 ) {
     val a = stageAccent
     val r = StageRadii.Button
     StageSurface(
         onClick = onClick,
         radius = r,
-        modifier = modifier.height(height).then(if (round) Modifier.width(height) else Modifier),
+        modifier = modifier
+            .height(height)
+            .then(if (round) Modifier.width(height) else Modifier)
+            .alpha(if (enabled) 1f else 0.5f),
         focusStyle = StageFocus.PRIMARY,
         idle = if (tinted) Modifier.background(a.accent.copy(alpha = 0.2f), RoundedCornerShape(r)) else Modifier.stageGlass(r),
+        enabled = enabled,
         contentAlignment = Alignment.Center,
     ) { focused ->
         val color = if (focused) a.onAccent else if (tinted) a.accent else StageColors.Text

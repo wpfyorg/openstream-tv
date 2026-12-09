@@ -67,12 +67,13 @@ internal enum class ImportPickerChoice { OPEN_DOCUMENT, GET_CONTENT, LOCAL_BROWS
 internal data class ImportSourceOptions(
     val systemPicker: ImportPickerChoice,
     val browseLocal: Boolean,
+    val openDocumentSecondary: Boolean = false,
 )
 
 /**
- * On a television use the in-app browser first: some STBs expose unrelated handlers for document
- * intents. On phones keep the platform picker first and keep the local browse action visible as an
- * escape hatch when a resolver exists but opens a non-file stub or cancels.
+ * On a television use the app-only browser first: some STBs expose unrelated handlers for document
+ * intents. Offer Open Document as a secondary action only when it has a resolver. On phones keep
+ * the platform picker first and the local browse action as an escape hatch.
  */
 internal fun importSourceOptions(
     openDocument: Boolean,
@@ -83,6 +84,7 @@ internal fun importSourceOptions(
         return ImportSourceOptions(
             systemPicker = ImportPickerChoice.LOCAL_BROWSER,
             browseLocal = false,
+            openDocumentSecondary = openDocument,
         )
     }
     val systemPicker = chooseImportPicker(openDocument, getContent)
@@ -129,6 +131,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
     var showLocalImportBrowser by remember { mutableStateOf(false) }
+    var importFormId by rememberSaveable { mutableStateOf(0L) }
     val isTelevision = remember {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
@@ -149,12 +152,15 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // worker alive per attempt.
     var importReadRequest by remember { mutableStateOf<DocumentIoRequest?>(null) }
     var importReadJob by remember { mutableStateOf<Job?>(null) }
+    var importReadToken by remember { mutableStateOf<Long?>(null) }
 
     val cancelImportRead: () -> Unit = {
         importReadRequest?.cancel()
         importReadRequest = null
         importReadJob?.cancel()
         importReadJob = null
+        importReadToken?.let(vm::finishImportRead)
+        importReadToken = null
     }
 
     LaunchedEffect(Unit) {
@@ -170,7 +176,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // Navigation away cancels the coroutine, but a blocked provider read only stops when its
     // descriptor is closed, so close it here as well.
     DisposableEffect(Unit) {
-        onDispose { importReadRequest?.cancel() }
+        onDispose { cancelImportRead() }
     }
 
     val exit: () -> Unit = {
@@ -220,6 +226,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
         }
+        vm.finishImportRead(readToken)
     }
 
     val startImportRead: ((DocumentIoRequest) -> DocumentImportRead) -> Unit = { read ->
@@ -228,11 +235,15 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         val request = ProviderTransferDocumentIo.request()
         importReadRequest = request
         val readToken = vm.beginImportRead()
+        importReadToken = readToken
         localError = null
         notice = null
         importReadJob = scope.launch {
             val result = withContext(Dispatchers.IO) { read(request) }
-            if (importReadRequest === request) importReadRequest = null
+            if (importReadRequest === request) {
+                importReadRequest = null
+                importReadToken = null
+            }
             publishImportRead(readToken, result.read, result.displayName.orEmpty())
         }
     }
@@ -251,29 +262,33 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || step != TransferStep.IMPORT) return@rememberLauncherForActivityResult
         publishImportUri(uri)
     }
 
     val getContentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || step != TransferStep.IMPORT) return@rememberLauncherForActivityResult
         publishImportUri(uri)
+    }
+
+    val launchOpenDocument: () -> Boolean = {
+        try {
+            importLauncher.launch(
+                arrayOf("application/octet-stream", "application/x-openstream-transfer", ANY_MIME_TYPE),
+            )
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
     }
 
     val openImportPicker: () -> Unit = {
         localError = null
         notice = null
         val launched = when (importSources.systemPicker) {
-            ImportPickerChoice.OPEN_DOCUMENT -> try {
-                importLauncher.launch(
-                    arrayOf("application/octet-stream", "application/x-openstream-transfer", ANY_MIME_TYPE),
-                )
-                true
-            } catch (_: ActivityNotFoundException) {
-                false
-            }
+            ImportPickerChoice.OPEN_DOCUMENT -> launchOpenDocument()
             ImportPickerChoice.GET_CONTENT -> try {
                 getContentLauncher.launch(ANY_MIME_TYPE)
                 true
@@ -329,23 +344,16 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     LaunchedEffect(state.importApplied) {
         if (state.importApplied) {
+            val ownsForm = ownsImportForm(state.importAppliedFormId, importFormId)
             vm.clearImportApplied()
-            vm.clearImportFile()
-            // beginImport already reloads candidates after a committed write. Preserve the
-            // committed import, but only reset the form that still owns it. If the user moved to
-            // Export, leave that passphrase and step alone.
-            when (step) {
-                TransferStep.IMPORT -> {
-                    passphrase = ""
-                    confirm = ""
-                    step = TransferStep.MENU
-                    notice = context.getString(R.string.ost_transfer_import_done)
-                }
-                TransferStep.MENU -> {
-                    notice = context.getString(R.string.ost_transfer_import_done)
-                }
-                TransferStep.EXPORT -> Unit
+            if (ownsForm) vm.clearImportFile()
+            // A committed older operation is reported, but only its own form may be reset.
+            if (ownsForm && step == TransferStep.IMPORT) {
+                passphrase = ""
+                confirm = ""
+                step = TransferStep.MENU
             }
+            notice = context.getString(R.string.ost_transfer_import_done)
         }
     }
 
@@ -439,6 +447,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     onClick = {
                         if (state.exportSaving) return@StageSettingRow
                         step = TransferStep.IMPORT
+                        importFormId = vm.nextImportFormId()
                         localError = null
                         notice = null
                         passphrase = ""
@@ -547,17 +556,30 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 )
                 StageButton(
                     text = stringResource(
-                        if (importSources.systemPicker == ImportPickerChoice.LOCAL_BROWSER) {
+                        if (isTelevision || importSources.systemPicker == ImportPickerChoice.LOCAL_BROWSER) {
                             R.string.ost_transfer_import_browse_local
                         } else {
                             R.string.ost_transfer_import_pick
                         },
                     ),
                     onClick = {
-                        if (state.working) return@StageButton
-                        openImportPicker()
+                        if (state.working || state.importReadLoading) return@StageButton
+                        if (isTelevision) showLocalImportBrowser = true else openImportPicker()
                     },
                 )
+                if (importSources.openDocumentSecondary) {
+                    StageButton(
+                        text = stringResource(R.string.ost_transfer_import_pick_system),
+                        onClick = {
+                            if (state.working || state.importReadLoading) return@StageButton
+                            localError = null
+                            notice = null
+                            if (!launchOpenDocument()) {
+                                localError = context.getString(R.string.ost_transfer_error_read)
+                            }
+                        },
+                    )
+                }
                 if (importSources.browseLocal) {
                     StageButton(
                         text = stringResource(R.string.ost_transfer_import_browse_local),
@@ -587,7 +609,10 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     keyboardType = KeyboardType.Password,
                 )
                 StageButton(
-                    text = if (state.working) {
+                    enabled = state.importBytes != null && !state.importReadLoading && !state.working && !state.importInProgress,
+                    text = if (state.importReadLoading) {
+                        stringResource(R.string.ost_transfer_reading)
+                    } else if (state.working) {
                         stringResource(R.string.ost_transfer_preview_checking)
                     } else {
                         stringResource(R.string.ost_transfer_preview_action)
@@ -674,7 +699,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                                 localError = context.getString(R.string.ost_transfer_error_weak)
                                 return@StageButton
                             }
-                            vm.beginImport(bytes, state.importSelection, passphrase.toCharArray())
+                            vm.beginImport(bytes, state.importSelection, passphrase.toCharArray(), importFormId)
                         },
                     )
                 }
@@ -743,7 +768,7 @@ private fun failureText(failure: TransferFailure): String = stringResource(
         TransferFailure.INVALID_SESSION -> R.string.ost_transfer_error_session
         TransferFailure.NO_SESSIONS -> R.string.ost_transfer_error_empty
         TransferFailure.EXPIRED_SESSION -> R.string.ost_transfer_error_expired
-        TransferFailure.INVALID_CLOCK -> R.string.ost_transfer_error_session
+        TransferFailure.INVALID_CLOCK -> R.string.ost_transfer_error_clock
         TransferFailure.NON_PORTABLE_SESSION -> R.string.ost_transfer_error_nonportable
         TransferFailure.EXISTING_SESSION -> R.string.ost_transfer_error_existing
         TransferFailure.STORE_WRITE -> R.string.ost_transfer_error_store_write
@@ -751,6 +776,9 @@ private fun failureText(failure: TransferFailure): String = stringResource(
         TransferFailure.ENCODE_FAILED -> R.string.ost_transfer_error_encode
     },
 )
+
+internal fun ownsImportForm(completedFormId: Long?, currentFormId: Long): Boolean =
+    completedFormId == currentFormId
 
 internal enum class ExportPassphraseProblem { WEAK, MISMATCH, NONE }
 

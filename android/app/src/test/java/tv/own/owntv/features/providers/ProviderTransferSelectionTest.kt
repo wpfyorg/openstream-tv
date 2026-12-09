@@ -45,6 +45,16 @@ class ProviderTransferSelectionTest {
     }
 
     @Test
+    fun `a later candidate load invalidates an older result`() {
+        val generation = CandidateLoadGeneration()
+        val first = generation.begin()
+        val second = generation.begin()
+
+        assertFalse(generation.isCurrent(first))
+        assertTrue(generation.isCurrent(second))
+    }
+
+    @Test
     fun `only one stalled export write can be in flight`() {
         ExportWriteGate.finish()
         try {

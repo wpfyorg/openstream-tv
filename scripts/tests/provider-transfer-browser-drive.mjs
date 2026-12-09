@@ -197,4 +197,31 @@ if (status.jiotv?.loggedIn !== true || status.extras?.connected !== true) {
   throw new Error(`status not connected after ${mode}: ${JSON.stringify(status)}`);
 }
 console.log(`destination-status-ok mode=${mode}`);
+if (mode === "committed") {
+  // Count only successful post-logout status reads. The change event starts a second refresh
+  // after the immediate refresh; make sure that one has settled before asserting the warning.
+  await evaluate(`(() => {
+    window.confirm = () => true;
+    window.fixtureLoggedOutStatusReads = 0;
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, options) => {
+      const result = await originalFetch(input, options);
+      if (input === "/api/status" && result.ok) {
+        const originalText = result.text.bind(result);
+        result.text = async () => {
+          const text = await originalText();
+          if (JSON.parse(text).extras?.connected === false) window.fixtureLoggedOutStatusReads++;
+          return text;
+        };
+      }
+      return result;
+    };
+  })()`);
+  await waitText("Disconnect");
+  await clickText("Disconnect");
+  await waitFor("window.fixtureLoggedOutStatusReads >= 2");
+  await evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  await waitText("JioTV+ logout could not be made durable", 3000);
+  console.log("destination-logout-warning-retained");
+}
 ws.close();

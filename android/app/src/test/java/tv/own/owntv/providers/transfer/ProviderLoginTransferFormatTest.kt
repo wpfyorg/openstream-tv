@@ -133,6 +133,25 @@ class ProviderLoginTransferFormatTest {
     }
 
     @Test
+    fun `fresh exports use independently generated salt and nonce`() {
+        val first = ProviderLoginTransferCrypto.encrypt(document(), passphrase)
+        val second = ProviderLoginTransferCrypto.encrypt(document(), passphrase)
+        val saltStart = 17
+        val nonceStart = saltStart + ProviderLoginTransferCrypto.SALT_BYTES + 1
+
+        assertFalse(
+            first.copyOfRange(saltStart, saltStart + ProviderLoginTransferCrypto.SALT_BYTES)
+                .contentEquals(second.copyOfRange(saltStart, saltStart + ProviderLoginTransferCrypto.SALT_BYTES)),
+        )
+        assertFalse(
+            first.copyOfRange(nonceStart, nonceStart + ProviderLoginTransferCrypto.NONCE_BYTES)
+                .contentEquals(second.copyOfRange(nonceStart, nonceStart + ProviderLoginTransferCrypto.NONCE_BYTES)),
+        )
+        assertEquals(2, ProviderLoginTransferCrypto.decrypt(first, passphrase).sessions.size)
+        assertEquals(2, ProviderLoginTransferCrypto.decrypt(second, passphrase).sessions.size)
+    }
+
+    @Test
     fun `a wrong passphrase is refused as damaged or wrong`() {
         val file = ProviderLoginTransferCrypto.encrypt(document(), passphrase)
         try {
