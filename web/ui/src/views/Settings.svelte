@@ -24,6 +24,7 @@
 
   let status = $state(null);
   let error = $state("");
+  let logoutWarning = $state(null);
   let pw = $state({ current: "", next: "", message: "", ok: false });
   let providerBusy = $state("");
   // Public HTTPS readiness from GET /tls/status. Null means we could not read
@@ -422,11 +423,16 @@
     if (!confirm(`Log out of ${labels[which] ?? which}?`)) return;
     try {
       await api(`/api/${which}/logout`, { method: "POST" });
+      if (logoutWarning?.provider === which) logoutWarning = null;
       await loginChanged();
     } catch (err) {
-      // The on-disk replacement is visible even if its directory sync failed.
-      if (err.committed) await loginChanged();
-      error = err.message;
+      // Status refreshes must not clear a warning about a logout that already committed.
+      if (err.committed) {
+        logoutWarning = { provider: which, message: err.message };
+        await loginChanged();
+      } else {
+        error = err.message;
+      }
     }
   }
 
@@ -485,6 +491,7 @@
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if logoutWarning}<p class="error" role="alert">{logoutWarning.message}</p>{/if}
 
 {#if status}
   <section class="group" aria-labelledby="group-providers">

@@ -140,21 +140,9 @@ impl Store {
     /// the same (previous) state — except when the replacement already happened
     /// and only its durability could not be confirmed.
     fn mutate<T>(&self, apply: impl FnOnce(&mut FileFormat) -> T) -> Result<T, StoreError> {
-        self.mutate_conditional(|_| None, apply)
-    }
-
-    fn mutate_conditional<T>(
-        &self,
-        refuse: impl FnOnce(&FileFormat) -> Option<T>,
-        apply: impl FnOnce(&mut FileFormat) -> T,
-    ) -> Result<T, StoreError> {
         let mut guard = self.inner.lock().unwrap();
         let _lock = self.lock()?;
         let (mut current, needs_create) = self.read_from_disk()?;
-        if let Some(result) = refuse(&current) {
-            *guard = current;
-            return Ok(result);
-        }
         let previous = current.data.clone();
         let result = apply(&mut current);
         if needs_create || current.data != previous {
@@ -182,14 +170,27 @@ impl Store {
     /// with a fresh name; only a temporary file this attempt created is ever
     /// removed.
     fn write_atomic(&self, data: &FileFormat) -> Result<(), WriteFailure> {
+        self.write_atomic_while(data, || true).map(|_| ())
+    }
+
+    fn write_atomic_while(
+        &self,
+        data: &FileFormat,
+        may_replace: impl FnOnce() -> bool,
+    ) -> Result<bool, WriteFailure> {
         let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
-        self.write_atomic_with(data, dir, || {
-            dir.join(format!(
-                ".{STORE_FILE}.{}.{}.tmp",
-                std::process::id(),
-                next_temp_id()
-            ))
-        })
+        self.write_atomic_with(
+            data,
+            dir,
+            || {
+                dir.join(format!(
+                    ".{STORE_FILE}.{}.{}.tmp",
+                    std::process::id(),
+                    next_temp_id()
+                ))
+            },
+            may_replace,
+        )
     }
 
     /// The retry loop, with the temporary-name source injected so its collision
@@ -199,7 +200,8 @@ impl Store {
         data: &FileFormat,
         dir: &Path,
         mut temp_name: F,
-    ) -> Result<(), WriteFailure>
+        may_replace: impl FnOnce() -> bool,
+    ) -> Result<bool, WriteFailure>
     where
         F: FnMut() -> PathBuf,
     {
@@ -211,9 +213,12 @@ impl Store {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(WriteFailure::BeforeReplace(e.into())),
             };
-            let result = self.write_temp_and_replace(dir, &tmp, &mut file, text.as_bytes());
-            if result.is_err() {
-                // `create_temp` succeeded, so this file is ours to remove.
+            let result =
+                self.write_temp_and_replace(dir, &tmp, &mut file, text.as_bytes(), may_replace);
+            if !matches!(result, Ok(true)) {
+                // `create_temp` succeeded, so this file is ours to remove. A late refusal
+                // leaves the old store in place and discards the synced temporary document.
+                drop(file);
                 let _ = std::fs::remove_file(&tmp);
             }
             return result;
@@ -246,7 +251,8 @@ impl Store {
         tmp: &Path,
         file: &mut File,
         bytes: &[u8],
-    ) -> Result<(), WriteFailure> {
+        may_replace: impl FnOnce() -> bool,
+    ) -> Result<bool, WriteFailure> {
         file.write_all(bytes)
             .map_err(|e| WriteFailure::BeforeReplace(e.into()))?;
         // Preserve an existing store's permissions; a brand-new one stays 0600.
@@ -256,9 +262,13 @@ impl Store {
         }
         file.sync_all()
             .map_err(|e| WriteFailure::BeforeReplace(e.into()))?;
+        if !may_replace() {
+            return Ok(false);
+        }
         std::fs::rename(tmp, &self.path).map_err(|e| WriteFailure::BeforeReplace(e.into()))?;
         self.sync_directory(dir)
-            .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))
+            .map_err(|e| WriteFailure::AfterReplace(StoreError::NotDurable(e)))?;
+        Ok(true)
     }
 
     fn sync_directory(&self, dir: &Path) -> std::io::Result<()> {
@@ -303,6 +313,23 @@ impl Store {
         keys.iter()
             .map(|key| guard.data.get(*key).cloned())
             .collect()
+    }
+
+    /// Presence of several key groups from one fresh file snapshot, without adopting credentials
+    /// into the running session. Atomic rename keeps this read coherent across CLI writes.
+    pub(crate) fn occupied_groups_on_disk(
+        &self,
+        groups: &[&[&str]],
+    ) -> Result<Vec<bool>, StoreError> {
+        let (snapshot, _) = self.read_from_disk()?;
+        Ok(groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .any(|key| snapshot.data.get(*key).is_some_and(|v| !v.is_empty()))
+            })
+            .collect())
     }
 
     /// Returns the stored value for `key`, or stores `value` when the key is
@@ -407,36 +434,50 @@ impl Store {
         self.set_many_if_absent_while(absent_keys, pairs, || true)
     }
 
-    /// As [`set_many_if_absent`], but also runs `condition` under the store lock immediately before
-    /// the write. A false condition leaves the store untouched. Provider-login import uses this to
-    /// recheck expiry after waiting for the lock.
+    /// As [`Self::set_many_if_absent`], but checks the condition under the store lock before
+    /// staging and again immediately before rename. A false condition never replaces the store.
     pub fn set_many_if_absent_while(
         &self,
         absent_keys: &[&str],
         pairs: &[(&str, &str)],
-        condition: impl FnOnce() -> bool,
+        mut condition: impl FnMut() -> bool,
     ) -> Result<ConditionalWrite, StoreError> {
-        self.mutate_conditional(
-            |current| {
-                if absent_keys.iter().any(|key| {
-                    current
-                        .data
-                        .get(*key)
-                        .is_some_and(|value| !value.is_empty())
-                }) {
-                    return Some(ConditionalWrite::Conflict);
-                }
-                (!condition()).then_some(ConditionalWrite::ConditionFailed)
-            },
-            |current| {
-                for (key, value) in pairs {
-                    current
-                        .data
-                        .insert((*key).to_string(), (*value).to_string());
-                }
-                ConditionalWrite::Written
-            },
-        )
+        let mut guard = self.inner.lock().unwrap();
+        let _lock = self.lock()?;
+        let (current, needs_create) = self.read_from_disk()?;
+        *guard = current;
+        if absent_keys
+            .iter()
+            .any(|key| guard.data.get(*key).is_some_and(|value| !value.is_empty()))
+        {
+            return Ok(ConditionalWrite::Conflict);
+        }
+        if !condition() {
+            return Ok(ConditionalWrite::ConditionFailed);
+        }
+        let mut updated = FileFormat {
+            data: guard.data.clone(),
+        };
+        for (key, value) in pairs {
+            updated
+                .data
+                .insert((*key).to_string(), (*value).to_string());
+        }
+        if !needs_create && updated.data == guard.data {
+            return Ok(ConditionalWrite::Written);
+        }
+        match self.write_atomic_while(&updated, condition) {
+            Ok(true) => {
+                *guard = updated;
+                Ok(ConditionalWrite::Written)
+            }
+            Ok(false) => Ok(ConditionalWrite::ConditionFailed),
+            Err(WriteFailure::BeforeReplace(error)) => Err(error),
+            Err(WriteFailure::AfterReplace(error)) => {
+                *guard = updated;
+                Err(error)
+            }
+        }
     }
 
     pub fn delete(&self, key: &str) -> Result<(), StoreError> {
@@ -651,6 +692,32 @@ mod tests {
     }
 
     #[test]
+    fn late_condition_failure_discards_the_staged_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_str().unwrap()).unwrap();
+        let original = std::fs::read(&store.path).unwrap();
+        let mut checks = 0;
+        let result =
+            store.set_many_if_absent_while(&["accessToken"], &[("accessToken", "value")], || {
+                checks += 1;
+                let staged = dir.path().read_dir().unwrap().any(|entry| {
+                    entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".tmp")
+                });
+                assert_eq!(staged, checks == 2);
+                checks == 1
+            });
+        assert_eq!(result.unwrap(), ConditionalWrite::ConditionFailed);
+        assert_eq!(checks, 2);
+        assert_eq!(std::fs::read(&store.path).unwrap(), original);
+        assert!(store.get_opt("accessToken").is_none());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
     fn rejected_conditional_write_does_not_recreate_a_missing_store() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().to_str().unwrap()).unwrap();
@@ -749,7 +816,7 @@ mod tests {
             data: [("k".to_string(), "v".to_string())].into(),
         };
         store
-            .write_atomic_with(&data, dir.path(), || names.next().unwrap())
+            .write_atomic_with(&data, dir.path(), || names.next().unwrap(), || true)
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&colliding).unwrap(), "not ours");
