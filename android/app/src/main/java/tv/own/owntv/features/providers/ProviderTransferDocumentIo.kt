@@ -1,6 +1,5 @@
 package tv.own.owntv.features.providers
 
-import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import java.io.ByteArrayOutputStream
@@ -12,15 +11,12 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KClass
@@ -42,9 +38,9 @@ import kotlin.reflect.KClass
  * thread; that is the only interruption a blocked document syscall honours. A result that arrives
  * after the deadline is discarded and never reported as success.
  *
- * The permit of a [DocumentIoLimiter] is released by the worker itself, so a provider that ignores
- * the descriptor close keeps its permit: refused is better than accumulating stalled reads, or than
- * starting a second write while the first one may still be in flight.
+ * The permit follows both the worker and any outstanding watchdog close. Refusing new work is
+ * safer than accumulating stalled operations or starting a second write while the first may still
+ * be in flight.
  */
 
 internal enum class DocumentIoKind { READ, WRITE }
@@ -54,7 +50,7 @@ internal sealed interface DocumentIoOutcome<out T> {
     data class Done<T>(val value: T) : DocumentIoOutcome<T>
     data class Failed(val cause: Throwable) : DocumentIoOutcome<Nothing>
 
-    /** The provider did not return in time; its descriptors were closed and its result dropped. */
+    /** The provider did not return in time; cleanup was requested and the result dropped. */
     data object TimedOut : DocumentIoOutcome<Nothing>
 
     /** The request was cancelled by the caller (another file, leaving the page) before it ended. */
@@ -83,7 +79,7 @@ internal class DocumentIoLimiter(
 
     fun tryAcquire(kind: DocumentIoKind): Boolean = reserve(counter(kind), capacity(kind))
 
-    /** Called only by the worker that owns [kind], when it has actually stopped using the provider. */
+    /** Releases an admitted operation after both its worker and any queued close have finished. */
     fun release(kind: DocumentIoKind) {
         val counter = counter(kind)
         val remaining = counter.decrementAndGet()
@@ -113,50 +109,73 @@ internal class DocumentIoLimiter(
 }
 
 /**
- * The descriptors of one document operation.
- *
- * [attach] registers a descriptor the worker just opened; [cancel] closes everything through the
- * close watchdog so a provider whose `close()` blocks cannot block the caller. Both orders are
- * safe: attaching after a cancel closes that descriptor immediately.
+ * One document operation owns one stream. The worker always closes it on exit, even when an
+ * open completes after cancellation. A concurrent watchdog close can unblock I/O already in flight.
+ * Neither case runs provider code on the cancelling caller.
  */
 internal class DocumentIoRequest(private val closeScheduler: ExecutorService) {
+    private val lock = Any()
+    @Volatile private var cancelled = false
+    @Volatile var cleanupFailure: RejectedExecutionException? = null
+        private set
+    private var attached: Closeable? = null
+    private var workerDone = false
+    private var closing = false
+    private var releaseAfterClose: (() -> Unit)? = null
 
-    private val cancelled = AtomicBoolean(false)
-    private val attached = ConcurrentLinkedQueue<Closeable>()
-
-    fun attach(resource: Closeable) {
-        if (cancelled.get()) {
-            closeLater(resource)
-            return
-        }
-        attached.add(resource)
-        // A cancel that ran between the first check and the add has already drained the queue.
-        if (cancelled.get() && attached.remove(resource)) closeLater(resource)
+    /** False means the worker must close the late stream without starting any read or write. */
+    fun attach(resource: Closeable): Boolean = synchronized(lock) {
+        if (cancelled || workerDone) return@synchronized false
+        check(attached == null)
+        attached = resource
+        true
     }
 
-    fun isCancelled(): Boolean = cancelled.get()
+    fun isCancelled(): Boolean = cancelled
 
     fun cancel() {
-        if (!cancelled.compareAndSet(false, true)) return
-        while (true) {
-            val resource = attached.poll() ?: return
-            closeLater(resource)
+        val resource = synchronized(lock) {
+            if (cancelled) return
+            cancelled = true
+            val stream = attached ?: return
+            attached = null
+            closing = true
+            stream
+        }
+        try {
+            closeScheduler.execute {
+                try {
+                    resource.close()
+                } catch (_: Exception) {
+                    // The cancelled operation is already a failure, regardless of close outcome.
+                } finally {
+                    closeFinished()
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            // The worker still owns the descriptor and will close it on exit. Never turn a
+            // watchdog rejection into a blocking close on Main or the deadline waiter.
+            cleanupFailure = error
+            closeFinished()
         }
     }
 
-    private fun closeLater(resource: Closeable) {
-        val close = Runnable {
-            try {
-                resource.close()
-            } catch (_: Throwable) {
-                // A provider that fails to close is already the failure we are recovering from.
-            }
+    fun workerFinished(release: () -> Unit) {
+        val releaseNow = synchronized(lock) {
+            workerDone = true
+            attached = null
+            if (closing) releaseAfterClose = release
+            !closing
         }
-        try {
-            closeScheduler.execute(close)
-        } catch (_: RejectedExecutionException) {
-            close.run()
+        if (releaseNow) release()
+    }
+
+    private fun closeFinished() {
+        val release = synchronized(lock) {
+            closing = false
+            releaseAfterClose.also { releaseAfterClose = null }
         }
+        release?.invoke()
     }
 }
 
@@ -195,8 +214,7 @@ internal class DocumentIoRunner(
                 } catch (t: Throwable) {
                     outcome.set(DocumentIoOutcome.Failed(t))
                 } finally {
-                    // The permit follows the worker, not the caller: a stalled provider keeps it.
-                    limiter.release(kind)
+                    request.workerFinished { limiter.release(kind) }
                     finished.countDown()
                 }
             }
@@ -206,6 +224,7 @@ internal class DocumentIoRunner(
         }
 
         if (await(finished, deadlineMillis)) {
+            request.cleanupFailure?.let { return DocumentIoOutcome.Failed(it) }
             return if (request.isCancelled()) {
                 DocumentIoOutcome.Cancelled
             } else {
@@ -217,7 +236,7 @@ internal class DocumentIoRunner(
         // of a late completion is discarded on purpose: a partially written document is not a save.
         request.cancel()
         await(finished, graceMillis)
-        return DocumentIoOutcome.TimedOut
+        return request.cleanupFailure?.let { DocumentIoOutcome.Failed(it) } ?: DocumentIoOutcome.TimedOut
     }
 
     fun shutdown() {
@@ -297,10 +316,8 @@ internal object ProviderTransferDocumentIo {
             READ_DEADLINE_MILLIS,
             CLOSE_GRACE_MILLIS,
         ) {
-            val read = readAndClosePreservingTooLarge(
-                openDocumentInput(context.contentResolver, uri, request),
-                maxBytes,
-            )
+            val stream = context.contentResolver.openInputStream(uri) ?: throw FileNotFoundException()
+            val read = readAttached(stream, request, maxBytes)
             // A second provider query may block independently of the bounded descriptor read. Do
             // not query DISPLAY_NAME; the caller can use a generic label or URI path fallback.
             DocumentImportRead(read, null)
@@ -337,10 +354,7 @@ internal object ProviderTransferDocumentIo {
             if (allowedRoots != null && !tv.own.owntv.ui.components.isWithinStorageRoots(file, allowedRoots)) {
                 return@run ImportRead.Unreadable
             }
-            val stream = FileInputStream(file)
-            request.attach(stream)
-            if (request.isCancelled()) throw InterruptedIOException()
-            readAndClosePreservingTooLarge(stream, maxBytes)
+            readAttached(FileInputStream(file), request, maxBytes)
         }
         return when (outcome) {
             is DocumentIoOutcome.Done -> outcome.value
@@ -352,9 +366,8 @@ internal object ProviderTransferDocumentIo {
      * Writes the accepted ciphertext to the destination the save picker returned.
      *
      * Returns `true` only for a write that actually completed. A destination that never returns is
-     * force-closed at [WRITE_DEADLINE_MILLIS] and reported as a failure, so the caller never claims
-     * a save it cannot confirm and the single-write gate that wraps this call is released as soon
-     * as the worker really stopped.
+     * sent a close request at [WRITE_DEADLINE_MILLIS] and reported as a failure. The single-write
+     * gate is released only when the worker and watchdog really stop using the provider.
      */
     fun writeDocument(
         context: Context,
@@ -368,7 +381,9 @@ internal object ProviderTransferDocumentIo {
             WRITE_DEADLINE_MILLIS,
             CLOSE_GRACE_MILLIS,
         ) {
-            openDocumentOutput(context.contentResolver, uri, request).use { stream ->
+            val output = context.contentResolver.openOutputStream(uri) ?: throw FileNotFoundException()
+            output.use { stream ->
+                if (!request.attach(stream) || request.isCancelled()) throw InterruptedIOException()
                 writeStreamBounded(stream, bytes)
             }
             true
@@ -376,33 +391,8 @@ internal object ProviderTransferDocumentIo {
         return outcome is DocumentIoOutcome.Done && outcome.value
     }
 
-    /**
-     * Opens the picked document. Android's stream wrappers own the provider descriptor
-     * (`ParcelFileDescriptor.AutoCloseInputStream` and friends), so closing the stream from the
-     * close watchdog releases the descriptor and unblocks a `read` that is parked in the provider.
-     */
-    private fun openDocumentInput(
-        resolver: ContentResolver,
-        uri: Uri,
-        request: DocumentIoRequest,
-    ): InputStream {
-        val stream = resolver.openInputStream(uri) ?: throw FileNotFoundException()
-        request.attach(stream)
-        if (request.isCancelled()) throw InterruptedIOException()
-        return stream
-    }
-
-    private fun openDocumentOutput(
-        resolver: ContentResolver,
-        uri: Uri,
-        request: DocumentIoRequest,
-    ): OutputStream {
-        val stream = resolver.openOutputStream(uri) ?: throw FileNotFoundException()
-        request.attach(stream)
-        // A provider may return from open only after our deadline. Do not start a late write.
-        if (request.isCancelled()) throw InterruptedIOException()
-        return stream
-    }
+    private fun readAttached(stream: InputStream, request: DocumentIoRequest, maxBytes: Int): ImportRead =
+        readAndClosePreservingTooLarge(stream, maxBytes) { !request.attach(stream) || request.isCancelled() }
 
     /** Named so a stalled document operation is identifiable in a thread dump or bug report. */
     private fun boundedExecutor(threads: Int, queueCapacity: Int, threadFactory: ThreadFactory): ExecutorService =
@@ -422,13 +412,20 @@ internal object ProviderTransferDocumentIo {
 }
 
 /** Preserve the size refusal if close itself fails; successful reads still require a clean close. */
-internal fun readAndClosePreservingTooLarge(stream: InputStream, maxBytes: Int): ImportRead {
-    val result = readStreamBounded(stream, maxBytes)
+internal fun readAndClosePreservingTooLarge(
+    stream: InputStream,
+    maxBytes: Int,
+    cancelled: () -> Boolean = { false },
+): ImportRead {
+    var tooLarge = false
     return try {
-        stream.close()
-        result
+        stream.use {
+            val result = if (cancelled()) ImportRead.Unreadable else readStreamBounded(it, maxBytes)
+            tooLarge = result is ImportRead.TooLarge
+            result
+        }
     } catch (error: Exception) {
-        if (result is ImportRead.TooLarge) result else throw error
+        if (tooLarge) ImportRead.TooLarge else throw error
     }
 }
 

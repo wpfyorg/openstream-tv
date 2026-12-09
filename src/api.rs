@@ -442,6 +442,7 @@ pub async fn jiotv_verify_otp(
             "Mobile Number and OTP are required",
         );
     }
+    let login_epoch = state.tv.login_epoch();
     let creds = match crate::login::LoginClient::new(state.http.clone())
         .verify_otp(&body.number, &body.otp, &state.tv.device_id)
         .await
@@ -457,7 +458,18 @@ pub async fn jiotv_verify_otp(
             );
         }
     };
+    install_verified_jiotv_login(state, login_epoch, creds).await
+}
+
+async fn install_verified_jiotv_login(
+    state: SharedState,
+    login_epoch: u64,
+    creds: crate::television::Credentials,
+) -> Response {
     let _provider_guard = crate::provider_lock::acquire().await;
+    if state.tv.login_epoch() != login_epoch {
+        return err(StatusCode::CONFLICT, "The JioTV login changed while this code was being verified. Request a new code and try again.");
+    }
     match crate::login::save(&state.store, &creds, crate::login::TOUCH_ALL) {
         Ok(()) => {}
         // The rename already published the login. Adopt it below and report success rather than
@@ -592,7 +604,6 @@ pub async fn extras_verify_otp(
     if !state.extras.enabled() {
         return err(StatusCode::BAD_REQUEST, "extras is not enabled");
     }
-    let before = state.extras.credentials_marker();
     // Keep the old session usable during upstream verification/exchange. The state commits the
     // candidate atomically only after reacquiring the provider lock and validating its snapshot.
     let installed = std::sync::atomic::AtomicBool::new(false);
@@ -609,9 +620,7 @@ pub async fn extras_verify_otp(
         })
         .await;
     // Rotate once more after a completed login so cached URLs resolved before commit are discarded.
-    if installed.load(std::sync::atomic::Ordering::SeqCst)
-        || state.extras.credentials_marker() != before
-    {
+    if installed.load(std::sync::atomic::Ordering::SeqCst) {
         state.invalidate_context();
         crate::epg::trigger_regeneration(&state);
     }
@@ -1839,7 +1848,7 @@ mod tests {
     async fn extras_state_with_mock_auth(
         verify_status: u16,
         exchange_status: u16,
-        exchange_delay_ms: u64,
+        _exchange_delay_ms: u64,
     ) -> (Arc<AppState>, wiremock::MockServer, wiremock::MockServer) {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1874,8 +1883,7 @@ mod tests {
                     }))
                 } else {
                     ResponseTemplate::new(exchange_status)
-                }
-                .set_delay(std::time::Duration::from_millis(exchange_delay_ms)),
+                },
             )
             .mount(&user_service)
             .await;
@@ -1998,12 +2006,14 @@ mod tests {
         // The OTP/token exchange is slow, but its network work must not monopolize provider
         // transitions. Credentials and context change only when the candidate can be committed.
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
+        let gate = std::sync::Arc::new(crate::extras::ExchangeGate::new());
+        s.extras.set_exchange_gate_for_test(Some(gate.clone()));
         let before = s.secure.current_epoch();
         let task = tokio::spawn({
             let s = s.clone();
             async move { verify(&s).await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        gate.wait_entered().await;
         assert!(
             !task.is_finished(),
             "the exchange should still be in flight"
@@ -2020,6 +2030,7 @@ mod tests {
         .await
         .expect("slow OTP blocked an unrelated provider transition");
         drop(writer);
+        gate.release();
         let resp = task.await.unwrap();
         assert_eq!(response_json(resp).await["status"], true);
         assert!(s.secure.current_epoch() > before);
@@ -2028,13 +2039,16 @@ mod tests {
     #[tokio::test]
     async fn concurrent_otp_verification_is_bounded() {
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 500).await;
+        let gate = std::sync::Arc::new(crate::extras::ExchangeGate::new());
+        s.extras.set_exchange_gate_for_test(Some(gate.clone()));
         let task = tokio::spawn({
             let s = s.clone();
             async move { verify(&s).await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        gate.wait_entered().await;
         let competing = verify(&s).await;
         assert_eq!(competing.status(), StatusCode::BAD_REQUEST);
+        gate.release();
         let first = task.await.unwrap();
         assert_eq!(response_json(first).await["status"], true);
     }
@@ -2042,11 +2056,13 @@ mod tests {
     #[tokio::test]
     async fn stale_otp_result_cannot_overwrite_a_newer_imported_login() {
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
+        let gate = std::sync::Arc::new(crate::extras::ExchangeGate::new());
+        s.extras.set_exchange_gate_for_test(Some(gate.clone()));
         let task = tokio::spawn({
             let s = s.clone();
             async move { verify(&s).await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        gate.wait_entered().await;
         let newer = crate::extras::Credentials {
             number: "1234567890".into(),
             sso_token: "newer-import-session".into(),
@@ -2057,6 +2073,7 @@ mod tests {
         newer.save(&s.store).unwrap();
         s.extras.init(&s.http, &s.store);
         drop(_provider_guard);
+        gate.release();
         let response = task.await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(s.extras.credentials_marker().unwrap().0, newer.number);
@@ -2069,17 +2086,62 @@ mod tests {
     #[tokio::test]
     async fn stale_otp_result_cannot_resurrect_a_logged_out_session() {
         let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 600).await;
+        let gate = std::sync::Arc::new(crate::extras::ExchangeGate::new());
+        s.extras.set_exchange_gate_for_test(Some(gate.clone()));
         let task = tokio::spawn({
             let s = s.clone();
             async move { verify(&s).await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        gate.wait_entered().await;
         let logout = extras_logout(State(s.clone())).await;
         assert_eq!(response_json(logout).await["status"], true);
+        gate.release();
         let response = task.await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(!s.extras.connected());
         assert!(crate::extras::Credentials::load_read_only(&s.store).is_none());
+    }
+
+    #[tokio::test]
+    async fn otp_result_survives_same_account_token_renewal() {
+        let (s, _auth, _user) = extras_state_with_mock_auth(200, 200, 0).await;
+        s.extras.prime_for_test(
+            crate::extras::Credentials {
+                number: "9876543210".into(),
+                sso_token: "redacted-sso".into(),
+                subscriber_id: "redacted-sub".into(),
+                unique: "redacted-uniq".into(),
+                auth_token: "old-auth".into(),
+                refresh_token: "old-refresh".into(),
+                ..Default::default()
+            },
+            Vec::new(),
+            None,
+        );
+        let gate = std::sync::Arc::new(crate::extras::ExchangeGate::new());
+        s.extras.set_exchange_gate_for_test(Some(gate.clone()));
+        let task = tokio::spawn({
+            let s = s.clone();
+            async move { verify(&s).await }
+        });
+        gate.wait_entered().await;
+        s.extras.prime_for_test(
+            crate::extras::Credentials {
+                number: "9876543210".into(),
+                sso_token: "redacted-sso".into(),
+                subscriber_id: "redacted-sub".into(),
+                unique: "redacted-uniq".into(),
+                auth_token: "renewed-auth".into(),
+                refresh_token: "renewed-refresh".into(),
+                ..Default::default()
+            },
+            Vec::new(),
+            None,
+        );
+        gate.release();
+        let response = task.await.unwrap();
+        assert_eq!(response_json(response).await["status"], true);
+        assert!(s.extras.connected());
     }
 
     #[tokio::test]
@@ -2114,6 +2176,19 @@ mod tests {
         let before = s.secure.current_epoch();
         let resp = verify(&s).await;
         assert_eq!(response_json(resp).await["status"], false);
+        assert_eq!(s.secure.current_epoch(), before);
+    }
+
+    #[tokio::test]
+    async fn otp_transport_failure_is_not_reported_as_a_rejected_code() {
+        let (s, _auth, _user) = extras_state_with_mock_auth(503, 200, 0).await;
+        let before = s.secure.current_epoch();
+        let response = verify(&s).await;
+        let body = response_json(response).await;
+        assert!(body.get("status").is_none());
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("could not verify"));
+        assert!(!message.contains("Invalid OTP"));
         assert_eq!(s.secure.current_epoch(), before);
     }
 
@@ -2521,6 +2596,44 @@ mod tests {
             access_token: "redacted-access".into(),
             refresh_token: "redacted-refresh".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_jiotv_otp_result_cannot_replace_a_login_installed_while_waiting() {
+        let s = state();
+        let start = s.tv.login_epoch();
+        let imported = jiotv_store_credentials();
+        crate::login::save(&s.store, &imported, crate::login::TOUCH_ALL).unwrap();
+        s.tv.set_credentials(imported.clone());
+        let mut delayed = imported.clone();
+        delayed.access_token = "synthetic-delayed-otp".into();
+        let response = install_verified_jiotv_login(s.clone(), start, delayed).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            crate::login::load(&s.store).unwrap().access_token,
+            imported.access_token
+        );
+        assert_eq!(
+            s.tv.refresh_snapshot().0.unwrap().access_token,
+            imported.access_token
+        );
+    }
+
+    #[tokio::test]
+    async fn a_jiotv_otp_result_can_replace_a_login_that_only_renewed() {
+        let s = state();
+        let original = jiotv_store_credentials();
+        s.tv.set_credentials(original.clone());
+        let start = s.tv.login_epoch();
+        let mut refreshed = original.clone();
+        refreshed.access_token = "synthetic-renewed-access".into();
+        s.tv.set_refreshed_credentials(refreshed);
+        let response = install_verified_jiotv_login(s.clone(), start, original.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            crate::login::load(&s.store).unwrap().access_token,
+            original.access_token
+        );
     }
 
     #[tokio::test]

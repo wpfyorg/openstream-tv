@@ -63,14 +63,14 @@ fn apply_saved_credentials(
 ) -> bool {
     match result {
         Ok(()) => {
-            tv.set_credentials(credentials);
+            tv.set_refreshed_credentials(credentials);
             true
         }
         Err(error) if error.committed() => {
             // Keep memory on the same tokens the store already published; rolling back would make
             // playback use an older access token than a restart.
             tracing::warn!("JioTV {label} refresh was saved but not made durable: {error}");
-            tv.set_credentials(credentials);
+            tv.set_refreshed_credentials(credentials);
             true
         }
         Err(error) => {
@@ -117,7 +117,7 @@ async fn ensure_fresh_with(
     client: &crate::login::LoginClient,
 ) {
     let _guard = tv.refresh_lock.lock().await;
-    let (Some(mut creds), mut epoch) = tv.refresh_snapshot() else {
+    let (Some(mut creds), epoch) = tv.refresh_snapshot() else {
         return;
     };
     let now = SystemTime::now()
@@ -162,7 +162,6 @@ async fn ensure_fresh_with(
                 // save could persist a token this process deliberately kept out of memory.
                 if apply_saved_credentials(tv, refreshed.clone(), result, "access token") {
                     creds = refreshed;
-                    epoch = tv.login_epoch();
                 }
             }
             Err(e) => tracing::warn!("JioTV access token refresh failed: {e}"),
@@ -339,15 +338,20 @@ mod tests {
     }
 
     async fn check_replaced_session(replacement: &str) {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_delay(Duration::from_millis(500))
-                    .set_body_json(serde_json::json!({"authToken": "stale-refreshed-access"})),
-            )
-            .mount(&server)
-            .await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new().fallback(axum::routing::post({
+            let started = started.clone();
+            let release = release.clone();
+            move || async move {
+                started.notify_one();
+                release.notified().await;
+                axum::Json(serde_json::json!({"authToken": "stale-refreshed-access"}))
+            }
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let (_dir, store) = test_store();
         let store = Arc::new(store);
         let tv = Arc::new(crate::television::Television::with_device_id(
@@ -355,21 +359,28 @@ mod tests {
             "test-device".to_string(),
         ));
         tv.set_credentials(access_only("old-access"));
-        let client = crate::login::LoginClient::with_base(reqwest::Client::new(), &server.uri());
+        let client = crate::login::LoginClient::with_base(reqwest::Client::new(), &base);
 
         let task = {
             let tv = tv.clone();
             let store = store.clone();
             tokio::spawn(async move { ensure_fresh_with(&tv, &store, &client).await })
         };
-        wait_for_request(&server).await;
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("refresh request did not enter the fixture");
         // A logout and reimport replace the session. The credential bytes may be identical.
         {
             let _provider_guard = crate::provider_lock::acquire().await;
             tv.clear_credentials();
             tv.set_credentials(access_only(replacement));
         }
-        task.await.unwrap();
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("refresh did not finish after releasing the response")
+            .unwrap();
+        server.abort();
 
         // The newer session survives and the stale renewal is never written over it.
         assert!(crate::login::load(&store).is_none());

@@ -45,10 +45,22 @@ class ProviderTransferImportSourceTest {
     }
 
     @Test
-    fun `television defaults to the in-app browser`() {
-        val tv = importSourceOptions(openDocument = true, getContent = true, isTelevision = true)
-        assertEquals(ImportPickerChoice.LOCAL_BROWSER, tv.systemPicker)
-        assertFalse(tv.browseLocal)
+    fun `television defaults to app-only browsing and offers Open Document only when resolvable`() {
+        val tvWithResolver = importSourceOptions(openDocument = true, getContent = true, isTelevision = true)
+        assertEquals(ImportPickerChoice.LOCAL_BROWSER, tvWithResolver.systemPicker)
+        assertFalse(tvWithResolver.browseLocal)
+        assertTrue(tvWithResolver.openDocumentSecondary)
+
+        val tvWithoutResolver = importSourceOptions(openDocument = false, getContent = true, isTelevision = true)
+        assertEquals(ImportPickerChoice.LOCAL_BROWSER, tvWithoutResolver.systemPicker)
+        assertFalse(tvWithoutResolver.openDocumentSecondary)
+    }
+
+    @Test
+    fun `an older import completion does not own a newer form`() {
+        assertFalse(ownsImportForm(7L, 8L))
+        assertTrue(ownsImportForm(8L, 8L))
+        assertFalse(ownsImportForm(null, 8L))
     }
 
     @Test

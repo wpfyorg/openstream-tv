@@ -42,14 +42,14 @@ class ProviderLoginTransferService(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun exportCandidates(): List<TransferExportCandidate> {
-        val candidates = mutableListOf<TransferExportCandidate>()
-        for (provider in SUPPORTED_PROVIDERS) {
-            val session = manager.session(provider) ?: continue
-            if (session.isExpiredAt(clock())) continue
-            if (transferSession(session) == null) continue
-            candidates += TransferExportCandidate(provider, session.expiresAtEpochMillis)
+        val sessions = SUPPORTED_PROVIDERS.mapNotNull { provider ->
+            manager.session(provider)?.let { provider to it }
         }
-        return candidates
+        val now = checkedNow()
+        return sessions.mapNotNull { (provider, session) ->
+            if (session.isExpiredAt(now) || transferSession(session) == null) return@mapNotNull null
+            TransferExportCandidate(provider, session.expiresAtEpochMillis)
+        }
     }
 
     suspend fun export(selected: Set<ProviderId>, passphrase: CharArray): ByteArray {
@@ -58,22 +58,22 @@ class ProviderLoginTransferService(
         }
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
-        val sessions = mutableListOf<TransferSession>()
-        for (provider in SUPPORTED_PROVIDERS) {
-            if (provider !in providers) continue
-            val session = manager.session(provider)
-                ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
-            if (session.isExpiredAt(clock())) throw TransferException(TransferFailure.EXPIRED_SESSION)
-            sessions += transferSession(session)
-                ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+        val selectedSessions = SUPPORTED_PROVIDERS.filter { it in providers }.map { provider ->
+            manager.session(provider) ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
         }
-        val document = TransferDocument(clock() / 1000L, sessions)
+        // Session reads may suspend. Use one instant after they finish for all expiry decisions.
+        val now = checkedNow()
+        val sessions = selectedSessions.map { session ->
+            if (session.isExpiredAt(now)) throw TransferException(TransferFailure.EXPIRED_SESSION)
+            transferSession(session) ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+        }
+        val document = TransferDocument(now / 1000L, sessions)
         return ProviderLoginTransferCrypto.encrypt(document, passphrase)
     }
 
     suspend fun preview(file: ByteArray, passphrase: CharArray): TransferPreview {
         val document = ProviderLoginTransferCrypto.decrypt(file, passphrase)
-        val now = clock()
+        val now = checkedNow()
         val candidates = document.sessions.map { session ->
             val provider = androidProvider(session.provider)
             TransferPreviewCandidate(
@@ -97,8 +97,7 @@ class ProviderLoginTransferService(
         }
         val providers = selected.toSet()
         if (providers.isEmpty()) throw TransferException(TransferFailure.NO_SESSIONS)
-        val now = clock()
-        if (now < 0L) throw TransferException(TransferFailure.INVALID_CLOCK)
+        val now = checkedNow()
         val sessions = mutableListOf<ProviderSession>()
         for (provider in SUPPORTED_PROVIDERS) {
             if (provider !in providers) continue
@@ -124,6 +123,10 @@ class ProviderLoginTransferService(
             }
             is ProviderSessionMutation.Applied -> result
         }
+    }
+
+    private fun checkedNow(): Long = clock().also {
+        if (it < 0L) throw TransferException(TransferFailure.INVALID_CLOCK)
     }
 
     private fun transferSession(session: ProviderSession): TransferSession? = try {

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -51,6 +52,13 @@ private data class Listing(val folders: List<File>, val files: List<File>) {
 internal sealed interface StorageBackTarget {
     data object Roots : StorageBackTarget
     data class Parent(val directory: File) : StorageBackTarget
+}
+
+/** A newer navigation, selection, or dismissal invalidates any outstanding disk result. */
+internal class StorageBrowserActions {
+    private var current = 0L
+    fun begin(): Long = ++current
+    fun isCurrent(action: Long): Boolean = action == current
 }
 
 private fun canonicalPath(file: File): String =
@@ -118,14 +126,17 @@ fun StorageBrowser(
     // "New folder" is opened beside this popup, never inside it: a popup nested in another inherits the
     // first one's already-applied popup theme, so it skipped the user's popup font and size settings.
     var createIn by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    val actions = remember { StorageBrowserActions() }
+    val dismiss = { actions.begin(); onDismiss() }
     // Back is the browser's own (it climbs a folder first), so the popup does not close on it.
-    tv.own.owntv.ui.stage.StagePopup(onDismiss = onDismiss, title = null, eyebrow = null, width = 900.mpx, scroll = false, dismissOnBackPress = false) {
+    tv.own.owntv.ui.stage.StagePopup(onDismiss = dismiss, title = null, eyebrow = null, width = 900.mpx, scroll = false, dismissOnBackPress = false) {
         StorageBrowserContent(
             title,
             mode,
             onPick,
-            onDismiss,
+            dismiss,
             fileExtensions,
+            actions,
             onNewFolder = { createIn = it },
             rootsOverride = roots,
             allowAccessSettings = allowAccessSettings,
@@ -148,6 +159,7 @@ private fun StorageBrowserContent(
     onPick: (File) -> Unit,
     onDismiss: () -> Unit,
     fileExtensions: Set<String>?,
+    actions: StorageBrowserActions,
     /** Ask for a folder name; the lambda creates it in the folder shown now. */
     onNewFolder: (onCreate: (String) -> Unit) -> Unit,
     rootsOverride: List<StorageAccess.StorageRoot>?,
@@ -164,20 +176,28 @@ private fun StorageBrowserContent(
     val firstFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
+    DisposableEffect(rootFiles) {
+        onDispose { actions.begin() }
+    }
+
     fun runIfInScope(file: File, action: () -> Unit) {
+        val generation = actions.begin()
+        val from = current
         if (rootsOverride == null) {
             action()
         } else {
             scope.launch {
-                if (withContext(Dispatchers.IO) { isWithinStorageRoots(file, rootFiles) }) action()
+                val allowed = withContext(Dispatchers.IO) { isWithinStorageRoots(file, rootFiles) }
+                if (allowed && actions.isCurrent(generation) && current == from) action()
             }
         }
     }
 
     fun goBack(dir: File) {
+        val generation = actions.begin()
         scope.launch {
             val target = withContext(Dispatchers.IO) { storageBackTarget(dir, rootFiles) }
-            if (current != dir) return@launch
+            if (!actions.isCurrent(generation) || current != dir) return@launch
             current = when (target) {
                 StorageBackTarget.Roots -> null
                 is StorageBackTarget.Parent -> target.directory
@@ -242,8 +262,10 @@ private fun StorageBrowserContent(
             }
             val folders = listing.folders
             val files = listing.files
-            val backTarget by produceState<StorageBackTarget>(StorageBackTarget.Roots, dir, rootFiles) {
-                value = withContext(Dispatchers.IO) { dir?.let { storageBackTarget(it, rootFiles) } ?: StorageBackTarget.Roots }
+            val backTarget by key(dir, rootFiles) {
+                produceState<StorageBackTarget?>(null) {
+                    value = withContext(Dispatchers.IO) { dir?.let { storageBackTarget(it, rootFiles) } }
+                }
             }
 
             // Above the list, not below it. Below, the only way down to it was through every folder
@@ -282,7 +304,7 @@ private fun StorageBrowserContent(
                         }
                     }
                 } else {
-                    val atRoot = backTarget is StorageBackTarget.Roots
+                    val atRoot = backTarget !is StorageBackTarget.Parent
                     item { BrowserRow(OwnTVIcon.BACK, stringResource(if (atRoot) R.string.common_back else R.string.setup_from_current_folder), Modifier.focusRequester(firstFocus)) { goBack(dir) } }
                     itemsIndexed(folders) { _, f ->
                         BrowserRow(OwnTVIcon.DOWNLOADS, f.name) {
