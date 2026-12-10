@@ -49,6 +49,7 @@ import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.transfer.ProviderLoginTransferCrypto
 import tv.own.owntv.providers.transfer.TransferException
 import tv.own.owntv.providers.transfer.TransferFailure
+import tv.own.owntv.providers.transfer.TransferExportUnavailable
 import tv.own.owntv.ui.components.BrowseMode
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.StorageBrowser
@@ -454,6 +455,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         passphrase = ""
                         confirm = ""
                         vm.ensureExportSelection()
+                        vm.refresh()
                         vm.clearFailure()
                         vm.clearImportFile()
                         vm.clearExported()
@@ -486,7 +488,9 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     style = stageText(26, 700),
                     color = StageColors.Text,
                 )
-                if (state.candidates.isEmpty()) {
+                if (state.discoveryLoading) {
+                    StageSettingsNote(stringResource(R.string.ost_transfer_loading_logins), null)
+                } else if (state.candidates.isEmpty()) {
                     val discoveryError = state.discoveryFailure
                     if (discoveryError != null) {
                         Text(failureText(discoveryError), style = stageText(18, 500), color = StageColors.Muted)
@@ -496,13 +500,8 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             enabled = !state.discoveryLoading,
                         )
                     } else {
-                        StageSettingsNote(
-                            stringResource(
-                                if (state.discoveryLoading) R.string.ost_transfer_loading_logins
-                                else R.string.ost_transfer_export_empty,
-                            ),
-                            null,
-                        )
+                        StageSettingsNote(stringResource(R.string.ost_transfer_export_empty), null)
+                        ExportUnavailableNotes(state.unavailable)
                     }
                 } else {
                     state.candidates.forEach { candidate ->
@@ -523,6 +522,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             },
                         )
                     }
+                    ExportUnavailableNotes(state.unavailable)
                     StageFieldRow(
                         icon = OwnTVIcon.PENCIL,
                         label = stringResource(R.string.ost_transfer_passphrase),
@@ -787,6 +787,22 @@ private fun expiryLabel(expiresAtEpochMillis: Long?): String {
         DateFormat.getDateTimeInstance().format(Date(it))
     } ?: return stringResource(R.string.ost_transfer_no_expiry)
     return stringResource(R.string.ost_transfer_expires, text)
+}
+
+@Composable
+private fun ExportUnavailableNotes(unavailable: Map<ProviderId, TransferExportUnavailable>) {
+    unavailable.forEach { (provider, reason) ->
+        val label = when (reason) {
+            TransferExportUnavailable.SIGNED_OUT -> R.string.ost_transfer_unavailable_signed_out
+            TransferExportUnavailable.EXPIRED -> R.string.ost_transfer_unavailable_expired
+            TransferExportUnavailable.INCOMPLETE -> R.string.ost_transfer_unavailable_incomplete
+            TransferExportUnavailable.INVALID_DATA -> R.string.ost_transfer_unavailable_invalid_data
+        }
+        StageSettingsNote(
+            stringResource(R.string.ost_transfer_provider_unavailable, providerLabel(provider), stringResource(label)),
+            null,
+        )
+    }
 }
 
 @Composable

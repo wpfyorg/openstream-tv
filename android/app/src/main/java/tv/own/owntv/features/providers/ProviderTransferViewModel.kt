@@ -22,6 +22,8 @@ import tv.own.owntv.providers.transfer.ProviderLoginTransferCrypto
 import tv.own.owntv.providers.transfer.ProviderLoginTransferService
 import tv.own.owntv.providers.transfer.TransferException
 import tv.own.owntv.providers.transfer.TransferExportCandidate
+import tv.own.owntv.providers.transfer.TransferExportDiscovery
+import tv.own.owntv.providers.transfer.TransferExportUnavailable
 import tv.own.owntv.providers.transfer.TransferFailure
 import tv.own.owntv.providers.transfer.TransferGeneration
 import tv.own.owntv.providers.transfer.TransferPreview
@@ -34,6 +36,7 @@ import tv.own.owntv.providers.transfer.TransferPreview
  */
 data class ProviderTransferUiState(
     val candidates: List<TransferExportCandidate> = emptyList(),
+    val unavailable: Map<ProviderId, TransferExportUnavailable> = emptyMap(),
     val discoveryLoading: Boolean = true,
     val discoveryFailure: TransferFailure? = null,
     val working: Boolean = false,
@@ -62,15 +65,16 @@ data class ProviderTransferUiState(
     val importInProgress: Boolean = false,
 ) {
     internal fun discoveryFailed(reason: TransferFailure) =
-        copy(candidates = emptyList(), discoveryLoading = false, discoveryFailure = reason)
+        copy(candidates = emptyList(), unavailable = emptyMap(), discoveryLoading = false, discoveryFailure = reason)
 
-    internal fun discoverySucceeded(found: List<TransferExportCandidate>) = copy(
-        candidates = found,
+    internal fun discoverySucceeded(discovery: TransferExportDiscovery) = copy(
+        candidates = discovery.candidates,
+        unavailable = discovery.unavailable,
         discoveryLoading = false,
         discoveryFailure = null,
         exportSelection = reconciledExportSelection(
             exportSelection,
-            found.map { it.provider }.toSet(),
+            discovery.candidates.map { it.provider }.toSet(),
             exportSelectionTouched,
         ),
     )
@@ -119,7 +123,7 @@ class ProviderTransferViewModel(
     private suspend fun loadCandidates() {
         val token = candidateGeneration.begin()
         _state.update { it.copy(discoveryLoading = true) }
-        val candidates = try {
+        val discovery = try {
             service.exportCandidates()
         } catch (e: TransferException) {
             _state.update { current ->
@@ -128,7 +132,7 @@ class ProviderTransferViewModel(
             return
         }
         _state.update { current ->
-            if (candidateGeneration.isCurrent(token)) current.discoverySucceeded(candidates) else current
+            if (candidateGeneration.isCurrent(token)) current.discoverySucceeded(discovery) else current
         }
     }
 

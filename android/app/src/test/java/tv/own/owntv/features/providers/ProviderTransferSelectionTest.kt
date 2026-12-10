@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.transfer.TransferExportCandidate
+import tv.own.owntv.providers.transfer.TransferExportDiscovery
+import tv.own.owntv.providers.transfer.TransferExportUnavailable
 import tv.own.owntv.providers.transfer.TransferFailure
 
 class ProviderTransferSelectionTest {
@@ -50,15 +52,22 @@ class ProviderTransferSelectionTest {
     @Test
     fun `opening export preserves discovery failures and retry restores candidates`() {
         val candidate = TransferExportCandidate(ProviderId.JIOTV, null)
+        val discovery = TransferExportDiscovery(
+            listOf(candidate),
+            mapOf(ProviderId.JIOTV_PLUS to TransferExportUnavailable.EXPIRED),
+        )
         for (failure in listOf(TransferFailure.STORE_READ, TransferFailure.INVALID_CLOCK)) {
-            val hadCandidates = ProviderTransferUiState().discoverySucceeded(listOf(candidate))
+            val hadCandidates = ProviderTransferUiState().discoverySucceeded(discovery)
+            assertEquals(discovery.unavailable, hadCandidates.unavailable)
             val failed = hadCandidates.copy(failure = TransferFailure.BUSY).discoveryFailed(failure)
             val opened = failed.copy(failure = null) // Form entry clears only operation failures.
             assertEquals(failure, opened.discoveryFailure)
             assertTrue(opened.candidates.isEmpty())
+            assertTrue(opened.unavailable.isEmpty())
             assertFalse(opened.discoveryLoading)
 
-            val recovered = opened.copy(failure = TransferFailure.BUSY).discoverySucceeded(listOf(candidate))
+            val recovered = opened.copy(failure = TransferFailure.BUSY).discoverySucceeded(discovery)
+            assertEquals(discovery.unavailable, recovered.unavailable)
             assertNull(recovered.discoveryFailure)
             assertEquals(TransferFailure.BUSY, recovered.failure)
             assertEquals(listOf(candidate), recovered.candidates)
