@@ -269,6 +269,25 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun `manifest and stored resource prefixes keep exact wire text`() {
+        val manifest = AddonJson.parseManifest(
+            """{
+                "id": "fixture.addon", "version": "1", "name": "Fixture", "types": ["movie"],
+                "idPrefixes": [" local:"],
+                "resources": ["stream", {"name": "meta", "idPrefixes": ["local: "]}]
+            }""".trimIndent(),
+        )
+        val entry = AddonEntry("https://addon.example/manifest.json", manifest, 0)
+        val restored = AddonJson.decodeEntries(AddonJson.encodeEntries(listOf(entry))).single().manifest
+        for (state in listOf(manifest, restored)) {
+            assertTrue(state.resourceFor("stream", "movie", " local:42") != null)
+            assertNull(state.resourceFor("stream", "movie", "local:42"))
+            assertTrue(state.resourceFor("meta", "movie", "local: 42") != null)
+            assertNull(state.resourceFor("meta", "movie", "local:42"))
+        }
+    }
+
+    @Test
     fun `a typed resource without idPrefixes serves every id`() {
         val manifest = AddonJson.parseManifest(
             """
@@ -344,6 +363,37 @@ class AddonProtocolTest {
         assertEquals(" Drama ", manifest.catalogs.single().genres.single())
         val saved = AddonEntry("https://addon.example/manifest.json", manifest, 0)
         assertEquals(manifest, AddonJson.decodeEntries(AddonJson.encodeEntries(listOf(saved))).single().manifest)
+    }
+
+    @Test
+    fun `stored snapshots reject duplicate exact manifest identities before encoding`() {
+        val entry = AddonEntry("https://addon.example/manifest.json", manifest(), 0)
+        val otherUrl = entry.copy(url = "https://another.example/manifest.json")
+        val duplicate = runCatching { AddonJson.encodeEntries(listOf(entry, otherUrl)) }.exceptionOrNull() as AddonException
+        assertEquals(AddonFailure.INVALID_DATA, duplicate.failure)
+
+        val distinct = otherUrl.copy(manifest = otherUrl.manifest.copy(id = "${entry.manifest.id} "))
+        val expected = listOf(entry, distinct)
+        assertEquals(expected, AddonJson.decodeEntries(AddonJson.encodeEntries(expected)))
+    }
+
+    @Test
+    fun `optional bad stream labels do not discard otherwise playable choices`() {
+        val streams = AddonJson.parseStreams(
+            """{"streams":[
+                {"name":"First","url":"https://media.example/first.m3u8"},
+                {"name":"${"x".repeat(301)}","title":42,"url":"https://media.example/second.m3u8"},
+                {"name":"Unsafe URL","url":"file:///example.m3u8"}
+            ]}""".trimIndent(),
+        )
+        assertEquals(3, streams.size)
+        assertTrue(streams[0].playable)
+        assertEquals("First", streams[0].name)
+        assertTrue(streams[1].playable)
+        assertNull(streams[1].name)
+        assertNull(streams[1].title)
+        assertFalse(streams[2].playable)
+        assertEquals(AddonUnsupported.INVALID_URL, streams[2].unsupported)
     }
 
     @Test
