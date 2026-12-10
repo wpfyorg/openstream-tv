@@ -672,17 +672,37 @@ class NativePlaybackPlanTest {
         val renditionA = "https://playlist.fixture.invalid/live/rendition-a.m3u8"
         val renditionB = "https://playlist.fixture.invalid/live/rendition-b.m3u8"
         val a0Key = "https://tv.media.jio.com/key/a0.pkey"
+        val a0Manifest = reloadManifest(100, a0Key)
         val a0 = parsed(
-            perRenditionAuth, renditionA, renditionA,
-            reloadManifest(0, a0Key), parent = twoRenditionMaster,
+            perRenditionAuth, renditionA, renditionA, a0Manifest, parent = twoRenditionMaster,
         ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        // An unchanged, verified response is not a provenance failure. An equal-rank response
+        // that changes the key, or an older response with ENDLIST, is discarded by the tracker.
+        parsed(perRenditionAuth, renditionA, renditionA, a0Manifest, parent = twoRenditionMaster, mediaParent = a0)
+        val equalKey = "https://tv.media.jio.com/key/a-equal-rank.pkey"
+        val equal = parsed(
+            perRenditionAuth, renditionA, renditionA, reloadManifest(100, equalKey),
+            parent = twoRenditionMaster, mediaParent = a0,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertFalse(equal.isNewerThan(a0))
+        assertFalse(perRenditionAuth.authorizes(equalKey.toHttpUrl()))
         val rejectedAKey = "https://tv.media.jio.com/key/a-rejected-before-b-churn.pkey"
         val rejectedA = parsed(
-            perRenditionAuth, renditionA, renditionA, reloadManifest(1, rejectedAKey),
+            perRenditionAuth, renditionA, renditionA, reloadManifest(101, rejectedAKey),
             parent = twoRenditionMaster, mediaParent = a0,
             exchanges = listOf(renditionA to 302, renditionA to 200),
         ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
         assertFalse(perRenditionAuth.authorizes(rejectedAKey.toHttpUrl()))
+        val staleKey = "https://tv.media.jio.com/key/a-stale-endlist.pkey"
+        val stale = parsed(
+            perRenditionAuth, renditionA, renditionA, reloadManifest(99, staleKey) + "\n#EXT-X-ENDLIST",
+            parent = twoRenditionMaster, mediaParent = a0,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertTrue(stale.hasEndTag)
+        assertFalse(stale.isNewerThan(a0))
+        assertFalse(perRenditionAuth.authorizes(staleKey.toHttpUrl()))
+        val retainedA = a0.copyWithEndTag()
+        assertTrue(retainedA !== a0 && retainedA.hasEndTag)
         var bPrevious: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist? = null
         repeat(70) { sequence ->
             val blockingReload = "$renditionB?_HLS_msn=$sequence"
@@ -696,17 +716,16 @@ class NativePlaybackPlanTest {
         assertTrue(perRenditionAuth.authorizes("https://tv.media.jio.com/key/b69.pkey".toHttpUrl()))
         val aAfterRejectedKey = "https://tv.media.jio.com/key/a-after-rejected.pkey"
         parsed(
-            perRenditionAuth, renditionA, renditionA, reloadManifest(2, aAfterRejectedKey),
+            perRenditionAuth, renditionA, renditionA, reloadManifest(102, aAfterRejectedKey),
             parent = twoRenditionMaster,
             mediaParent = rejectedA.copyWith(rejectedA.startTimeUs, rejectedA.discontinuitySequence),
         )
         assertFalse(perRenditionAuth.authorizes(aAfterRejectedKey.toHttpUrl()))
-        // Media3 may discard the rejected reload and still pass its previously verified A0.
+        // Only the prior snapshot's content is retained when Media3 applies the stale ENDLIST.
         val a1Key = "https://tv.media.jio.com/key/a1-after-b-churn.pkey"
         parsed(
-            perRenditionAuth, renditionA, renditionA, reloadManifest(1, a1Key),
-            parent = twoRenditionMaster,
-            mediaParent = a0.copyWith(a0.startTimeUs, a0.discontinuitySequence),
+            perRenditionAuth, renditionA, renditionA, reloadManifest(103, a1Key),
+            parent = twoRenditionMaster, mediaParent = retainedA,
         )
         assertTrue(perRenditionAuth.authorizes(a1Key.toHttpUrl()))
 
@@ -889,36 +908,29 @@ class NativePlaybackPlanTest {
             emptyList(), emptyList(), emptyList(), emptyList(),
             null, null, false, emptyMap(), emptyList(), null,
         )
+        val firstDirectKey = "https://tv.media.jio.com/key/first.pkey"
         val firstDirect = parsed(
-            falseVerdictAuth, directRootMedia, directRootMedia,
-            variantManifest.replace(selectedKey, "https://tv.media.jio.com/key/first.pkey"),
+            falseVerdictAuth, directRootMedia, directRootMedia, reloadManifest(0, firstDirectKey),
         ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
-        assertTrue(falseVerdictAuth.authorizes("https://tv.media.jio.com/key/first.pkey".toHttpUrl()))
+        assertTrue(falseVerdictAuth.authorizes(firstDirectKey.toHttpUrl()))
         val syntheticReloadKey = "https://tv.media.jio.com/key/reload.pkey"
         // Media3's copyWith() creates a distinct snapshot object. Identical URI alone is not the
         // proof: the bounded content identity must retain the verified snapshot's provenance.
         val copiedDirect = firstDirect.copyWith(firstDirect.startTimeUs, firstDirect.discontinuitySequence)
         assertTrue(copiedDirect !== firstDirect)
-        parsed(
+        val firstReload = parsed(
             falseVerdictAuth, "$directRootMedia?_HLS_msn=1", "$directRootMedia?_HLS_msn=1",
-            variantManifest.replace(selectedKey, syntheticReloadKey),
-            parent = syntheticParent(directRootMedia),
-            mediaParent = copiedDirect,
-        )
+            reloadManifest(1, syntheticReloadKey),
+            parent = syntheticParent(directRootMedia), mediaParent = copiedDirect,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
         assertTrue(falseVerdictAuth.authorizes(syntheticReloadKey.toHttpUrl()))
 
         // A second verified blocking reload may introduce a different exact key URI. Its parent
         // remains the original direct-root variant, while its wire URI is the prior reload URI.
         val secondReloadUri = "$directRootMedia?_HLS_msn=2&_HLS_part=0"
         val secondReloadKey = "https://tv.media.jio.com/key/reload-second.pkey?key=second"
-        val firstReload = parsed(
-            falseVerdictAuth, "$directRootMedia?_HLS_msn=1", "$directRootMedia?_HLS_msn=1",
-            variantManifest.replace(selectedKey, syntheticReloadKey),
-            parent = syntheticParent(directRootMedia), mediaParent = firstDirect,
-        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
         parsed(
-            falseVerdictAuth, secondReloadUri, secondReloadUri,
-            variantManifest.replace(selectedKey, secondReloadKey),
+            falseVerdictAuth, secondReloadUri, secondReloadUri, reloadManifest(2, secondReloadKey),
             parent = syntheticParent(directRootMedia), mediaParent = firstReload,
         )
         assertTrue(falseVerdictAuth.authorizes(secondReloadKey.toHttpUrl()))
@@ -927,14 +939,14 @@ class NativePlaybackPlanTest {
         val mismatchingQueryKey = "https://tv.media.jio.com/key/query-mismatch.pkey"
         parsed(
             falseVerdictAuth, "$directRootMedia?other=unproven", "$directRootMedia?other=unproven",
-            variantManifest.replace(selectedKey, mismatchingQueryKey),
+            reloadManifest(1, mismatchingQueryKey),
             parent = syntheticParent(directRootMedia), mediaParent = firstDirect,
         )
         assertFalse(falseVerdictAuth.authorizes(mismatchingQueryKey.toHttpUrl()))
         val mismatchedKey = "https://tv.media.jio.com/key/mismatched.pkey"
         parsed(
             falseVerdictAuth, directRootMedia, directRootMedia,
-            variantManifest.replace(selectedKey, mismatchedKey),
+            reloadManifest(1, mismatchedKey),
             parent = syntheticParent(trustedVariant),
             mediaParent = firstDirect,
         )
