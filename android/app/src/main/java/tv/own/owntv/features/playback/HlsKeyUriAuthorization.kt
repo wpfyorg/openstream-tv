@@ -42,6 +42,18 @@ internal class HlsKeyUriAuthorization(
     // Direct-root synthetic multivariants are separately tied to their original verified variant.
     private val parsedMasterTrust = LinkedHashMap<String, Boolean>()
     private val parsedMediaTrust = LinkedHashMap<String, Boolean>()
+    private data class MediaRenditionVerdicts(val verified: String? = null, val rejected: String? = null) {
+        fun record(identity: String, trusted: Boolean): MediaRenditionVerdicts = if (trusted) {
+            copy(verified = identity, rejected = rejected?.takeUnless { it == identity })
+        } else {
+            copy(verified = verified?.takeUnless { it == identity }, rejected = identity)
+        }
+    }
+
+    // Retain the last positive and negative content identities per rendition, independently of the
+    // small history. A failed reload can be discarded by Media3, leaving its previous verified
+    // snapshot current. Both maps are guarded by parsedMediaTrust so verdicts change together.
+    private val currentMediaTrust = LinkedHashMap<String, MediaRenditionVerdicts>()
     private val trustedDirectRootMediaUris = LinkedHashSet<String>()
     @Volatile private var invalidated = false
 
@@ -108,11 +120,16 @@ internal class HlsKeyUriAuthorization(
         if (playlist == null) return false
         if (playlist === HlsMultivariantPlaylist.EMPTY) return false
         val identity = snapshotIdentity(playlist) ?: return false
+        val rendition = mediaRenditionKey(playlist)
         val trustCache = playlistTrustCache(playlist)
         synchronized(trustCache) {
-            // A negative verdict for this exact content is terminal, even when its URI matches a
-            // previously trusted playlist. No URI-only fallback is permitted.
-            return !invalidated && trustCache[identity] == true
+            if (invalidated) return false
+            // Match the exact snapshot even within a rendition. Media3 can retain a different,
+            // previously verified snapshot when it discards a failed or stale reload.
+            if (trustCache[identity] == false) return false
+            val current = rendition?.let(currentMediaTrust::get)
+            if (current?.rejected == identity) return false
+            return current?.verified == identity || trustCache[identity] == true
         }
     }
 
@@ -197,7 +214,10 @@ internal class HlsKeyUriAuthorization(
         }
         synchronized(trustedDirectRootMediaUris) { trustedDirectRootMediaUris.clear() }
         synchronized(parsedMasterTrust) { parsedMasterTrust.clear() }
-        synchronized(parsedMediaTrust) { parsedMediaTrust.clear() }
+        synchronized(parsedMediaTrust) {
+            parsedMediaTrust.clear()
+            currentMediaTrust.clear()
+        }
         clearPlaylistFetch()
     }
 
@@ -257,6 +277,7 @@ internal class HlsKeyUriAuthorization(
 
     private fun rememberPlaylistVerdict(playlist: HlsPlaylist, trusted: Boolean) {
         val identity = snapshotIdentity(playlist) ?: return
+        val rendition = mediaRenditionKey(playlist)
         val trustCache = playlistTrustCache(playlist)
         synchronized(trustCache) {
             if (invalidated) return
@@ -265,11 +286,25 @@ internal class HlsKeyUriAuthorization(
                 trustCache.remove(trustCache.keys.first())
             }
             trustCache[identity] = trusted
+            if (rendition != null) {
+                val current = currentMediaTrust.remove(rendition) ?: MediaRenditionVerdicts()
+                if (currentMediaTrust.size >= MAX_TRACKED_RENDITIONS) {
+                    currentMediaTrust.remove(currentMediaTrust.keys.first())
+                }
+                currentMediaTrust[rendition] = current.record(identity, trusted)
+            }
         }
     }
 
     private fun playlistTrustCache(playlist: HlsPlaylist): LinkedHashMap<String, Boolean> =
         if (playlist is HlsMultivariantPlaylist) parsedMasterTrust else parsedMediaTrust
+
+    /** Ignore blocking reload controls only for retention, never for matching a snapshot or wire URI. */
+    private fun mediaRenditionKey(playlist: HlsPlaylist): String? {
+        if (playlist !is HlsMediaPlaylist) return null
+        val url = playlist.baseUri.toHttpUrlOrNull() ?: return null
+        return digest((blockingReloadBase(url) ?: url).toString())
+    }
 
     /** Bind copied snapshots to their encryption-relevant contents, not just their URI. */
     private fun snapshotIdentity(playlist: HlsPlaylist): String? {
@@ -336,18 +371,22 @@ internal class HlsKeyUriAuthorization(
     private fun compatibleDirectRootReload(original: HttpUrl, reload: HttpUrl): Boolean {
         if (reload == original) return true
         if (original.queryParameterNames.any { it in RELOAD_PARAMS }) return false
-        val originalRoute = reload.newBuilder().apply { RELOAD_PARAMS.forEach(::removeAllQueryParameters) }.build()
-        if (originalRoute != original) return false
+        return blockingReloadBase(reload) == original
+    }
+
+    private fun blockingReloadBase(url: HttpUrl): HttpUrl? {
+        if (RELOAD_PARAMS.none { it in url.queryParameterNames }) return url
         if (RELOAD_PARAMS.any { name ->
-            val values = reload.queryParameterValues(name)
+            val values = url.queryParameterValues(name)
             values.size > 1 || values.any { it == null }
-        }) return false
-        val msn = reload.queryParameter(RELOAD_MSN)
-        val part = reload.queryParameter(RELOAD_PART)
-        val skip = reload.queryParameter(RELOAD_SKIP)
-        return (msn == null || msn.toLongOrNull()?.let { it >= 0 } == true) &&
-            (part == null || part.toIntOrNull()?.let { it >= 0 } == true) &&
-            (skip == null || skip == "YES" || skip == "v2")
+        }) return null
+        val msn = url.queryParameter(RELOAD_MSN)
+        val part = url.queryParameter(RELOAD_PART)
+        val skip = url.queryParameter(RELOAD_SKIP)
+        if (msn != null && msn.toLongOrNull()?.let { it >= 0 } != true) return null
+        if (part != null && part.toIntOrNull()?.let { it >= 0 } != true) return null
+        if (skip != null && skip != "YES" && skip != "v2") return null
+        return url.newBuilder().apply { RELOAD_PARAMS.forEach(::removeAllQueryParameters) }.build()
     }
 
     private fun collectKeyUris(
@@ -376,6 +415,7 @@ internal class HlsKeyUriAuthorization(
     private companion object {
         const val MAX_AUTHORIZED_KEY_URIS = 256
         const val MAX_TRUSTED_PLAYLISTS = 64
+        const val MAX_TRACKED_RENDITIONS = 64
         const val RELOAD_MSN = "_HLS_msn"
         const val RELOAD_PART = "_HLS_part"
         const val RELOAD_SKIP = "_HLS_skip"
