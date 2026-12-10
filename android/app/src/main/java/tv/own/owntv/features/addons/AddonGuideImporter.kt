@@ -205,11 +205,9 @@ internal class AddonGuideImporter(
         val gzipTail: InputStream?
         if (isGzip) {
             val compressed = CountingInputStream(source, limits.maxCompressedBytes)
-            val inflater = try {
-                GZIPInputStream(compressed, 64 * 1024)
-            } catch (_: Exception) {
-                return AddonGuideImport.Failed(AddonGuideFailure.DOCUMENT)
-            }
+            // Preserve typed byte-limit, timeout and parser failures for the outer classifier.
+            // Malformed gzip headers still surface as ZipException/EOFException and classify as DOCUMENT.
+            val inflater = GZIPInputStream(compressed, 64 * 1024)
             val expanded = CountingInputStream(inflater, limits.maxExpandedBytes)
             parserInput = expanded
             gzipTail = expanded
@@ -260,11 +258,9 @@ internal class AddonGuideImporter(
         val chunk = ByteArray(64)
         var trailing = 0
         while (true) {
-            val read = try {
-                source.read(chunk)
-            } catch (_: Exception) {
-                throw GuideFailureException(AddonGuideFailure.DOCUMENT)
-            }
+            // Let limit and transport exceptions retain their categories. Gzip corruption is
+            // classified as a document failure by classify().
+            val read = source.read(chunk)
             if (read < 0) return
             for (index in 0 until read) {
                 when (chunk[index]) {
@@ -387,11 +383,13 @@ internal class AddonGuideImporter(
             }
             val current = pending ?: return
             if (capturing != null) throw GuideSaxException(AddonGuideFailure.DOCUMENT)
-            when (localName) {
-                "title" -> if (!current.titleSeen) beginText(Text.TITLE)
-                "desc" -> if (!current.descriptionSeen) beginText(Text.DESCRIPTION)
-                // Every other child (credits, category, icon, url, catch-up style extensions...)
-                // is deliberately not parsed and not retained.
+            if (depth == 3) {
+                when (localName) {
+                    "title" -> if (!current.titleSeen) beginText(Text.TITLE)
+                    "desc" -> if (!current.descriptionSeen) beginText(Text.DESCRIPTION)
+                    // Every other child (credits, category, icon, url, catch-up style extensions...)
+                    // is deliberately not parsed and not retained.
+                }
             }
         }
 
@@ -460,7 +458,7 @@ internal class AddonGuideImporter(
             if (!entry.titleSeen || title.isNullOrEmpty()) throw GuideSaxException(AddonGuideFailure.DOCUMENT)
             val start = entry.startMs ?: return // malformed times leave the entry unaccepted
             val stop = entry.stopMs ?: return // a missing stop (allowed by XMLTV) leaves no interval
-            if (stop <= start || stop <= now || start >= now + WINDOW_MS) return
+            if (stop <= start || stop <= now - LOOKBACK_MS || start >= now + WINDOW_MS) return
             if (accepted.size >= limits.maxProgrammes) throw GuideSaxException(AddonGuideFailure.LIMIT)
             accepted += AddonGuideProgramme(entry.channelId, start, stop, title, entry.description.orEmpty())
         }
@@ -532,9 +530,11 @@ internal class AddonGuideImporter(
         private const val WALL_DEADLINE_MS = CALL_TIMEOUT_MS + 30_000L
 
         /**
-         * Retention keeps anything that ends after `now` and starts up to 48 h ahead — the
+         * Retain the bounded Guide lookback and anything starting up to 48 h ahead. The
          * presentation horizon is roughly 36–48 h, and trimming to it stays a display decision.
          */
+        /** The Guide's two-hour lookback plus its half-hour alignment allowance. */
+        private const val LOOKBACK_MS = 2L * 60 * 60 * 1000 + 30L * 60 * 1000
         private const val WINDOW_MS = 48L * 60 * 60 * 1000
 
         /** Whitespace tolerated between `</tv>` and the gzip trailer/EOF. */

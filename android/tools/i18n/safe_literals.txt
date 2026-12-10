@@ -682,6 +682,7 @@
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	a${channel.id}
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	all-channels
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	c${row.channel.id}
+1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	group-addon-live
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	h-live
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	h-movies
 1	technical	app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt	h-ontv

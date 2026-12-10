@@ -160,7 +160,7 @@ class AddonLibraryTest {
         assertEquals(oldName, library.load().single().manifest.name)
     }
 
-    @Test fun `re-adding a URL whose manifest id changed removes the duplicate`() = runBlocking {
+    @Test fun `re-adding a URL rejects an ID already owned by another install`() = runBlocking {
         val source = object : AddonSource by FakeSource() {
             var nextId = "org.openstream.synthetic.one"
             override suspend fun fetchManifest(url: HttpUrl) = AddonJson.parseManifest(
@@ -173,21 +173,23 @@ class AddonLibraryTest {
             source = source,
             io = Dispatchers.Unconfined,
         )
-        library.install("https://addon.example/one/manifest.json")
+        val first = library.install("https://addon.example/one/manifest.json")
         source.nextId = "org.openstream.synthetic.two"
-        library.install("https://addon.example/two/manifest.json")
-        // The first URL now reports the second add-on's id: it must replace, not duplicate.
-        source.nextId = "org.openstream.synthetic.two"
-        library.install("https://addon.example/one/manifest.json")
-        assertEquals(1, library.load().size)
-        assertEquals("org.openstream.synthetic.two", library.load().single().manifest.id)
+        val second = library.install("https://addon.example/two/manifest.json")
+        // A request to one URL must not silently remove a different installed add-on.
+        val failure = runCatching { library.install(first.url) }.exceptionOrNull()
+        assertEquals(AddonFailure.INVALID_DATA, (failure as? AddonException)?.failure)
+        assertEquals(listOf(first, second), library.load())
+        source.nextId = "org.openstream.synthetic.renamed"
+        val renamed = library.install(first.url)
+        assertEquals(listOf(renamed, second), library.load())
         // A fresh store read (as on the next app start) must also accept the file.
         val reread = AddonLibrary(
             store = EncryptedAddonStore(file, AesGcmSessionCipher(FixedKeys(key))),
             source = source,
             io = Dispatchers.Unconfined,
         )
-        assertEquals(1, reread.load().size)
+        assertEquals(listOf(renamed, second), reread.load())
     }
 
     @Test fun `editing to a URL with a new manifest id replaces the edited row`() = runBlocking {
@@ -198,6 +200,19 @@ class AddonLibraryTest {
         val edited = library.install("https://addon.example/edited/manifest.json", replaceId = first.manifest.id)
         assertEquals("org.openstream.synthetic.edited", edited.manifest.id)
         assertEquals(listOf(edited), library.load())
+    }
+
+    @Test fun `unchanged edits keep the same install and collisions do not replace another row`() = runBlocking {
+        val source = FakeSource()
+        val library = library(source)
+        val first = library.install("https://addon.example/one/manifest.json")
+        source.nextId = "org.openstream.synthetic.two"
+        val second = library.install("https://addon.example/two/manifest.json")
+        val collision = runCatching { library.install(first.url, replaceId = second.manifest.id) }.exceptionOrNull()
+        assertEquals(AddonFailure.INVALID_DATA, (collision as? AddonException)?.failure)
+        source.nextId = first.manifest.id
+        assertTrue(library.install(first.url, replaceId = first.manifest.id) === first)
+        assertEquals(listOf(first, second), library.load())
     }
 
     @Test fun `refresh rejects a manifest whose id changed`() = runBlocking {
@@ -252,5 +267,17 @@ class AddonLibraryTest {
         assertTrue(failure is AddonException)
         assertEquals(AddonFailure.STORAGE, (failure as AddonException).failure)
         assertEquals(4, file.readBytes().size)
+    }
+
+    @Test fun `recovery preserves unreadable bytes if it cannot write the replacement`() = runBlocking {
+        val file = File(temporaryFolder.newFolder(), "addons_v1.bin").apply { writeBytes(byteArrayOf(1, 2)) }
+        val cipher = ToggleCipher(AesGcmSessionCipher(FixedKeys(key))).apply { failWrites = true }
+        val library = AddonLibrary(EncryptedAddonStore(file, cipher), FakeSource(), Dispatchers.Unconfined)
+        val failure = runCatching { library.resetUnreadable() }.exceptionOrNull()
+        assertEquals(AddonFailure.STORAGE, (failure as? AddonException)?.failure)
+        assertEquals(listOf<Byte>(1, 2), file.readBytes().toList())
+        cipher.failWrites = false
+        library.resetUnreadable()
+        assertTrue(library.load().isEmpty())
     }
 }

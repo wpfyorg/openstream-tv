@@ -89,8 +89,17 @@ class EpgSourcesViewModel internal constructor(
         viewModelScope.launch { addonGuides.remove(record) }
     }
 
+    private var presetRefreshRequest = 0L
+    private val _presetRefreshFailure = MutableStateFlow<tv.own.owntv.features.addons.AddonPresetKey?>(null)
+    internal val presetRefreshFailure = _presetRefreshFailure.asStateFlow()
+
     internal fun setPresetRefresh(record: tv.own.owntv.features.addons.AddonGuideSubscription, refresh: EpgRefresh) {
-        viewModelScope.launch { addonGuides.setRefresh(record, refresh) }
+        val request = ++presetRefreshRequest
+        _presetRefreshFailure.value = null
+        viewModelScope.launch {
+            val saved = addonGuides.setRefresh(record, refresh)
+            if (!saved && request == presetRefreshRequest) _presetRefreshFailure.value = record.key
+        }
     }
 
     /**

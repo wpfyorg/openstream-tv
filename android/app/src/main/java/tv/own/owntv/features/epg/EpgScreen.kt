@@ -408,12 +408,16 @@ fun EpgScreen(
     var searchHadFocus by remember { mutableStateOf(false) }
     // Where focus goes back to when an overlay closes: the control or button that opened it.
     var returnTo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val visibleReview = !state.addonScope && review.isNotEmpty()
     val anyOverlay = menuFor != null || detailsFor != null || channelMenuFor != null || recordMenuFor != null || askPlayerFor != null || matchingChannel != null ||
-        offsetChannel != null || orderOpen || dayOpen || review.isNotEmpty()
+        offsetChannel != null || orderOpen || dayOpen || visibleReview
     var hadOverlay by remember { mutableStateOf(false) }
     // A source switch closes provider-only overlays: they must not keep acting on a channel from
     // the source that is no longer on screen. Entering the add-ons also drops a provider search.
+    var previousAddonScope by remember { mutableStateOf(state.addonScope) }
     LaunchedEffect(state.addonScope) {
+        val enteringAddons = state.addonScope && !previousAddonScope
+        previousAddonScope = state.addonScope
         selected = null
         menuFor = null
         detailsFor = null
@@ -426,7 +430,7 @@ fun EpgScreen(
         dayOpen = false
         sheetOpen = false
         searchOpen = false
-        if (state.addonScope) vm.setQuery(String())
+        if (enteringAddons) vm.setQuery(String())
     }
     LaunchedEffect(anyOverlay) {
         if (anyOverlay) { hadOverlay = true; return@LaunchedEffect }
@@ -927,7 +931,7 @@ fun EpgScreen(
             onDismiss = { matchingChannel = null },
         )
     }
-    if (!state.addonScope && review.isNotEmpty()) {
+    if (visibleReview) {
         val includeLogos by vm.includeGuideLogos.collectAsStateWithLifecycle()
         val settingsVm: tv.own.owntv.features.settings.SettingsViewModel = koinViewModel()
         val chNavEnabled by settingsVm.chNavEnabled.collectAsStateWithLifecycle()

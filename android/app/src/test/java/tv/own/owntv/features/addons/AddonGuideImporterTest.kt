@@ -302,6 +302,17 @@ class AddonGuideImporterTest {
         )
     }
 
+    @Test fun `nested extension titles cannot replace direct programme title`() {
+        val feed = feed(
+            "<programme channel=\"us.abc\" start=\"20240716110000 +0000\" stop=\"20240716130000 +0000\">" +
+                "<extension><title>Wrong extension title</title></extension><title>Actual title</title></programme>",
+        )
+        assertEquals(
+            listOf(AddonGuideProgramme("us.abc", utc("2024-07-16T11:00:00Z"), utc("2024-07-16T13:00:00Z"), "Actual title")),
+            ready(fetch(Fixture(body = feed.toByteArray()))).programmes,
+        )
+    }
+
     @Test fun `matched programmes must be complete entries`() {
         // Missing start attribute (required by XMLTV) on a bound channel.
         val noStart = feed("<programme channel=\"us.abc\" stop=\"20240716130000 +0000\"><title>T</title></programme>")
@@ -388,24 +399,26 @@ class AddonGuideImporterTest {
 
     @Test fun `exact ids outside the window fail with no window, even with case-only live entries`() {
         val past = feed(
-            programme("us.abc", "20240716090000 +0000", "20240716110000 +0000"),
+            programme("us.abc", "20240716080000 +0000", "20240716090000 +0000"),
             // A case-only variant with a perfectly current entry must not rescue the import.
             programme("USA.ABC", "20240716120000 +0000", "20240716140000 +0000"),
         )
         assertEquals(AddonGuideFailure.NO_WINDOW, failed(fetch(Fixture(body = past.toByteArray()))).failure)
 
         val boundary = feed(
-            // Ends exactly at now and starts exactly at now + 48 h: both excluded.
-            programme("us.abc", "20240716100000 +0000", "20240716120000 +0000"),
+            // Ends at the lookback boundary and starts at the future boundary: both excluded.
+            programme("us.abc", "20240716090000 +0000", "20240716093000 +0000"),
             programme("us.abc", "20240718120000 +0000", "20240718130000 +0000"),
         )
         assertEquals(AddonGuideFailure.NO_WINDOW, failed(fetch(Fixture(body = boundary.toByteArray()))).failure)
     }
 
-    @Test fun `expired and beyond-horizon entries are dropped while the window is retained`() {
+    @Test fun `recent lookback is retained while older and beyond-horizon entries are dropped`() {
         val feed = feed(
-            // Ended before now.
-            programme("us.abc", "20240716090000 +0000", "20240716110000 +0000", title = "Past"),
+            // Ended within the Guide's two-hour lookback.
+            programme("us.abc", "20240716090000 +0000", "20240716110000 +0000", title = "Recent"),
+            // Ended before the bounded lookback.
+            programme("us.abc", "20240716080000 +0000", "20240716090000 +0000", title = "Old"),
             // In progress.
             programme("us.abc", "20240716110000 +0000", "20240716130000 +0000", title = "Now"),
             // Starts exactly at the horizon edge (excluded).
@@ -415,7 +428,10 @@ class AddonGuideImporterTest {
         )
         val result = fetch(Fixture(body = feed.toByteArray()))
         assertEquals(
-            listOf(AddonGuideProgramme("us.abc", utc("2024-07-16T11:00:00Z"), utc("2024-07-16T13:00:00Z"), "Now")),
+            listOf(
+                AddonGuideProgramme("us.abc", utc("2024-07-16T09:00:00Z"), utc("2024-07-16T11:00:00Z"), "Recent"),
+                AddonGuideProgramme("us.abc", utc("2024-07-16T11:00:00Z"), utc("2024-07-16T13:00:00Z"), "Now"),
+            ),
             ready(result).programmes,
         )
     }

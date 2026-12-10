@@ -101,6 +101,15 @@ internal class EncryptedAddonStore(
         }
     }
 
+    /** Explicit recovery only. Recheck the unreadable regular file and replace it atomically. */
+    fun resetUnreadable(): AddonStoreWrite = synchronized(lock) {
+        if (presence() != Presence.REGULAR || read() != AddonStoreRead.Unreadable) {
+            return AddonStoreWrite.Failed
+        }
+        // Use only this store's dedicated key. If encryption or writing fails, the old file stays.
+        write(emptyList())
+    }
+
     private fun writeAtomically(bytes: ByteArray) {
         val parent = file.parentFile
         if (parent != null && !parent.isDirectory && !parent.mkdirs()) throw IOException()

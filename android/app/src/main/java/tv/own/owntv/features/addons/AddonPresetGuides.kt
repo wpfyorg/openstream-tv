@@ -14,13 +14,17 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,6 +60,27 @@ internal class AddonPresetGuides(
     private val _changes = MutableStateFlow(0)
     val changes = _changes.asStateFlow()
     private val started = HashSet<String>()
+    private val knownBindings = HashMap<String, Boolean>()
+
+    init {
+        // Metadata releases can add/remove guide bindings without changing consent. Reconcile only
+        // the affected active-profile timers, and do not reset periodic schedules on every release.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settings.activeProfileId.combine(metadata.data) { profile, data -> profile to data }
+                .collect { (profile, data) ->
+                    if (!canUse(profile)) return@collect
+                    mutex.withLock {
+                        if (!canUse(profile)) return@withLock
+                        loadLocked()
+                        for (record in _subscriptions.value.filter { it.key.profile == profile }) {
+                            val has = hasBindings(record, data)
+                            val previous = knownBindings.put(record.authorization, has)
+                            if (previous != has) configureTimer(record)
+                        }
+                    }
+                }
+        }
+    }
 
     private suspend fun canUse(profile: Long): Boolean = profile >= 0 &&
         settings.activeProfileIdNow() == profile &&
@@ -99,13 +124,15 @@ internal class AddonPresetGuides(
         }
     }
 
-    suspend fun setRefresh(record: AddonGuideSubscription, refresh: EpgRefresh) = withContext(Dispatchers.IO) {
+    suspend fun setRefresh(record: AddonGuideSubscription, refresh: EpgRefresh): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (!canUse(record.key.profile)) return@withLock
+            if (!canUse(record.key.profile)) return@withLock false
             loadLocked()
-            val current = current(record.key, record.authorization) ?: return@withLock
+            val current = current(record.key, record.authorization) ?: return@withLock false
             val updated = current.copy(refresh = refresh)
-            if (putLocked(updated)) configureTimer(updated)
+            if (!putLocked(updated)) return@withLock false
+            configureTimer(updated)
+            true
         }
     }
 
@@ -186,8 +213,11 @@ internal class AddonPresetGuides(
             if (!canUse(profile)) return@withLock
             loadLocked()
             for (record in _subscriptions.value.filter { it.key.profile == profile }) {
+                // Reinstall a timer on profile re-entry if bindings became available while this
+                // authorization was inactive; do not reset an unchanged periodic schedule.
+                val has = hasBindings(record, data)
+                if (knownBindings.put(record.authorization, has) != has) configureTimer(record)
                 if (!started.add(record.authorization)) continue
-                configureTimer(record)
                 if (record.refresh.mode == EpgAutoRefresh.STARTUP || due(record, data, System.currentTimeMillis())) enqueue(record)
             }
         }
@@ -302,7 +332,10 @@ internal class AddonPresetGuides(
         if (timer) {
             mutex.withLock {
                 val live = current(key, auth)
-                if (live != null && canUse(key.profile) && due(live, data, System.currentTimeMillis())) enqueue(live)
+                // WorkManager already paces this worker at the saved interval. Always queue one
+                // refresh per tick: publication time includes arbitrary queue delay, so comparing
+                // it to the tick can incorrectly skip an otherwise on-time interval.
+                if (live != null && canUse(key.profile)) enqueue(live)
             }
             return@withContext androidx.work.ListenableWorker.Result.success()
         }

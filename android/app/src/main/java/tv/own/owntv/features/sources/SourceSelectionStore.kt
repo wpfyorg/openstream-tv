@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,6 +44,7 @@ class SourceSelectionStore(
     private val providerSourceId: suspend (ProviderId) -> Long?,
     private val scope: CoroutineScope,
     private val currentDefaultSource: suspend () -> Long = { -1L },
+    addonCacheChanges: Flow<Unit> = emptyFlow(),
 ) {
     private val _addonProfile = MutableStateFlow<Long?>(null)
     private val _addonAvailable = MutableStateFlow(false)
@@ -74,10 +77,17 @@ class SourceSelectionStore(
 
     init {
         scope.launch {
-            activeProfileId.distinctUntilChanged().collect {
+            activeProfileId.distinctUntilChanged().collectLatest { profile ->
+                // Hide a previous profile's selection immediately, even if reading the new
+                // profile's cached catalogue would suspend.
+                if (_addonProfile.value != profile) {
+                    clearAddon()
+                    _addonAvailable.value = false
+                }
                 refreshAddonAvailability()
             }
         }
+        scope.launch { addonCacheChanges.collect { refreshAddonAvailability() } }
     }
 
     /**

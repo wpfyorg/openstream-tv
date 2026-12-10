@@ -419,6 +419,7 @@ class EpgViewModel internal constructor(
 
     /** The load in flight, so the next one can cancel it instead of racing it. */
     private var loadJob: kotlinx.coroutines.Job? = null
+    private var jioPlanRefresh: kotlinx.coroutines.Job? = null
     private val loadMutex = kotlinx.coroutines.sync.Mutex()
 
     @Volatile private var loadedSourceIds: List<Long> = emptyList()
@@ -448,6 +449,10 @@ class EpgViewModel internal constructor(
         val sourceIds = sourceDao.getAllOnce().map { it.id }
         val epgIds = epgSourceStore.getAll().map { it.id }
         val scope = scopedGuideSourceIds(selectedId, sourceIds, epgIds)
+        if (scopeKnown && scope != scopedGuideSources) {
+            clearRows()
+            _cacheRevision.value++
+        }
         scopedGuideSources = scope
         scopeKnown = true
     }
@@ -579,6 +584,25 @@ class EpgViewModel internal constructor(
 
     init {
         jioPlans.store.revision.drop(1).onEach { load() }.launchIn(viewModelScope)
+        // A profile switch invalidates add-on rows immediately; don't leave one profile's guide
+        // visible while the replacement projection/schedules are being read.
+        settings.activeProfileId
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach {
+                val addonSelected = sourceSelection.addonProfileId.value != null
+                if (_state.value.addonScope || addonSelected) {
+                    addonGuide.replace(null)
+                    clearRows()
+                    _cacheRevision.value++
+                    loadedSourceIds = emptyList()
+                    lastStored = -1
+                    cachedWindow = null
+                    _state.value = EpgUiState(loading = true, addonScope = addonSelected)
+                }
+                load()
+            }
+            .launchIn(viewModelScope)
         providerSessions.state
             .map { it.activeProvider to it.revision }
             .drop(1)
@@ -1181,8 +1205,13 @@ class EpgViewModel internal constructor(
             else channelDao.channelsWithGuide(ids, nameKeyOf(q), MAX_CHANNELS)
         val jioSource = sourceDao.getAllOnce().firstOrNull { it.id in playlistIds && tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == tv.own.owntv.providers.ProviderId.JIOTV }
         val accountView = jioSource?.let { source -> providerSessions.activeProviderSession()?.takeIf { it.provider == tv.own.owntv.providers.ProviderId.JIOTV }?.let { active ->
-            jioPlans.refresh(active.session)
-            jioPlans.store.snapshot(jioPlans.store.accountKey(active.session), pid, source.id, System.currentTimeMillis())
+            val account = jioPlans.store.accountKey(active.session)
+            val nowMs = System.currentTimeMillis()
+            if (account.isNotBlank() && jioPlans.store.evidence(account, nowMs) == null && jioPlanRefresh?.isActive != true) {
+                // Plan evidence is optional; the store revision observer reloads after a save.
+                jioPlanRefresh = viewModelScope.launch { jioPlans.refresh(active.session) }
+            }
+            jioPlans.store.snapshot(account, pid, source.id, nowMs)
         } }
         val favoriteIds = favoriteDao.observeFavoriteIds(pid, MediaType.LIVE).first().toSet()
         val sortGuideMode = settings.sortGuide.first()
@@ -1298,6 +1327,9 @@ class EpgViewModel internal constructor(
             channels.isEmpty() -> EpgMessage.MismatchedIds
             else -> null
         }
+        // Loads are latest-scope-wins: a profile switch during Room/projection work must not
+        // publish rows for the profile that is no longer active.
+        if (currentProfileId() != pid || sourceSelection.addonSelected.value) return
         _state.value = EpgUiState(
             channels = channels, windowStart = windowStart, windowEnd = windowEnd, now = now,
             loading = false, message = message, hasEpgSources = hasEpg,

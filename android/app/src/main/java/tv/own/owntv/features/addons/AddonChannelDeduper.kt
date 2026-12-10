@@ -80,8 +80,8 @@ internal enum class AddonChannelMatch {
  * structured metadata). The kernel never parses them out of display names; a label like
  * "Star Sports 1 HD" is a name, not evidence.
  *
- * Identifier fields are trimmed but never case-changed: `tv` and `Other` are requested verbatim
- * later, including classic-shape `other`-typed television entries.
+ * Identifier fields are kept verbatim, including case and non-blank surrounding spaces.
+ * Classic-shape television entries can therefore keep their original route type.
  */
 internal data class AddonChannelCandidate(
     /** The installed add-on's manifest id: the source scope every request identifier starts with. */
@@ -449,13 +449,11 @@ internal object AddonChannelDeduper {
     }
 
     private fun identifier(value: String, maxLength: Int): String {
-        val trimmed = value.trim()
-        if (trimmed.isEmpty() || trimmed.length > maxLength) throw AddonException(AddonFailure.INVALID_DATA)
+        if (value.isBlank() || value.length > maxLength) throw AddonException(AddonFailure.INVALID_DATA)
         // Control characters (including the provenance key separator) would let one identifier
-        // impersonate another inside a scoped request key. Spaces are fine: catalogue ids are
-        // percent-encoded per segment when they are requested.
-        if (trimmed.any { it < ' ' }) throw AddonException(AddonFailure.INVALID_DATA)
-        return trimmed
+        // impersonate another inside a scoped request key. Spaces in IDs are percent-encoded.
+        if (value.any { it < ' ' }) throw AddonException(AddonFailure.INVALID_DATA)
+        return value
     }
 
     private fun optional(value: String?, maxLength: Int): String? {

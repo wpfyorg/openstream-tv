@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +26,7 @@ class AddonCombinedChannelsTest {
         val calls = mutableListOf<Call>()
         val failInstalls = mutableSetOf<String>()
         val gates = mutableMapOf<String, CompletableDeferred<Unit>>()
+        val requestStarted = mutableMapOf<String, CompletableDeferred<Unit>>()
         var pagesFor: (installId: String, catalogId: String, skip: Int?) -> List<AddonMetaPreview> =
             { _, _, _ -> emptyList() }
 
@@ -38,6 +40,7 @@ class AddonCombinedChannelsTest {
             skip: Int?,
             genre: String?,
         ): List<AddonMetaPreview> {
+            requestStarted[entry.manifest.id]?.complete(Unit)
             gates[entry.manifest.id]?.await()
             calls += Call(entry.manifest.id, catalog.id, skip)
             if (entry.manifest.id in failInstalls) throw AddonException(AddonFailure.NETWORK)
@@ -135,6 +138,26 @@ class AddonCombinedChannelsTest {
             listOf(null, 1, null, 1, null, 1),
             source.calls.sortedBy { it.installId }.map { it.skip },
         )
+    }
+
+    @Test
+    fun `process keeps exact install catalog and item IDs in the cached playback locator`() = runBlocking {
+        val installId = "install.a "
+        val catalogId = " tv.all"
+        val itemId = "cnc:exact "
+        val installed = bridgeEntry("profile-a", bridgeManifest(installId, "A", listOf(tvCatalog(catalogId))))
+        val source = FakeSource().apply {
+            pagesFor = { _, _, skip -> if (skip == null) listOf(preview(itemId, "Exact source")) else emptyList() }
+        }
+        val processed = collectCombinedChannels(source, listOf(installed), processAll = true)
+        val snapshot = AddonPlaylistSnapshot(7, 1234, addonPlaylistBindings(listOf(installed)), processed)
+        val read = AddonPlaylistCacheCodec.decode(AddonPlaylistCacheCodec.encode(snapshot))
+        assertEquals(setOf(installId), read.installBindings.keys)
+        val projection = AddonLivePlaylist.project(read, listOf(installed))
+        val choice = projection.rows.values.single().sources.single()
+        assertEquals(installId, choice.provenance.installId)
+        assertEquals(catalogId, choice.provenance.catalogId)
+        assertEquals(itemId, choice.itemId)
     }
 
     @Test
@@ -301,7 +324,7 @@ class AddonCombinedChannelsTest {
     }
 
     @Test
-    fun `combined channels finish at the last advertised offset`() = runBlocking {
+    fun `a nonempty final advertised page is not proof of catalogue exhaustion`() = runBlocking {
         val source = FakeSource()
         source.pagesFor = { _, _, skip ->
             val id = skip ?: 0
@@ -312,7 +335,8 @@ class AddonCombinedChannelsTest {
         val result = collectCombinedChannels(source, entries)
         assertEquals(listOf(null, 50, 200), source.calls.map { it.skip })
         assertEquals(3, result.groups.size)
-        assertTrue(result.status.isComplete)
+        assertEquals(1, result.status.unpageable)
+        assertFalse(result.status.isComplete)
     }
 
     @Test
@@ -680,8 +704,9 @@ class AddonCombinedChannelsTest {
     @Test
     fun `cancellation stops the collection between reads`() {
         val source = FakeSource()
-        val gate = CompletableDeferred<Unit>()
-        source.gates["install.b"] = gate
+        source.gates["install.b"] = CompletableDeferred()
+        val entered = CompletableDeferred<Unit>()
+        source.requestStarted["install.b"] = entered
         source.pagesFor = { _, _, skip -> if (skip == null) listOf(preview("cnc:one", "France 24")) else emptyList() }
         val entries = listOf(
             bridgeEntry("profile-a", bridgeManifest("install.a", "Source A", listOf(tvCatalog("tv.all")))),
@@ -689,12 +714,11 @@ class AddonCombinedChannelsTest {
         )
         runBlocking {
             val job = CoroutineScope(coroutineContext).launch { collectCombinedChannels(source, entries) }
-            // Wait until the gated install's read started, then cancel the collection.
-            while (source.calls.size < 2) kotlinx.coroutines.yield()
+            withTimeout(3_000) { entered.await() }
             job.cancel()
             job.join()
             assertTrue(job.isCancelled)
-            assertEquals(2, source.calls.size)
+            assertTrue(source.calls.none { it.installId == "install.b" })
         }
     }
 

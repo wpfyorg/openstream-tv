@@ -30,6 +30,7 @@ import tv.own.owntv.features.addons.AddonGuideSubscription
 fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnAdd: Boolean = false) {
     val vm: EpgSourcesViewModel = koinViewModel()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val presetRefreshFailure by vm.presetRefreshFailure.collectAsStateWithLifecycle()
     val autoRefreshMap by vm.autoRefresh.collectAsStateWithLifecycle()
     val useLogosIds by vm.useLogos.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingIds.collectAsStateWithLifecycle()
@@ -168,6 +169,9 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
                     onOptions = { refreshPreset = record },
                     onRemove = { removePreset = record },
                 )
+                if (presetRefreshFailure == record.key) {
+                    StageSettingsNote(stringResource(R.string.ost_preset_guide_refresh_save_failed), null)
+                }
             }
         }
     }
