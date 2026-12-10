@@ -34,6 +34,8 @@ import tv.own.owntv.providers.transfer.TransferPreview
  */
 data class ProviderTransferUiState(
     val candidates: List<TransferExportCandidate> = emptyList(),
+    val discoveryLoading: Boolean = true,
+    val discoveryFailure: TransferFailure? = null,
     val working: Boolean = false,
     val failure: TransferFailure? = null,
     val exported: ByteArray? = null,
@@ -58,7 +60,21 @@ data class ProviderTransferUiState(
     val importReadLoading: Boolean = false,
     /** An import write owns the file/preview; a late read must not replace it. */
     val importInProgress: Boolean = false,
-)
+) {
+    internal fun discoveryFailed(reason: TransferFailure) =
+        copy(candidates = emptyList(), discoveryLoading = false, discoveryFailure = reason)
+
+    internal fun discoverySucceeded(found: List<TransferExportCandidate>) = copy(
+        candidates = found,
+        discoveryLoading = false,
+        discoveryFailure = null,
+        exportSelection = reconciledExportSelection(
+            exportSelection,
+            found.map { it.provider }.toSet(),
+            exportSelectionTouched,
+        ),
+    )
+}
 
 /**
  * Owns the transfer operations so a screen rotation cannot leave a passphrase in a saved state.
@@ -102,33 +118,17 @@ class ProviderTransferViewModel(
 
     private suspend fun loadCandidates() {
         val token = candidateGeneration.begin()
+        _state.update { it.copy(discoveryLoading = true) }
         val candidates = try {
             service.exportCandidates()
         } catch (e: TransferException) {
-            if (candidateGeneration.isCurrent(token)) {
-                _state.update { current ->
-                    current.copy(
-                        candidates = emptyList(),
-                        exportSelection = emptySet(),
-                        failure = e.failure,
-                    )
-                }
+            _state.update { current ->
+                if (candidateGeneration.isCurrent(token)) current.discoveryFailed(e.failure) else current
             }
             return
         }
-        if (!candidateGeneration.isCurrent(token)) return
         _state.update { current ->
-            if (!candidateGeneration.isCurrent(token)) return@update current
-            val available = candidates.map { it.provider }.toSet()
-            current.copy(
-                candidates = candidates,
-                exportSelection = reconciledExportSelection(
-                    current.exportSelection,
-                    available,
-                    current.exportSelectionTouched,
-                ),
-                failure = current.failure.takeUnless { it == TransferFailure.STORE_READ },
-            )
+            if (candidateGeneration.isCurrent(token)) current.discoverySucceeded(candidates) else current
         }
     }
 

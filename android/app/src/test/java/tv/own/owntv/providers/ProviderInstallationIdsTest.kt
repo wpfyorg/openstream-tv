@@ -238,6 +238,47 @@ class ProviderInstallationIdsTest {
     }
 
     @Test
+    fun `transfer can confirm existing IDs after a transient read failure without rewriting them`() {
+        val file = newFile()
+        val original = "${ProviderInstallationIds.KEY_JIO_TV}=0123456789abcdef\n" +
+            "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=fedcba9876543210\n" +
+            "${ProviderInstallationIds.KEY_AIRTEL}=0011223344556677\n" +
+            "${ProviderInstallationIds.KEY_VZY}=8899aabbccddeeff\n"
+        file.writeText(original)
+        var readable = false
+        val ids = ProviderInstallationIds(file, writeFile = { _, _ -> error("must not rewrite a valid record") }) {
+            if (!readable) throw IOException("temporary read failure")
+            it.readText()
+        }
+
+        assertTrue(runCatching { ids.requireJioTvDeviceId() }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { ids.requireJioTvPlusAndroidId() }.exceptionOrNull() is IOException)
+        assertEquals(original, file.readText())
+        readable = true
+        assertEquals("0123456789abcdef", ids.requireJioTvDeviceId())
+        assertEquals("fedcba9876543210", ids.requireJioTvPlusAndroidId())
+        assertEquals("0123456789abcdef", ids.jioTvDeviceId())
+        assertEquals(original, file.readText())
+    }
+
+    @Test
+    fun `a first-launch write can be retried without minting a second identity`() {
+        val file = newFile()
+        var writable = false
+        val ids = ProviderInstallationIds(file, writeFile = { target, text ->
+            if (!writable) throw IOException("temporary write failure")
+            target.writeText(text)
+        })
+
+        val fallback = ids.jioTvDeviceId()
+        assertTrue(runCatching { ids.requireJioTvDeviceId() }.exceptionOrNull() is IOException)
+        assertFalse(file.exists())
+        writable = true
+        assertEquals(fallback, ids.requireJioTvDeviceId())
+        assertEquals(fallback, ProviderInstallationIds(file).jioTvDeviceId())
+    }
+
+    @Test
     fun `an empty readable record is repaired`() {
         val file = newFile()
         requireNotNull(file.parentFile).mkdirs()
