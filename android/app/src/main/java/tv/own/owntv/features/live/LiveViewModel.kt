@@ -13,6 +13,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -107,6 +108,8 @@ import tv.own.owntv.core.live.LiveEpgReader
 import tv.own.owntv.core.live.LiveArchiveUrls
 import tv.own.owntv.core.live.CatchupContinue
 import tv.own.owntv.features.addons.AddonChannelFacets
+import tv.own.owntv.features.addons.AddonCombinedSourceChoice
+import tv.own.owntv.features.addons.AddonException
 import tv.own.owntv.features.addons.AddonLiveFilters
 import tv.own.owntv.features.addons.AddonLivePlaylist
 import tv.own.owntv.features.addons.AddonLiveTopic
@@ -493,6 +496,7 @@ class LiveViewModel internal constructor(
      */
     private fun applyAddonSelection(profileId: Long?) {
         if (profileId == null) {
+            clearPendingAddonPick()
             val wasInitialized = addonInitializedProfile != null
             addonInitializedProfile = null
             addonActivation?.cancel()
@@ -607,6 +611,14 @@ class LiveViewModel internal constructor(
     val nativeTuneDismissals = nativeHost.dismissals
     private val addonHandoffs = AddonPlaybackHandoff()
     internal val addonHandoff = addonHandoffs.active
+    private data class PendingAddonPick(
+        val token: Long,
+        val channel: ChannelEntity,
+        val playlist: AddonLivePlaylist,
+        val preferred: AddonCombinedSourceChoice?,
+    )
+    private var pendingAddonPick: PendingAddonPick? = null
+    private var addonFrameJob: Job? = null
 
     /** The provider behind a channel's source row, or null for an ordinary playlist channel. */
     private fun providerOf(channel: ChannelEntity): tv.own.owntv.providers.ProviderId? =
@@ -647,18 +659,38 @@ class LiveViewModel internal constructor(
 
     /** Stops the open provider tune and releases its player. Idempotent. */
     fun stopNativeTune() {
-        addonHandoffs.invalidate()
+        clearPendingAddonPick()
         nativeHost.stop()
+    }
+
+    private fun clearPendingAddonPick() {
+        pendingAddonPick = null
+        addonFrameJob?.cancel()
+        addonFrameJob = null
+        addonHandoffs.invalidate()
     }
 
     /** The app became invisible: release the native tune's decoder like the other engines. */
     fun onNativeBackground() {
-        addonHandoffs.invalidate()
+        addonHandoffs.background()
+        addonFrameJob?.cancel()
+        addonFrameJob = null
         nativeHost.background()
     }
 
-    /** The app is back: retune at the live edge, unless the tune was paused by the viewer. */
-    fun onNativeForeground() = nativeHost.foreground()
+    /** Capture before the asynchronous seal check so an intervening background makes it stale. */
+    fun onNativeForegroundRequested(): Long = addonHandoffs.requestForeground()
+
+    /** Resume only after the matching foreground event passed the seal check. */
+    fun onNativeForeground(epoch: Long) {
+        if (!addonHandoffs.authorizeForeground(epoch)) return
+        val pending = pendingAddonPick
+        if (pending != null && addonHandoffs.isCurrent(pending.token)) {
+            startAddonFrameGate(pending)
+        } else {
+            nativeHost.foreground()
+        }
+    }
 
     /**
      * The Stage playlist mark per source, coloured by the playlist's position in the
@@ -2194,6 +2226,7 @@ class LiveViewModel internal constructor(
         // The zap list is rebuilt on a provider change, but a step already queued must not preview
         // (or time) a channel whose provider is no longer active.
         if (!addonHandoffs.acceptZap(playable = isProviderPlayable(providerOf(channel)))) return
+        clearPendingAddonPick()
         tuned(channel)
         val now = android.os.SystemClock.elapsedRealtime()
         val delayMs = zapTuneDelayMs(lastZapPressMs, now)
@@ -2427,6 +2460,7 @@ class LiveViewModel internal constructor(
 
     /** [ensurePlaying] without forgetting the zap press: the tune a CH+/- step opens, timed from that press. */
     private fun startTune(channel: ChannelEntity) {
+        clearPendingAddonPick()
         zapList.cancelPendingRebuild()
         // A deliberate pick supersedes a CH+/- step still waiting out its delay — otherwise the deferred
         // tune would land half a second later and drag the user off the channel they just chose.
@@ -2481,36 +2515,66 @@ class LiveViewModel internal constructor(
         recordLiveHistory(channel)
     }
 
-    private suspend fun playAddonChannel(channel: ChannelEntity, preferred: tv.own.owntv.features.addons.AddonCombinedSourceChoice? = null) {
+    private fun playAddonChannel(channel: ChannelEntity, preferred: AddonCombinedSourceChoice? = null) {
+        if (!isAddonRow(channel)) return
         val playlist = addonPlaylist.value ?: return
         val row = playlist.rows[channel.id] ?: return
-        val handoff = addonHandoffs.begin()
-        try {
+        if (preferred != null && preferred !in row.sources) return
+        addonFrameJob?.cancel()
+        val pending = PendingAddonPick(addonHandoffs.begin(), channel, playlist, preferred)
+        pendingAddonPick = pending
+        startAddonFrameGate(pending)
+    }
+
+    private fun matchesAddonPick(pending: PendingAddonPick): Boolean =
+        pendingAddonPick === pending && addonPlaylist.value?.snapshot === pending.playlist.snapshot &&
+            sourceSelection.addonProfileId.value == pending.playlist.snapshot.profileId
+
+    private fun startAddonFrameGate(pending: PendingAddonPick) {
+        val epoch = addonHandoffs.frameEpoch(pending.token) ?: return
+        addonFrameJob?.cancel()
+        addonFrameJob = viewModelScope.launch {
+            val playlist = pending.playlist
+            val channel = pending.channel
+            val row = playlist.rows[channel.id]
             // Draw the connecting surface before the old decoder is released on its UI looper.
             // The next frame callbacks leave one traversal for Compose to present that surface.
             repeat(2) { awaitFrame() }
-            if (!addonHandoffs.isCurrent(handoff) || addonPlaylist.value?.snapshot !== playlist.snapshot ||
-                sourceSelection.addonProfileId.value != playlist.snapshot.profileId
-            ) return
-            historyJob?.cancel()
-            nativePreviewHost.stop()
-            live.releaseForArchive()
-            runCatching { previewEngine.stop() }
-            runCatching { player.stop() }
-            tuned(channel)
-            clearTimeshift()
-            _catchupActive.value = false
-            nativeHost.openAddon(
-                title = row.name,
-                automaticFallback = preferred == null,
-                canContinue = { addonPlaylists.isCurrent(playlist.snapshot) },
-                newCandidateResolver = {
-                    if (preferred == null) addonPlaylists.autoCandidateResolver(playlist.snapshot, row)
-                    else suspend { addonPlaylists.resolve(playlist.snapshot, row, preferred) }
-                },
-            )
-        } finally {
-            addonHandoffs.finish(handoff)
+            if (!addonHandoffs.canFinishFrames(pending.token, epoch)) return@launch
+            val installsCurrent = row != null && matchesAddonPick(pending) && try {
+                addonPlaylists.isCurrent(playlist.snapshot)
+            } catch (_: AddonException) {
+                false
+            }
+            // Library/profile validation suspends. An old frame task must not clear a newer
+            // choice or commit after a background, even if that choice uses the same token again.
+            currentCoroutineContext().ensureActive()
+            if (!addonHandoffs.canFinishFrames(pending.token, epoch) || pendingAddonPick !== pending) return@launch
+            val pickStillMatches = matchesAddonPick(pending)
+            pendingAddonPick = null
+            try {
+                if (!installsCurrent || !pickStillMatches) return@launch
+                historyJob?.cancel()
+                nativePreviewHost.stop()
+                live.releaseForArchive()
+                runCatching { previewEngine.stop() }
+                runCatching { player.stop() }
+                tuned(channel)
+                clearTimeshift()
+                _catchupActive.value = false
+                val preferred = pending.preferred
+                nativeHost.openAddon(
+                    title = row.name,
+                    automaticFallback = preferred == null,
+                    canContinue = { addonPlaylists.isCurrent(playlist.snapshot) },
+                    newCandidateResolver = {
+                        if (preferred == null) addonPlaylists.autoCandidateResolver(playlist.snapshot, row)
+                        else suspend { addonPlaylists.resolve(playlist.snapshot, row, preferred) }
+                    },
+                )
+            } finally {
+                addonHandoffs.finish(pending.token)
+            }
         }
     }
 

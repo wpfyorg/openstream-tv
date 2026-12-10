@@ -783,9 +783,10 @@ fun OwnTVShell(
         val listener: (Boolean) -> Unit = { visible ->
             if (playerMode != PlayerMode.AUDIO) {
                 if (visible) {
-                    // Resume a provider tune only after the sealed-category guard has inspected what
-                    // was playing; a native tune can outlive the playlist engines it clears.
-                    shellVm.afterSealCheck { liveVm.onNativeForeground() }
+                    // Resume only this still-current foreground after the sealed-category guard has
+                    // inspected playback. A later background invalidates this deferred callback.
+                    val foregroundEpoch = liveVm.onNativeForegroundRequested()
+                    shellVm.afterSealCheck { liveVm.onNativeForeground(foregroundEpoch) }
                 } else {
                     liveVm.onNativeBackground()
                 }

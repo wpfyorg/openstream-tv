@@ -333,7 +333,7 @@ class ScaffoldContractTest {
         val sealed = read("src/main/java/tv/own/owntv/features/shell/SealedPlaybackEffect.kt")
         assertTrue(sealed.contains("liveVm.nativeTune.value != null"))
         assertTrue(sealed.contains("liveVm.stopNativeTune()"))
-        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground() }"))
+        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground(foregroundEpoch) }"))
         // A channel change keeps the viewer's provider-player volume and mute.
         val engine = read("src/main/java/tv/own/owntv/features/playback/Media3NativePlayerEngine.kt")
         assertTrue(engine.contains("initialVolume: Int = 100"))

@@ -40,6 +40,46 @@ class AddonPlaybackHandoffTest {
     }
 
     @Test
+    fun `background preserves pending pick until authorized foreground and rejects stale callback`() {
+        val handoffs = AddonPlaybackHandoff()
+        val pending = handoffs.begin()
+        val oldFrameEpoch = checkNotNull(handoffs.frameEpoch(pending))
+
+        handoffs.background()
+        assertEquals(pending, handoffs.active.value)
+        assertNull(handoffs.frameEpoch(pending))
+        val staleForeground = handoffs.requestForeground()
+
+        handoffs.background() // overtakes the asynchronous seal-check callback
+        assertFalse(handoffs.authorizeForeground(staleForeground))
+        assertNull(handoffs.frameEpoch(pending))
+        assertEquals(pending, handoffs.active.value)
+
+        val supersededForeground = handoffs.requestForeground()
+        val currentForeground = handoffs.requestForeground()
+        assertFalse(handoffs.authorizeForeground(supersededForeground))
+        assertTrue(handoffs.authorizeForeground(currentForeground))
+        assertFalse(handoffs.authorizeForeground(currentForeground))
+        assertFalse(handoffs.canFinishFrames(pending, oldFrameEpoch))
+        assertTrue(handoffs.canFinishFrames(pending, checkNotNull(handoffs.frameEpoch(pending))))
+        handoffs.finish(pending)
+        assertNull(handoffs.active.value)
+    }
+
+    @Test
+    fun `accepted zap cancels a background-preserved pick but rejected zap does not`() {
+        val handoffs = AddonPlaybackHandoff()
+        val pending = handoffs.begin()
+        handoffs.background()
+        assertFalse(handoffs.acceptZap(playable = false))
+        assertEquals(pending, handoffs.active.value)
+        assertTrue(handoffs.acceptZap(playable = true))
+        assertNull(handoffs.active.value)
+        handoffs.finish(pending)
+        assertNull(handoffs.active.value)
+    }
+
+    @Test
     fun `rejected zap keeps ownership and an older cleanup cannot clear a fresh pick`() {
         val handoffs = AddonPlaybackHandoff()
         val old = handoffs.begin()

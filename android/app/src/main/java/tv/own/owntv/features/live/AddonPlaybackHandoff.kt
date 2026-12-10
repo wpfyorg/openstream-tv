@@ -8,8 +8,37 @@ internal class AddonPlaybackHandoff {
     private var nextToken = 0L
     private val _active = MutableStateFlow<Long?>(null)
     val active = _active.asStateFlow()
+    private var visible = true
+    private var visibilityEpoch = 0L
+    private var foregroundRequested = false
 
     fun begin(): Long = (++nextToken).also { _active.value = it }
+
+    fun frameEpoch(token: Long): Long? = visibilityEpoch.takeIf { visible && isCurrent(token) }
+
+    fun canFinishFrames(token: Long, epoch: Long): Boolean = frameEpoch(token) == epoch
+
+    /** Invalidate any deferred foreground authorization without dropping the pending selection. */
+    fun background() {
+        visible = false
+        foregroundRequested = false
+        visibilityEpoch++
+    }
+
+    /** Capture this before the asynchronous seal check; a later background makes it stale. */
+    fun requestForeground(): Long {
+        visible = false
+        foregroundRequested = true
+        return ++visibilityEpoch
+    }
+
+    /** Authorize only the matching foreground event; callers can then inspect [active]. */
+    fun authorizeForeground(epoch: Long): Boolean {
+        if (epoch != visibilityEpoch || !foregroundRequested) return false
+        foregroundRequested = false
+        visible = true
+        return true
+    }
 
     fun isCurrent(token: Long): Boolean = _active.value == token
 
