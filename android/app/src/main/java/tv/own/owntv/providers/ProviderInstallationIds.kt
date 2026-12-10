@@ -21,13 +21,10 @@ import java.security.SecureRandom
  * device-transfer, so an id can never be restored onto another device where the provider has
  * already associated it with a different installation.
  *
- * The file is read once, on the first [jioTvDeviceId] / [jioTvPlusAndroidId] access, and written
- * only when the file is proven absent or a stored value is missing or unusable. A stored value that
- * is still 16 hex characters is reused verbatim; a corrupt file is repaired without touching a
- * valid sibling value. If the file exists but cannot be read, the record is left untouched and the
- * in-process ids generated for this launch are never persisted, so a transient I/O or permission
- * failure cannot replace a real installation identity. The ids are credential-adjacent and are
- * never logged or rendered.
+ * Ordinary adapters load the file once. Transfer can retry an unconfirmed identity, using valid
+ * on-disk values in preference to in-process fallbacks. A file is written only when proven absent
+ * or a readable record needs repair. An unreadable record stays untouched; fallbacks are never
+ * confirmed while storage is unreadable. These ids are credential-adjacent and are not logged.
  */
 class ProviderInstallationIds(
     private val file: File,
@@ -67,25 +64,23 @@ class ProviderInstallationIds(
     /** Transfer-only accessors refuse process-only identities when durable storage is unconfirmed. */
     @Throws(IOException::class)
     fun requireJioTvDeviceId(): String = synchronized(lock) {
-        ensureLoadedLocked()
-        requireDurableLocked(KEY_JIO_TV)
+        confirmForTransferLocked { confirmedJioTv }
         jioTvId
     }
 
     @Throws(IOException::class)
     fun requireJioTvPlusAndroidId(): String = synchronized(lock) {
-        ensureLoadedLocked()
-        requireDurableLocked(KEY_JIO_TV_PLUS)
+        confirmForTransferLocked { confirmedJioTvPlus }
         jioTvPlusId
     }
 
-    private fun requireDurableLocked(provider: String) {
-        val confirmed = when (provider) {
-            KEY_JIO_TV -> confirmedJioTv
-            KEY_JIO_TV_PLUS -> confirmedJioTvPlus
-            else -> false
+    private fun confirmForTransferLocked(isConfirmed: () -> Boolean) {
+        if (!loaded) {
+            ensureLoadedLocked()
+        } else if (!isConfirmed()) {
+            loadFromDiskLocked()
         }
-        if (!confirmed) throw IOException()
+        if (!isConfirmed()) throw IOException()
     }
 
     fun airtelDeviceId(): String = synchronized(lock) {
@@ -100,8 +95,13 @@ class ProviderInstallationIds(
 
     private fun ensureLoadedLocked() {
         if (loaded) return
+        loadFromDiskLocked()
         loaded = true
+    }
+
+    private fun loadFromDiskLocked() {
         val read = readStored()
+        if (read is Stored.Unreadable && loaded) return
         val stored = when (read) {
             is Stored.Present -> read.values
             Stored.Absent, Stored.Unreadable -> emptyMap()
@@ -110,10 +110,12 @@ class ProviderInstallationIds(
         val storedJioTvPlus = stored[KEY_JIO_TV_PLUS]?.takeIf { isValidId(it) }
         val storedAirtel = stored[KEY_AIRTEL]?.takeIf { isValidId(it) }
         val storedVzy = stored[KEY_VZY]?.takeIf { isValidId(it) }
-        jioTvId = storedJioTv ?: newId()
-        jioTvPlusId = storedJioTvPlus ?: newId()
-        airtelId = storedAirtel ?: newId()
-        vzyId = storedVzy ?: newId()
+        // Retrying an absent or incomplete record retains the same fallbacks unless the disk
+        // supplies an existing valid identity. Do not publish new random ids on every retry.
+        jioTvId = storedJioTv ?: jioTvId.ifEmpty(::newId)
+        jioTvPlusId = storedJioTvPlus ?: jioTvPlusId.ifEmpty(::newId)
+        airtelId = storedAirtel ?: airtelId.ifEmpty(::newId)
+        vzyId = storedVzy ?: vzyId.ifEmpty(::newId)
         if (jioTvPlusId == jioTvId) {
             // The two providers must not share an installation identity, even if a stored file was
             // hand-edited to repeat one value.
@@ -121,7 +123,7 @@ class ProviderInstallationIds(
         }
         // Only a proven-absent file or a readable-but-malformed record is repaired. A read that
         // failed for any other reason may be transient (or the file merely unreadable right now),
-        // so the existing record is left untouched and these in-memory ids serve this launch only.
+        // so the existing record is left untouched and in-memory ids remain unconfirmed.
         val repair = when (read) {
             Stored.Absent -> true
             Stored.Unreadable -> false

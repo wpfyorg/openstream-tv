@@ -2,9 +2,12 @@ package tv.own.owntv.features.providers
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.providers.ProviderId
+import tv.own.owntv.providers.transfer.TransferExportCandidate
+import tv.own.owntv.providers.transfer.TransferFailure
 
 class ProviderTransferSelectionTest {
 
@@ -42,6 +45,26 @@ class ProviderTransferSelectionTest {
                 touched = true,
             ),
         )
+    }
+
+    @Test
+    fun `opening export preserves discovery failures and retry restores candidates`() {
+        val candidate = TransferExportCandidate(ProviderId.JIOTV, null)
+        for (failure in listOf(TransferFailure.STORE_READ, TransferFailure.INVALID_CLOCK)) {
+            val hadCandidates = ProviderTransferUiState().discoverySucceeded(listOf(candidate))
+            val failed = hadCandidates.copy(failure = TransferFailure.BUSY).discoveryFailed(failure)
+            val opened = failed.copy(failure = null) // Form entry clears only operation failures.
+            assertEquals(failure, opened.discoveryFailure)
+            assertTrue(opened.candidates.isEmpty())
+            assertFalse(opened.discoveryLoading)
+
+            val recovered = opened.copy(failure = TransferFailure.BUSY).discoverySucceeded(listOf(candidate))
+            assertNull(recovered.discoveryFailure)
+            assertEquals(TransferFailure.BUSY, recovered.failure)
+            assertEquals(listOf(candidate), recovered.candidates)
+            assertEquals(setOf(ProviderId.JIOTV), recovered.exportSelection)
+            assertFalse(recovered.discoveryLoading)
+        }
     }
 
     @Test
