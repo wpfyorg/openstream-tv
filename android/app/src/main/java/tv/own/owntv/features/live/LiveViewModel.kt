@@ -518,8 +518,9 @@ class LiveViewModel internal constructor(
             if (addonInitializedProfile == null) regularLiveKey = _selected.value
             addonInitializedProfile = profileId
             // Initialize the source transition before any suspending projection work. A newer
-            // metadata publication may supersede this projection, but must not leave the previous
-            // provider's search filtering the newly selected source.
+            // metadata publication may supersede this projection, but must not retain the previous
+            // provider's preview or search on the newly selected source.
+            stopPreview()
             _selected.value = LiveKey.All
             _search.value = ""
         }
@@ -544,7 +545,6 @@ class LiveViewModel internal constructor(
                 return@launch
             }
             loadAddonFilters(profileId)
-            stopPreview()
             val current = addonPlaylist.value
             if (current != null && current.snapshot.profileId == profileId &&
                 (current.dataRelease != playlist.dataRelease || current.snapshot.publicationOrder >= playlist.snapshot.publicationOrder)

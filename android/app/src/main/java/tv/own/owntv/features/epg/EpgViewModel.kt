@@ -537,20 +537,37 @@ class EpgViewModel internal constructor(
      */
     suspend fun programmesFor(channel: ChannelEntity): List<EpgProgrammeEntity> {
         if (channel.isAddonGuideRow()) return addonGuide.programmes(channel)
-        val s = _state.value
-        val shift = shiftFor(channel)
-        val key = cacheKey(channel, shift)
-        cachedRow(key)?.let { return it }
-        val revision = guideScopeRevision
-        // The read itself — window, shift and all — is core's; only what to keep is this screen's.
-        val list = scopedGuideRow(channel, s.windowStart, s.windowEnd, withText = false)
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        if (revision != guideScopeRevision) return emptyList()
-        // An empty answer is not kept: while many rows load at once the provider fallback can still be
-        // on its way, and a cached empty row stayed blank until something else re-read it.
-        if (list.isNotEmpty()) putRow(key, list)
-        prefetchAfter(channel)
-        return list
+        var row = channel
+        repeat(2) { attempt ->
+            if (sourceSelection.addonProfileId.value != null) return emptyList()
+            val s = _state.value
+            val revision = guideScopeRevision
+            val key = cacheKey(row, shiftFor(row))
+            cachedRow(key)?.let { return it }
+            val list = scopedGuideRow(row, s.windowStart, s.windowEnd, withText = false)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (revision == guideScopeRevision && sourceSelection.addonProfileId.value == null) {
+                // Do not cache empty answers: provider fallback can still be on its way.
+                if (list.isNotEmpty()) putRow(key, list)
+                prefetchAfter(row)
+                return list
+            }
+            if (attempt != 0) return emptyList()
+            // A reload won the race. Give its scope/window a bounded chance to settle, then retry
+            // the current row once instead of briefly reporting an empty guide for a stale result.
+            val reload = loadJob
+            if (reload != null) {
+                val completed = withTimeoutOrNull(ROW_RELOAD_WAIT_MS) {
+                    reload.join()
+                    !reload.isCancelled
+                }
+                if (completed != true) return emptyList()
+            }
+            if (reload !== loadJob || sourceSelection.addonProfileId.value != null) return emptyList()
+            row = _state.value.channels.firstOrNull { it.id == channel.id && it.sourceId == channel.sourceId }
+                ?: return emptyList()
+        }
+        return emptyList()
     }
 
     /**
@@ -1506,6 +1523,7 @@ class EpgViewModel internal constructor(
         // back never re-reads, and small enough that the grid's memory does not grow with the
         // catalogue. ~100 programmes a row, so a few megabytes at the cap.
         private const val MAX_CACHED_ROWS = 240
+        private const val ROW_RELOAD_WAIT_MS = 1_000L
         // Rows read ahead of the one that came into view. Roughly a screen's worth on a television,
         // measure before making it two screens; do not raise it on a hunch.
         private const val PREFETCH_AHEAD = 10

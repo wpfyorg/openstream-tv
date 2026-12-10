@@ -117,11 +117,23 @@ class EpgAddonGuideContractTest {
         assertTrue(prefetch.indexOf("scopedGuideRow(ahead") < prefetch.indexOf("currentCoroutineContext().ensureActive()"))
         assertTrue(prefetch.indexOf("currentCoroutineContext().ensureActive()") < prefetch.indexOf("if (revision != guideScopeRevision)"))
         assertTrue(prefetch.indexOf("if (revision != guideScopeRevision)") < prefetch.indexOf("putRow(key, rows)"))
-        val visibleRow = epg.substringAfter("suspend fun programmesFor(channel: ChannelEntity)").substringBefore("private fun prefetchAfter(")
-        val rejectOld = visibleRow.indexOf("if (revision != guideScopeRevision) return emptyList()")
-        assertTrue(rejectOld >= 0 && visibleRow.indexOf("putRow(key, list)") > rejectOld)
         assertTrue(epg.contains("fun load() {\n        // Invalidate speculative rows immediately"))
         assertTrue(epg.contains("if (scopeKnown && scope != scopedGuideSources) {\n            invalidateGuidePrefetch()"))
+    }
+
+    @Test
+    fun `visible rows retry once against the new guide scope without publishing stale rows`() {
+        val epg = read("src/main/java/tv/own/owntv/features/epg/EpgViewModel.kt")
+        val row = epg.substringAfter("suspend fun programmesFor(channel: ChannelEntity)").substringBefore("private fun prefetchAfter(")
+        val read = row.indexOf("val list = scopedGuideRow(row")
+        val current = row.indexOf("if (revision == guideScopeRevision && sourceSelection.addonProfileId.value == null)")
+        val cache = row.indexOf("putRow(key, list)")
+        assertTrue(read >= 0 && current > read && cache > current)
+        assertTrue(row.contains("repeat(2) { attempt ->"))
+        assertTrue(row.contains("if (attempt != 0) return emptyList()"))
+        assertTrue(row.contains("withTimeoutOrNull(ROW_RELOAD_WAIT_MS)"))
+        assertTrue(row.contains("reload !== loadJob || sourceSelection.addonProfileId.value != null"))
+        assertTrue(row.contains("_state.value.channels.firstOrNull { it.id == channel.id && it.sourceId == channel.sourceId }"))
     }
 
     @Test
