@@ -2,6 +2,7 @@ package tv.own.owntv.providers.transfer
 
 import java.io.File
 import java.io.IOException
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +22,7 @@ import org.junit.rules.TemporaryFolder
 import tv.own.owntv.providers.ProviderCredentials
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderInstallationIds
+import tv.own.owntv.providers.ProviderLoginResult
 import tv.own.owntv.providers.ProviderSession
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.ProviderSessionMutation
@@ -32,9 +34,11 @@ import tv.own.owntv.providers.ProviderSessionSnapshot
 import tv.own.owntv.providers.ProviderSessionWrite
 import tv.own.owntv.providers.SessionWriteFailure
 import tv.own.owntv.providers.catalog.CatalogHttp
+import tv.own.owntv.providers.jiotv.JioTvAdapter
 import tv.own.owntv.providers.jiotv.JioTvPlaybackSource
 import tv.own.owntv.providers.jiotvplus.JioTvPlusDevice
 import tv.own.owntv.providers.jiotvplus.JioTvPlusPlaybackSource
+import tv.own.owntv.providers.playback.NativePlaybackResolver
 import tv.own.owntv.providers.playback.PlaybackFailure
 import tv.own.owntv.providers.playback.PlaybackResolutionException
 
@@ -204,13 +208,140 @@ class ProviderLoginTransferServiceTest {
         }
 
         repository.failRead = null
-        assertEquals(listOf(ProviderId.JIOTV), transfer.exportCandidates().map { it.provider })
+        assertEquals(listOf(ProviderId.JIOTV), transfer.exportCandidates().candidates.map { it.provider })
         assertTrue(transfer.preview(exported, passphrase).candidates.single().replacesExisting)
         assertEquals(revision, destination.activeProviderSession()!!.revision)
         destination.logout(ProviderId.JIOTV)
-        assertTrue(transfer.exportCandidates().isEmpty())
+        assertTrue(transfer.exportCandidates().candidates.isEmpty())
         assertFalse(transfer.preview(exported, passphrase).candidates.single().replacesExisting)
         assertTrue(transfer.import(exported, passphrase, setOf(ProviderId.JIOTV)) is ProviderSessionMutation.Applied)
+    }
+
+    @Test
+    fun `playback recovery makes expired Plus exportable without masking incomplete JioTV`() = runBlocking {
+        val sourceManager = manager()
+        val incompleteJio = jiotvSession().let {
+            it.copy(credentials = ProviderCredentials.of(it.credentials.asMap() - "ssoToken"))
+        }
+        sourceManager.storeSession(incompleteJio)
+        val expiredPlus = jiotvPlusSession().let {
+            it.copy(
+                credentials = ProviderCredentials.of(it.credentials.asMap() + mapOf(
+                    "deviceManufacturer" to "fixture-manufacturer",
+                    "deviceOsVersion" to "11",
+                )),
+                expiresAtEpochMillis = now,
+            )
+        }
+        sourceManager.storeSession(expiredPlus, makeActive = true)
+        val transfer = service(sourceManager)
+        val before = requireNotNull(sourceManager.activeProviderSession())
+        assertEquals(setOf(ProviderId.JIOTV, ProviderId.JIOTV_PLUS), sourceManager.authenticatedProviders().toSet())
+        val initialDiscovery = transfer.exportCandidates()
+        assertTrue(initialDiscovery.candidates.isEmpty())
+        assertEquals(TransferExportUnavailable.INCOMPLETE, initialDiscovery.unavailable[ProviderId.JIOTV])
+        assertEquals(TransferExportUnavailable.EXPIRED, initialDiscovery.unavailable[ProviderId.JIOTV_PLUS])
+
+        val exp = (now + 3_600_000L) / 1_000L
+        val bodySegment = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"exp":$exp}""".toByteArray())
+        val calls = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = when (chain.request().url.encodedPath) {
+                "/tokenservice/apis/v1.1/refreshtoken" -> {
+                    calls += "refresh"
+                    """{"authToken":"fixture.$bodySegment.fixture","refreshToken":"fixture-renewed-refresh"}"""
+                }
+                "/playback/v2/101" -> {
+                    calls += "playback"
+                    """{"code":200,"data":{"m3u8":{"auto":"https://fixture.invalid/live.m3u8"},"mpd":{}}}"""
+                }
+                else -> error("unexpected synthetic request")
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("synthetic").body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val playback = JioTvPlusPlaybackSource(CatalogHttp(client), clock = { now })
+        val resolver = NativePlaybackResolver(sourceManager, listOf(playback), Dispatchers.Unconfined)
+        // A media authorization failure triggers the normal bounded recovery path. Merely
+        // opening Export above did not send a request or change either stored session.
+        resolver.resolve(ProviderId.JIOTV_PLUS, before.revision, "ex_101", recoverAuth = true)
+
+        assertEquals(listOf("refresh", "playback"), calls)
+        assertEquals(listOf(ProviderId.JIOTV_PLUS), transfer.exportCandidates().candidates.map { it.provider })
+        val result = ProviderLoginTransferCrypto.decrypt(transfer.export(setOf(ProviderId.JIOTV_PLUS), passphrase), passphrase)
+        assertEquals(exp * 1_000L, result.sessions.single().expiresAtEpochMillis)
+        assertEquals(before.revision + 1, sourceManager.activeProviderSession()!!.revision)
+        assertTrue(sourceManager.authenticatedProviders().contains(ProviderId.JIOTV))
+    }
+
+    @Test
+    fun `a complete replacement JioTV login is discovered and transfers on its own`() = runBlocking {
+        val repository = FakeRepository()
+        val writer = manager(repository)
+        val transfer = service(manager(repository))
+        val partial = jiotvSession().let {
+            it.copy(credentials = ProviderCredentials.of(it.credentials.asMap() - "refreshToken"))
+        }
+        writer.storeSession(partial)
+        assertEquals(TransferExportUnavailable.INCOMPLETE, transfer.exportCandidates().unavailable[ProviderId.JIOTV])
+
+        // Exercise the actual Android producer, not a map already shaped for the transfer codec.
+        // The application interceptor serves both steps locally; nothing reaches a provider.
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = when (chain.request().url.encodedPath.substringAfterLast('/')) {
+                "send" -> "{}"
+                "verify" -> """{"authToken":"fixture-access","refreshToken":"fixture-refresh","ssoToken":"fixture-sso","sessionAttributes":{"user":{"subscriberId":"1000000001","unique":"fixture-unique"}}}"""
+                else -> error("unexpected synthetic login request")
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("synthetic").body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val adapter = JioTvAdapter(http, deviceId = "source-device", clock = { now })
+        val challenge = adapter.requestOtp("9000000000") as ProviderLoginResult.Continue
+        val complete = (adapter.verifyOtp(challenge.continuation, "fixture-only") as ProviderLoginResult.Authenticated).session
+        writer.storeSession(complete, makeActive = true)
+        val found = transfer.exportCandidates()
+        assertEquals(listOf(ProviderId.JIOTV), found.candidates.map { it.provider })
+        assertEquals(mapOf(ProviderId.JIOTV_PLUS to TransferExportUnavailable.SIGNED_OUT), found.unavailable)
+        val file = transfer.export(setOf(ProviderId.JIOTV), passphrase)
+        val destination = manager()
+        val ids = installationIds()
+        val receiver = service(destination, ids)
+        val preview = receiver.preview(file, passphrase).candidates.single()
+        assertEquals(ProviderId.JIOTV, preview.provider)
+        assertFalse(preview.expired)
+        assertFalse(preview.replacesExisting)
+        assertTrue(receiver.import(file, passphrase, setOf(ProviderId.JIOTV)) is ProviderSessionMutation.Applied)
+        val imported = requireNotNull(destination.session(ProviderId.JIOTV))
+        for (key in TransferProvider.JIOTV.requiredKeys) {
+            assertEquals(complete.credentials.value(key), imported.credentials.value(key))
+        }
+        assertEquals(ids.jioTvDeviceId(), imported.credentials.value("deviceId"))
+        assertNull(destination.session(ProviderId.JIOTV_PLUS))
+        assertEquals(complete, writer.session(ProviderId.JIOTV))
+    }
+
+    @Test
+    fun `discovery distinguishes incompatible saved data from incomplete and absent logins`() = runBlocking {
+        val source = manager()
+        val valid = jiotvSession()
+        val unsafe = valid.copy(credentials = ProviderCredentials.of(
+            valid.credentials.asMap() + ("ssoToken" to "invalid\"synthetic"),
+        ))
+        source.storeSession(unsafe)
+        val transfer = service(source)
+        val discovery = transfer.exportCandidates()
+        assertTrue(discovery.candidates.isEmpty())
+        assertEquals(TransferExportUnavailable.INVALID_DATA, discovery.unavailable[ProviderId.JIOTV])
+        assertEquals(TransferExportUnavailable.SIGNED_OUT, discovery.unavailable[ProviderId.JIOTV_PLUS])
+        try {
+            transfer.export(setOf(ProviderId.JIOTV), passphrase)
+            fail("an invalid portable value must remain ineligible at export")
+        } catch (error: TransferException) {
+            assertEquals(TransferFailure.INVALID_SESSION, error.failure)
+        }
+        assertEquals(unsafe, source.session(ProviderId.JIOTV))
     }
 
     @Test

@@ -45,6 +45,8 @@ A provider entry is offered only when its stored session is complete and not kno
 - JioTV exports `ssoToken`, `accessToken`, `refreshToken`, `crm` and `uniqueId`. It never exports `deviceId` or the refresh timestamps.
 - JioTV+ exports `ssoToken`, `authToken`, `refreshToken`, `number`, `subscriberId`, `unique`, `userId`. It never exports `deviceAndroidId`, `deviceModel`, `deviceManufacturer` or `deviceOsVersion`.
 
+On Android, **Signed in** means a login is saved, not necessarily that it can be exported. **Export a login** checks local storage again and lists a reason for each unavailable provider. If a login has expired, try playing a channel from that provider, then reopen Export. If required data is missing or incompatible, sign in again on the source installation. A storage read error is different: retry discovery rather than signing out. Opening Export never contacts the provider or changes either login.
+
 The importer binds the transferred tokens to **its own** installation identity and then uses the provider's ordinary refresh/validation path. A provider may reject a session issued to another installation, revoke it, or find that the account's current entitlements differ. In that case the normal sign-in and entitlement checks still apply; the transfer does not bypass OTP, device binding, revocations or subscriptions. Expired, revoked, incomplete, device-bound and entitlement-incompatible sessions are never treated as newly authorized.
 
 ## The encrypted file format (version 1)

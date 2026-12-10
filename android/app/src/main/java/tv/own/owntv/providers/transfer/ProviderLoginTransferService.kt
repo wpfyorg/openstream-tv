@@ -17,6 +17,13 @@ data class TransferExportCandidate(
     val expiresAtEpochMillis: Long?,
 )
 
+enum class TransferExportUnavailable { SIGNED_OUT, EXPIRED, INCOMPLETE, INVALID_DATA }
+
+data class TransferExportDiscovery(
+    val candidates: List<TransferExportCandidate>,
+    val unavailable: Map<ProviderId, TransferExportUnavailable>,
+)
+
 /** A decrypted file's credential-free preview. */
 data class TransferPreviewCandidate(
     val provider: ProviderId,
@@ -43,14 +50,31 @@ class ProviderLoginTransferService(
     private val installationIds: ProviderInstallationIds,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
-    suspend fun exportCandidates(): List<TransferExportCandidate> {
+    suspend fun exportCandidates(): TransferExportDiscovery {
         val sessions = transferSessions(SUPPORTED_PROVIDERS.toSet())
         val now = checkedNow()
-        return SUPPORTED_PROVIDERS.mapNotNull { provider ->
-            val session = sessions[provider] ?: return@mapNotNull null
-            if (session.isExpiredAt(now) || transferSession(session) == null) return@mapNotNull null
-            TransferExportCandidate(provider, session.expiresAtEpochMillis)
+        val candidates = mutableListOf<TransferExportCandidate>()
+        val unavailable = mutableMapOf<ProviderId, TransferExportUnavailable>()
+        SUPPORTED_PROVIDERS.forEach { provider ->
+            val session = sessions[provider]
+            if (session == null) {
+                unavailable[provider] = TransferExportUnavailable.SIGNED_OUT
+            } else if (session.isExpiredAt(now)) {
+                unavailable[provider] = TransferExportUnavailable.EXPIRED
+            } else {
+                try {
+                    transferSession(session)
+                    candidates += TransferExportCandidate(provider, session.expiresAtEpochMillis)
+                } catch (error: TransferException) {
+                    unavailable[provider] = when (error.failure) {
+                        TransferFailure.NON_PORTABLE_SESSION -> TransferExportUnavailable.INCOMPLETE
+                        TransferFailure.INVALID_SESSION -> TransferExportUnavailable.INVALID_DATA
+                        else -> throw error
+                    }
+                }
+            }
         }
+        return TransferExportDiscovery(candidates, unavailable)
     }
 
     suspend fun export(selected: Set<ProviderId>, passphrase: CharArray): ByteArray {
@@ -67,7 +91,7 @@ class ProviderLoginTransferService(
         val now = checkedNow()
         val sessions = selectedSessions.map { session ->
             if (session.isExpiredAt(now)) throw TransferException(TransferFailure.EXPIRED_SESSION)
-            transferSession(session) ?: throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
+            transferSession(session)
         }
         val document = TransferDocument(now / 1000L, sessions)
         return ProviderLoginTransferCrypto.encrypt(document, passphrase)
@@ -159,24 +183,17 @@ class ProviderLoginTransferService(
         if (it < 0L) throw TransferException(TransferFailure.INVALID_CLOCK)
     }
 
-    private fun transferSession(session: ProviderSession): TransferSession? = try {
+    private fun transferSession(session: ProviderSession): TransferSession {
         val provider = transferProvider(session.provider)
-        val credentials = when (provider) {
-            TransferProvider.JIOTV -> session.credentials.asMap().filterKeys {
-                it in TransferProvider.JIOTV.credentialKeys
-            }
-            TransferProvider.JIOTV_PLUS -> session.credentials.asMap().filterKeys {
-                it in TransferProvider.JIOTV_PLUS.credentialKeys
-            }
+        if (provider.requiredKeys.any { session.credentials.value(it).isNullOrEmpty() }) {
+            throw TransferException(TransferFailure.NON_PORTABLE_SESSION)
         }
-        TransferSession(
+        return TransferSession(
             provider = provider,
             issuedAtEpochMillis = session.issuedAtEpochMillis,
             expiresAtEpochMillis = session.expiresAtEpochMillis,
-            credentials = credentials,
-        ).also { it.requireComplete() }
-    } catch (_: TransferException) {
-        null
+            credentials = session.credentials.asMap().filterKeys { it in provider.credentialKeys },
+        )
     }
 
     private fun localSession(
