@@ -234,17 +234,23 @@ internal class AddonPresetGuides(
             }
         }
 
-    /** A resync of a v1 entry must not race startup and route back through the Room filter. */
-    suspend fun resyncLegacy(sourceId: Long, url: String): Boolean = withContext(Dispatchers.IO) {
+    /** A recognized legacy preset may not fall back to the generic Room import. */
+    enum class LegacyResync { NOT_PRESET, QUEUED, UNAVAILABLE }
+
+    suspend fun resyncLegacy(sourceId: Long, url: String): LegacyResync = withContext(Dispatchers.IO) {
         val profile = settings.activeProfileIdNow()
-        if (!canUse(profile)) return@withContext false
         val key = store.legacyLinks().entries.firstOrNull { it.key.profile == profile && it.value == sourceId }?.key
-            ?: return@withContext false
+            ?: return@withContext LegacyResync.NOT_PRESET
+        if (!canUse(profile)) return@withContext LegacyResync.UNAVAILABLE
         val data = metadata.load()
-        if (data.presets.none { it.id == key.preset && it.url.toString() == url }) return@withContext false
+        val preset = data.presets.firstOrNull { it.id == key.preset } ?: return@withContext LegacyResync.UNAVAILABLE
+        if (preset.url.toString() != url) return@withContext LegacyResync.NOT_PRESET
         migrateLegacy(data, profile)
-        _subscriptions.value.firstOrNull { it.key == key && it.url == url }?.let { resync(it) }
-        true
+        mutex.withLock {
+            if (!canUse(profile)) return@withLock LegacyResync.UNAVAILABLE
+            val record = _subscriptions.value.firstOrNull { it.key == key && it.url == url }
+            if (record != null && enqueue(record)) LegacyResync.QUEUED else LegacyResync.UNAVAILABLE
+        }
     }
 
     suspend fun summary(record: AddonGuideSubscription): Pair<Int, Int>? {
@@ -278,13 +284,14 @@ internal class AddonPresetGuides(
             it.id == record.key.preset && it.url.toString() == record.url
         }
 
-    private fun enqueue(record: AddonGuideSubscription) {
-        if (!hasBindings(record, metadata.data.value)) return
+    private fun enqueue(record: AddonGuideSubscription): Boolean {
+        if (!hasBindings(record, metadata.data.value)) return false
         val job = OneTimeWorkRequestBuilder<AddonPresetGuideWorker>()
             .setInputData(record.workInput(timer = false))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         work.enqueueUniqueWork(syncName(record.key), ExistingWorkPolicy.KEEP, job)
+        return true
     }
 
     private fun configureTimer(record: AddonGuideSubscription) {

@@ -87,6 +87,16 @@ class EpgAddonGuideContractTest {
     }
 
     @Test
+    fun `an unavailable legacy preset does not use the generic guide importer`() {
+        val settings = read("src/main/java/tv/own/owntv/features/settings/EpgSourcesViewModel.kt")
+        val resync = settings.substringAfter("fun resync(source: EpgSource)").substringBefore("fun update(")
+        val unavailable = resync.substringAfter("LegacyResync.UNAVAILABLE ->").substringBefore("LegacyResync.NOT_PRESET")
+        assertTrue(unavailable.contains("_legacyResyncFailure.value = profile to source.id"))
+        assertTrue(unavailable.contains("return@launch"))
+        assertTrue(resync.substringAfter("LegacyResync.NOT_PRESET").contains("epgSyncScheduler.enqueueSync"))
+    }
+
+    @Test
     fun `add-on artwork uses the bounded add-on loader only`() {
         val stage = read("src/main/java/tv/own/owntv/features/epg/GuideStage.kt")
         assertTrue(stage.contains("addonArtwork = channel.isAddonGuideRow()"))

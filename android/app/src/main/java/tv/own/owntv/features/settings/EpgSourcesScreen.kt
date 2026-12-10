@@ -31,6 +31,7 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
     val vm: EpgSourcesViewModel = koinViewModel()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val presetRefreshFailure by vm.presetRefreshFailure.collectAsStateWithLifecycle()
+    val legacyResyncFailure by vm.legacyResyncFailure.collectAsStateWithLifecycle()
     val autoRefreshMap by vm.autoRefresh.collectAsStateWithLifecycle()
     val useLogosIds by vm.useLogos.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingIds.collectAsStateWithLifecycle()
@@ -156,6 +157,9 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
                     onEdit = { contextId = source.id; contextIndex = index; editing = source },
                     onDelete = { contextId = source.id; contextIndex = index; confirmDelete = source },
                 )
+                if (legacyResyncFailure == (adultProfile to source.id)) {
+                    StageSettingsNote(stringResource(R.string.ost_preset_guide_resync_unavailable), null)
+                }
             }
         }
         if (presets.isNotEmpty()) StageSettingsNote(stringResource(R.string.ost_preset_guide_heading), null)

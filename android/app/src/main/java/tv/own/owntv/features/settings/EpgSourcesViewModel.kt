@@ -114,9 +114,23 @@ class EpgSourcesViewModel internal constructor(
         }
     }
 
+    private var legacyResyncRequest = 0L
+    private val _legacyResyncFailure = MutableStateFlow<Pair<Long, Long>?>(null)
+    internal val legacyResyncFailure = _legacyResyncFailure.asStateFlow()
+
     fun resync(source: EpgSource) {
+        val request = ++legacyResyncRequest
+        _legacyResyncFailure.value = null
         viewModelScope.launch {
-            if (addonGuides.resyncLegacy(source.id, source.url)) return@launch
+            val profile = settings.activeProfileIdNow()
+            when (addonGuides.resyncLegacy(source.id, source.url)) {
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.QUEUED -> return@launch
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.UNAVAILABLE -> {
+                    if (request == legacyResyncRequest) _legacyResyncFailure.value = profile to source.id
+                    return@launch
+                }
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.NOT_PRESET -> Unit
+            }
             if (store.getAll().none { it.id == source.id && it.url == source.url }) return@launch
             val base = epgDao.countForSources(listOf(source.id))
             epgSyncScheduler.enqueueSync(source.id, "manual_resync", base)
