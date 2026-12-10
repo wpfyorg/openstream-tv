@@ -303,6 +303,7 @@ fun PlayerHud(
         nextCardDue && !autoNextDismissed
 
     var controlsVisible by remember { mutableStateOf(true) }
+    val handoffPolicy = if (chromeSuppressed) PlayerHudHandoffPolicy.SUPPRESSED else PlayerHudHandoffPolicy.NORMAL
     var showInfo by remember { mutableStateOf(false) } // stream technical-info overlay
     // Used only by "Report this stream", which writes the current readout into the playback log.
     val reportContext = androidx.compose.ui.platform.LocalContext.current
@@ -449,20 +450,23 @@ fun PlayerHud(
     // Only for the "report this stream" button, whose readout is now gathered off the main thread.
     val hudScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    LaunchedEffect(forceShow, chromeSuppressed) {
-        if (forceShow && !chromeSuppressed) controlsVisible = true
+    LaunchedEffect(forceShow, handoffPolicy) {
+        controlsVisible = handoffPolicy.forceShow(controlsVisible, forceShow)
     }
-    LaunchedEffect(controlsVisible, player, chromeSuppressed) {
-        if (controlsVisible && !chromeSuppressed) player.refreshStreamChips()
+    LaunchedEffect(controlsVisible, player, handoffPolicy) {
+        if (handoffPolicy.showsControls(controlsVisible)) player.refreshStreamChips()
     }
     DisposableEffect(showInfo, player) {
         if (showInfo) player.refreshStreamChips()
         player.setBitrateTrackingEnabled(showInfo)
         onDispose { player.setBitrateTrackingEnabled(false) }
     }
-    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, chromeSuppressed) {
+    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, handoffPolicy) {
         // Don't auto-hide under an overlay or handoff — preserve the user's visibility state.
-        if (controlsVisible && !forceShow && !inert && !chromeSuppressed) { delay(4500); controlsVisible = false }
+        if (handoffPolicy.canAutoHide(controlsVisible, forceShow, inert)) {
+            delay(4500)
+            controlsVisible = false
+        }
     }
     LaunchedEffect(chromeSuppressed) {
         if (chromeSuppressed) {
@@ -551,15 +555,11 @@ fun PlayerHud(
             // A dedicated TV channel key belongs to the channel player for the whole session. Handle it
             // before configurable browse shortcuts so an OSD button, an engine handoff, or a paging binding
             // cannot temporarily claim it. KeyUp is swallowed too, keeping the complete press inside the HUD.
-            if (canZap && (e.key == Key.ChannelUp || e.key == Key.ChannelDown)) {
-                if (e.type == KeyEventType.KeyDown) {
-                    zap(zapDirection(up = e.key == Key.ChannelUp, remoteOptions))
-                }
-                return@onPreviewKeyEvent true
+            when (handoffPolicy.routePreviewKey(e.key, e.type == KeyEventType.KeyDown, canZap, remoteOptions, zap)) {
+                PlayerHudHandoffPolicy.PreviewKeyRoute.CONSUMED -> return@onPreviewKeyEvent true
+                PlayerHudHandoffPolicy.PreviewKeyRoute.PASS_THROUGH -> return@onPreviewKeyEvent false
+                PlayerHudHandoffPolicy.PreviewKeyRoute.CONTINUE -> Unit
             }
-            // Keep dedicated CH ownership through handoff, but do not let other keys reveal or
-            // activate chrome that is intentionally absent. Back remains owned by BackHandler.
-            if (chromeSuppressed) return@onPreviewKeyEvent false
             // Configured player shortcuts run inside this original, stable preview handler. Direct
             // tune above has first priority, so number keys keep changing live channels fullscreen.
             if (remoteShortcuts.enabled && !inert && dialog == HudDialog.NONE && !digitsActive) {
@@ -670,7 +670,7 @@ fun PlayerHud(
             }
         },
     ) {
-        if (chromeSuppressed) {
+        if (!handoffPolicy.showsChrome) {
             // A stable, non-semantic focus target prevents focus from escaping to UI underneath while
             // all interactive HUD descendants are removed. CH+/CH- are still handled by the root above.
             Box(
@@ -967,7 +967,7 @@ fun PlayerHud(
         }
     }
 
-    if (chromeSuppressed) return
+    if (!handoffPolicy.showsChrome) return
     when (dialog) {
         // Track lists are SNAPSHOT once when the dialog opens (re-polled only while still empty —
         // heavy HDR/DTS streams report their tracks late). Reading player.xxxTracks() directly in

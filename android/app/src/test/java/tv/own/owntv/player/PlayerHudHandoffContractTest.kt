@@ -1,50 +1,59 @@
 package tv.own.owntv.player
 
-import java.io.File
+import androidx.compose.ui.input.key.Key
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.core.settings.PlayerRemoteOptions
+import tv.own.owntv.player.PlayerHudHandoffPolicy.PreviewKeyRoute
 
-/** Offline source-contract regressions for keeping the fullscreen HUD alive during add-on handoff. */
+/** Deterministic JVM tests of the visibility and input policy used by the mounted HUD. */
 class PlayerHudHandoffContractTest {
-    private val moduleDir: File = listOf(File(""), File("app"), File("android/app"))
-        .map { it.absoluteFile }
-        .firstOrNull { File(it, "src/main/AndroidManifest.xml").isFile }
-        ?: error("cannot locate the :app module from ${File("").absolutePath}")
-
-    private fun read(relative: String): String = File(moduleDir, relative).readText()
+    private val normal = PlayerHudHandoffPolicy.NORMAL
+    private val handoff = PlayerHudHandoffPolicy.SUPPRESSED
 
     @Test
-    fun `handoff suppresses chrome without resetting controls visibility state`() {
-        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
-        val hud = read("src/main/java/tv/own/owntv/player/PlayerHud.kt")
+    fun `handoff hides chrome and restoring it keeps the previous controls choice`() {
+        for (initiallyVisible in listOf(false, true)) {
+            assertEquals(initiallyVisible, normal.showsControls(initiallyVisible))
 
-        assertTrue(shell.contains("if (isFull && !inPip) {"))
-        assertTrue(shell.contains("chromeSuppressed = addonHandoff != null"))
-        assertTrue(shell.contains("if (addonHandoff == null && showChannelList && isLiveChannel)"))
-        val shellFullscreen = shell.substringAfter("if (isFull && !inPip) {").substringBefore("} else if (!inPip && addonHandoff == null)")
-        assertTrue(shellFullscreen.contains("PlayerHud("))
-        assertTrue(hud.contains("return@Box\n        }\n        if (!controlsVisible && !showNextCard)"))
-        assertTrue(hud.contains("if (chromeSuppressed) return\n    when (dialog)"))
-        assertTrue(hud.contains("if (forceShow && !chromeSuppressed) controlsVisible = true"))
-        assertTrue(hud.contains("if (onTuneToNumber != null && !inert && !chromeSuppressed && dialog == HudDialog.NONE)"))
-        assertTrue(hud.contains("BackHandler(enabled = controlsVisible && !forceShow && !chromeSuppressed)"))
-        assertTrue(hud.contains("if (controlsVisible && !forceShow && !inert && !chromeSuppressed)"))
-        assertTrue(hud.contains("if (dialog != HudDialog.NONE || inert || chromeSuppressed) return@LaunchedEffect"))
-        assertTrue(hud.contains("Modifier.fillMaxSize().focusRequester(handoffFocus)"))
-        assertTrue(hud.contains(".clearAndSetSemantics { hideFromAccessibility() }"))
+            assertFalse(handoff.showsChrome)
+            assertFalse(handoff.showsControls(initiallyVisible))
+            val afterTransientError = handoff.forceShow(initiallyVisible, forced = true)
+            assertFalse(handoff.canAutoHide(afterTransientError, forced = false, inert = false))
+
+            assertTrue(normal.showsChrome)
+            assertEquals(initiallyVisible, normal.showsControls(afterTransientError))
+        }
+        assertTrue(normal.forceShow(visible = false, forced = true))
+        assertTrue(normal.canAutoHide(visible = true, forced = false, inert = false))
+        assertFalse(normal.canAutoHide(visible = true, forced = false, inert = true))
     }
 
     @Test
-    fun `dedicated channel keys remain owned by the mounted hud through handoff`() {
-        val hud = read("src/main/java/tv/own/owntv/player/PlayerHud.kt")
-        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
-        val channelRouting = hud.substringAfter("if (canZap && (e.key == Key.ChannelUp || e.key == Key.ChannelDown))")
-            .substringBefore("if (chromeSuppressed)")
+    fun `channel presses dispatch during handoff and releases are consumed without dispatch`() {
+        for ((swapped, expected) in listOf(false to listOf(1, -1), true to listOf(-1, 1))) {
+            val options = PlayerRemoteOptions(swapChannelKeys = swapped)
+            val calls = mutableListOf<Int>()
+            val zap: (Int) -> Unit = { calls += it }
+            for (key in listOf(Key.ChannelUp, Key.ChannelDown)) {
+                assertEquals(PreviewKeyRoute.CONSUMED, handoff.routePreviewKey(key, true, true, options, zap))
+                assertEquals(PreviewKeyRoute.CONSUMED, handoff.routePreviewKey(key, false, true, options, zap))
+            }
+            assertEquals(expected, calls)
+        }
+    }
 
-        assertTrue(channelRouting.contains("zap(zapDirection(up = e.key == Key.ChannelUp, remoteOptions))"))
-        assertTrue(channelRouting.contains("return@onPreviewKeyEvent true"))
-        assertTrue(shell.contains("onChannelUp = zap?.let { z -> { z(-1) } }"))
-        assertTrue(shell.contains("onChannelDown = zap?.let { z -> { z(1) } }"))
-        assertTrue(shell.contains("chromeSuppressed = addonHandoff != null"))
+    @Test
+    fun `during handoff back and other keys pass through without a zap or HUD action`() {
+        val normalOptions = PlayerRemoteOptions()
+        val unexpectedZap: (Int) -> Unit = { error("unexpected channel callback") }
+        for (pressed in listOf(false, true)) {
+            for ((key, canZap) in listOf(Key.Back to true, Key.DirectionCenter to true, Key.ChannelUp to false)) {
+                assertEquals(PreviewKeyRoute.PASS_THROUGH, handoff.routePreviewKey(key, pressed, canZap, normalOptions, unexpectedZap))
+                assertEquals(PreviewKeyRoute.CONTINUE, normal.routePreviewKey(key, pressed, canZap, normalOptions, unexpectedZap))
+            }
+        }
     }
 }
