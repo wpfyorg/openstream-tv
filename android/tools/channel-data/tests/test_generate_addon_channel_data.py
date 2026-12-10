@@ -46,7 +46,7 @@ class GeneratorTest(unittest.TestCase):
             FEEDS_HEADER + "\n" + "\n".join(",".join(row) for row in feed_rows) + "\n",
             encoding="utf-8",
         )
-        return generator.generate(
+        result = generator.generate(
             channels_csv=self.channels,
             feeds_csv=self.feeds,
             revision=REVISION,
@@ -57,6 +57,18 @@ class GeneratorTest(unittest.TestCase):
             expected_channels_sha256=self.sha(self.channels),
             expected_feeds_sha256=self.sha(self.feeds),
         )
+        # Android rejects the whole pack when any binding names an undeclared preset.
+        preset_ids = {preset["id"] for preset in result.pack["presets"]}
+        for entry in result.pack["channels"]:
+            self.assertLessEqual(entry.get("guide", {}).keys(), preset_ids)
+        return result
+
+    @staticmethod
+    def guide_preset():
+        return {
+            "id": "pub-in", "name": "Public guide", "country": "IN",
+            "url": "https://example.org/guide.xml.gz", "website": "https://example.org/",
+        }
 
     @staticmethod
     def sha(path: Path) -> str:
@@ -169,7 +181,7 @@ class GeneratorTest(unittest.TestCase):
     def test_reviewed_alias_is_the_only_cross_edition_override(self):
         base = {
             "reviewedBase": True, "schema": 1, "release": 2, "reviewedOn": "2026-12-01",
-            "registryRevision": "1" * 40, "presets": [],
+            "registryRevision": "1" * 40, "presets": [self.guide_preset()],
             "channels": [{
                 "channel": "Review.in", "feed": "HD", "country": "IN", "languages": ["hin"],
                 "aliases": ["Shared HD"], "guide": {"pub-in": "Exact.3"},
@@ -257,10 +269,7 @@ class GeneratorTest(unittest.TestCase):
             "release": 2,
             "reviewedOn": "2026-12-01",
             "registryRevision": "1" * 40,
-            "presets": [{
-                "id": "pub-in", "name": "Public guide", "country": "IN",
-                "url": "https://example.org/guide.xml.gz", "website": "https://example.org/",
-            }],
+            "presets": [self.guide_preset()],
             "channels": [{
                 "channel": "Reviewed.in", "feed": "HD", "country": "IN", "languages": ["hin"],
                 "aliases": ["Reviewed HD"], "guide": {"pub-in": "Exact.1"},
@@ -287,7 +296,7 @@ class GeneratorTest(unittest.TestCase):
     def test_reviewed_entry_without_a_public_category_stays_unclassified(self):
         base = {
             "reviewedBase": True, "schema": 1, "release": 2, "reviewedOn": "2026-12-01", "registryRevision": "1" * 40,
-            "presets": [],
+            "presets": [self.guide_preset()],
             "channels": [{
                 "channel": "Legacy.in", "feed": "SD", "country": "IN", "languages": ["hin"],
                 "aliases": ["Legacy"], "guide": {"pub-in": "Exact.2"},

@@ -38,7 +38,7 @@ internal fun addonSchedulesFor(
             generations[preset]?.byChannel?.get(id)
                 ?.filter { it.stopMs > windowStartMs && it.startMs <= now + nextWindowMs }?.takeIf { it.isNotEmpty() }
         }
-        val preferred = choices.firstOrNull { it.any { p -> p.startMs <= now } } ?: choices.firstOrNull()
+        val preferred = choices.firstOrNull { it.any { p -> p.startMs <= now && now < p.stopMs } } ?: choices.firstOrNull()
         preferred?.let { row to it.sortedBy { p -> p.startMs } }
     }.toMap()
 }

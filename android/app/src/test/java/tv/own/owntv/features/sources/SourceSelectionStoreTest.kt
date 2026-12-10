@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -17,6 +18,7 @@ class SourceSelectionStoreTest {
 
     private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
     private val activeProfile = MutableStateFlow(7L)
+    private val cacheChanges = MutableSharedFlow<Unit>()
     private var profile: Long? = 7L
     private var cached = true
     private var defaultSource = 5L
@@ -26,6 +28,7 @@ class SourceSelectionStoreTest {
         activeProfileId = activeProfile,
         adultProfileId = { profile },
         addonCached = cacheProbe,
+        addonCacheChanges = cacheChanges,
         setDefaultSource = { defaultSource = it },
         switchProvider = { switchedTo = it },
         providerSourceId = { 91L },
@@ -128,6 +131,18 @@ class SourceSelectionStoreTest {
         store.select(SourceSelectionRef.Addon)
         assertFalse(store.addonSelected.value)
         assertFalse(store.addonAvailable.value)
+    }
+
+    @Test
+    fun `a cache availability change drops the withdrawn add-on selection`() = runBlocking {
+        val store = store()
+        store.select(SourceSelectionRef.Addon)
+        assertTrue(store.addonSelected.value)
+        cached = false
+        cacheChanges.emit(Unit)
+        assertFalse(store.addonAvailable.value)
+        assertFalse(store.addonSelected.value)
+        assertEquals(5L, defaultSource)
     }
 
     @Test

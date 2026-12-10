@@ -14,13 +14,17 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,6 +60,27 @@ internal class AddonPresetGuides(
     private val _changes = MutableStateFlow(0)
     val changes = _changes.asStateFlow()
     private val started = HashSet<String>()
+    private val knownBindings = HashMap<String, Boolean>()
+
+    init {
+        // Metadata releases can add/remove guide bindings without changing consent. Reconcile only
+        // the affected active-profile timers, and do not reset periodic schedules on every release.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settings.activeProfileId.combine(metadata.data) { profile, data -> profile to data }
+                .collect { (profile, data) ->
+                    if (!canUse(profile)) return@collect
+                    mutex.withLock {
+                        if (!canUse(profile)) return@withLock
+                        loadLocked()
+                        for (record in _subscriptions.value.filter { it.key.profile == profile }) {
+                            val has = hasBindings(record, data)
+                            val previous = knownBindings.put(record.authorization, has)
+                            if (previous != has) configureTimer(record)
+                        }
+                    }
+                }
+        }
+    }
 
     private suspend fun canUse(profile: Long): Boolean = profile >= 0 &&
         settings.activeProfileIdNow() == profile &&
@@ -99,13 +124,15 @@ internal class AddonPresetGuides(
         }
     }
 
-    suspend fun setRefresh(record: AddonGuideSubscription, refresh: EpgRefresh) = withContext(Dispatchers.IO) {
+    suspend fun setRefresh(record: AddonGuideSubscription, refresh: EpgRefresh): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (!canUse(record.key.profile)) return@withLock
+            if (!canUse(record.key.profile)) return@withLock false
             loadLocked()
-            val current = current(record.key, record.authorization) ?: return@withLock
+            val current = current(record.key, record.authorization) ?: return@withLock false
             val updated = current.copy(refresh = refresh)
-            if (putLocked(updated)) configureTimer(updated)
+            if (!putLocked(updated)) return@withLock false
+            configureTimer(updated)
+            true
         }
     }
 
@@ -186,8 +213,11 @@ internal class AddonPresetGuides(
             if (!canUse(profile)) return@withLock
             loadLocked()
             for (record in _subscriptions.value.filter { it.key.profile == profile }) {
+                // Reinstall a timer on profile re-entry if bindings became available while this
+                // authorization was inactive; do not reset an unchanged periodic schedule.
+                val has = hasBindings(record, data)
+                if (knownBindings.put(record.authorization, has) != has) configureTimer(record)
                 if (!started.add(record.authorization)) continue
-                configureTimer(record)
                 if (record.refresh.mode == EpgAutoRefresh.STARTUP || due(record, data, System.currentTimeMillis())) enqueue(record)
             }
         }
@@ -204,17 +234,23 @@ internal class AddonPresetGuides(
             }
         }
 
-    /** A resync of a v1 entry must not race startup and route back through the Room filter. */
-    suspend fun resyncLegacy(sourceId: Long, url: String): Boolean = withContext(Dispatchers.IO) {
+    /** A recognized legacy preset may not fall back to the generic Room import. */
+    enum class LegacyResync { NOT_PRESET, QUEUED, UNAVAILABLE }
+
+    suspend fun resyncLegacy(sourceId: Long, url: String): LegacyResync = withContext(Dispatchers.IO) {
         val profile = settings.activeProfileIdNow()
-        if (!canUse(profile)) return@withContext false
         val key = store.legacyLinks().entries.firstOrNull { it.key.profile == profile && it.value == sourceId }?.key
-            ?: return@withContext false
+            ?: return@withContext LegacyResync.NOT_PRESET
+        if (!canUse(profile)) return@withContext LegacyResync.UNAVAILABLE
         val data = metadata.load()
-        if (data.presets.none { it.id == key.preset && it.url.toString() == url }) return@withContext false
+        val preset = data.presets.firstOrNull { it.id == key.preset } ?: return@withContext LegacyResync.UNAVAILABLE
+        if (preset.url.toString() != url) return@withContext LegacyResync.NOT_PRESET
         migrateLegacy(data, profile)
-        _subscriptions.value.firstOrNull { it.key == key && it.url == url }?.let { resync(it) }
-        true
+        mutex.withLock {
+            if (!canUse(profile)) return@withLock LegacyResync.UNAVAILABLE
+            val record = _subscriptions.value.firstOrNull { it.key == key && it.url == url }
+            if (record != null && enqueue(record)) LegacyResync.QUEUED else LegacyResync.UNAVAILABLE
+        }
     }
 
     suspend fun summary(record: AddonGuideSubscription): Pair<Int, Int>? {
@@ -248,13 +284,14 @@ internal class AddonPresetGuides(
             it.id == record.key.preset && it.url.toString() == record.url
         }
 
-    private fun enqueue(record: AddonGuideSubscription) {
-        if (!hasBindings(record, metadata.data.value)) return
+    private fun enqueue(record: AddonGuideSubscription): Boolean {
+        if (!hasBindings(record, metadata.data.value)) return false
         val job = OneTimeWorkRequestBuilder<AddonPresetGuideWorker>()
             .setInputData(record.workInput(timer = false))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         work.enqueueUniqueWork(syncName(record.key), ExistingWorkPolicy.KEEP, job)
+        return true
     }
 
     private fun configureTimer(record: AddonGuideSubscription) {
@@ -302,7 +339,10 @@ internal class AddonPresetGuides(
         if (timer) {
             mutex.withLock {
                 val live = current(key, auth)
-                if (live != null && canUse(key.profile) && due(live, data, System.currentTimeMillis())) enqueue(live)
+                // WorkManager already paces this worker at the saved interval. Always queue one
+                // refresh per tick: publication time includes arbitrary queue delay, so comparing
+                // it to the tick can incorrectly skip an otherwise on-time interval.
+                if (live != null && canUse(key.profile)) enqueue(live)
             }
             return@withContext androidx.work.ListenableWorker.Result.success()
         }

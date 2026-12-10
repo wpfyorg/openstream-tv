@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -33,11 +34,26 @@ internal fun addonPlaylistBindings(entries: List<AddonEntry>): Map<String, Strin
     .filter { entry -> entry.manifest.catalogs.any { AddonBrowseSection.TV.accepts(it.type) } }
     .associate { entry ->
         val fingerprint = playlistDigest().apply {
-            update(entry.url.toByteArray(Charsets.UTF_8))
-            update(0)
-            update(entry.addedAtEpochMillis.toString().toByteArray(Charsets.UTF_8))
-            update(0)
-            update(entry.manifest.version.toByteArray(Charsets.UTF_8))
+            val frame = ByteBuffer.allocate(Int.SIZE_BYTES)
+            fun size(value: Int) = update(frame.putInt(0, value).array())
+            fun field(value: String) {
+                val bytes = value.toByteArray(Charsets.UTF_8)
+                size(bytes.size)
+                update(bytes)
+            }
+            fun fields(values: List<String>) {
+                size(values.size)
+                values.forEach(::field)
+            }
+            field(entry.url)
+            field(entry.addedAtEpochMillis.toString())
+            field(entry.manifest.version)
+            size(entry.manifest.resources.size)
+            entry.manifest.resources.forEach { resource ->
+                field(resource.name)
+                fields(resource.types)
+                fields(resource.idPrefixes)
+            }
         }.digest().joinToString("") { byte ->
             val value = byte.toInt() and 0xff
             value.toString(16).padStart(2, '0')
@@ -247,7 +263,7 @@ internal object AddonPlaylistCacheCodec {
     }
 
     private fun String.checked(max: Int, allowEmpty: Boolean = false): String = also {
-        require((allowEmpty || isNotEmpty()) && length <= max && none { it < ' ' })
+        require((allowEmpty || isNotBlank()) && length <= max && none { it < ' ' })
     }
 
     private fun DataInputStream.count(max: Int): Int = readInt().also { require(it in 0..max) }

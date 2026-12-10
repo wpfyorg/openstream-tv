@@ -126,6 +126,30 @@ class EncryptedAddonStoreTest {
         assertEquals(listOf(first), (reread as AddonStoreRead.Loaded).entries)
     }
 
+    @Test fun `explicit recovery never replaces a readable or missing library`() {
+        val file = File(temporaryFolder.newFolder(), "addons_v1.bin")
+        val store = EncryptedAddonStore(file, AesGcmSessionCipher(FixedKeys(key)))
+        assertEquals(AddonStoreWrite.Failed, store.resetUnreadable())
+        assertFalse(file.exists())
+        val installed = listOf(entry())
+        assertEquals(AddonStoreWrite.Written, store.write(installed))
+        val bytes = file.readBytes().toList()
+        assertEquals(AddonStoreWrite.Failed, store.resetUnreadable())
+        assertEquals(bytes, file.readBytes().toList())
+        assertEquals(AddonStoreRead.Loaded(installed), store.read())
+    }
+
+    @Test fun `explicit recovery replaces an unreadable library with a writable encrypted empty one`() {
+        val file = File(temporaryFolder.newFolder(), "addons_v1.bin").apply { writeBytes(byteArrayOf(0, 1)) }
+        val adjacent = File(file.parentFile, "unrelated.bin").apply { writeBytes(byteArrayOf(2, 3)) }
+        val store = EncryptedAddonStore(file, AesGcmSessionCipher(FixedKeys(key)))
+        assertEquals(AddonStoreRead.Unreadable, store.read())
+        assertEquals(AddonStoreWrite.Written, store.resetUnreadable())
+        assertEquals(AddonStoreRead.Loaded(emptyList()), store.read())
+        assertEquals(listOf<Byte>(2, 3), adjacent.readBytes().toList())
+        assertEquals(AddonStoreWrite.Written, store.write(listOf(entry())))
+    }
+
     @Test fun `a failing cipher never reports a successful write`() {
         val store = EncryptedAddonStore(
             File(temporaryFolder.newFolder(), "addons_v1.bin"),

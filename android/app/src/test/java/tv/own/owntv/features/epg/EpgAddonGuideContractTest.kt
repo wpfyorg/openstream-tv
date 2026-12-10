@@ -64,6 +64,39 @@ class EpgAddonGuideContractTest {
     }
 
     @Test
+    fun `optional plan refresh and profile scope changes cannot block or leak guide rows`() {
+        val epg = read("src/main/java/tv/own/owntv/features/epg/EpgViewModel.kt")
+        val runLoad = epg.substringAfter("private suspend fun runLoad()").substringBefore("private suspend fun runAddonLoad")
+        assertTrue(runLoad.contains("jioPlans.store.snapshot(account, pid, source.id, nowMs)"))
+        assertTrue(runLoad.contains("jioPlans.store.evidence(account, nowMs) == null"))
+        assertTrue(runLoad.contains("jioPlanRefresh?.isActive != true"))
+        assertTrue(runLoad.contains("jioPlanRefresh = viewModelScope.launch { jioPlans.refresh(active.session) }"))
+        assertFalse(runLoad.contains("jioPlans.refresh(active.session)\n"))
+        assertTrue(epg.contains("if (scopeKnown && scope != scopedGuideSources)"))
+        assertTrue(epg.contains("if (currentProfileId() != pid || sourceSelection.addonSelected.value) return"))
+        assertTrue(epg.contains("addonGuide.replace(null)\n                    clearRows()"))
+    }
+
+    @Test
+    fun `hidden provider review does not retain overlay focus and add-on search survives remount`() {
+        val screen = read("src/main/java/tv/own/owntv/features/epg/EpgScreen.kt")
+        assertTrue(screen.contains("val visibleReview = !state.addonScope && review.isNotEmpty()"))
+        assertTrue(screen.contains("dayOpen || visibleReview"))
+        assertTrue(screen.contains("val enteringAddons = state.addonScope && !previousAddonScope"))
+        assertTrue(screen.contains("if (enteringAddons) vm.setQuery(String())"))
+    }
+
+    @Test
+    fun `an unavailable legacy preset does not use the generic guide importer`() {
+        val settings = read("src/main/java/tv/own/owntv/features/settings/EpgSourcesViewModel.kt")
+        val resync = settings.substringAfter("fun resync(source: EpgSource)").substringBefore("fun update(")
+        val unavailable = resync.substringAfter("LegacyResync.UNAVAILABLE ->").substringBefore("LegacyResync.NOT_PRESET")
+        assertTrue(unavailable.contains("_legacyResyncFailure.value = profile to source.id"))
+        assertTrue(unavailable.contains("return@launch"))
+        assertTrue(resync.substringAfter("LegacyResync.NOT_PRESET").contains("epgSyncScheduler.enqueueSync"))
+    }
+
+    @Test
     fun `add-on artwork uses the bounded add-on loader only`() {
         val stage = read("src/main/java/tv/own/owntv/features/epg/GuideStage.kt")
         assertTrue(stage.contains("addonArtwork = channel.isAddonGuideRow()"))

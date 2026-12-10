@@ -61,6 +61,7 @@ import tv.own.owntv.features.settings.SettingValue
 import tv.own.owntv.features.settings.StageFieldRow
 import tv.own.owntv.features.settings.StageFullPage
 import tv.own.owntv.features.settings.StageSettingRow
+import tv.own.owntv.features.settings.ConfirmDialog
 import tv.own.owntv.features.settings.StageSettingsNote
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
@@ -255,10 +256,12 @@ private fun AddonsLibraryPage(
     var draft by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var submitted by remember { mutableStateOf(false) }
+    var submittedUrl by remember { mutableStateOf<String?>(null) }
     var removedLocally by remember { mutableStateOf(false) }
     var removingId by remember { mutableStateOf<String?>(null) }
     var focusReset by remember { mutableIntStateOf(0) }
     var confirmRemove by remember { mutableStateOf<AddonEntry?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
     val rowsFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { rowsFocus.requestFocus() } }
 
@@ -280,10 +283,11 @@ private fun AddonsLibraryPage(
 
     LaunchedEffect(submitted, state.busy, state.failure) {
         if (!submitted || state.busy) return@LaunchedEffect
-        if (state.failure == null) {
+        if (state.failure == null && submittedUrl != null && draft == submittedUrl) {
             draft = ""
             editing = null
         }
+        submittedUrl = null
         kotlinx.coroutines.delay(60)
         runCatching { rowsFocus.requestFocus() }
         submitted = false
@@ -340,12 +344,13 @@ private fun AddonsLibraryPage(
                 onClick = {
                     if (draft.isNotBlank() && !state.busy) {
                         submitted = true
+                        submittedUrl = draft
                         vm.install(draft, editing)
                     }
                 },
                 icon = OwnTVIcon.ADD,
                 boxed = true,
-                enabled = draft.isNotBlank() && !state.busy,
+                enabled = draft.isNotBlank() && !state.busy && !state.libraryUnreadable,
             )
             if (editing == null && draft.isBlank() && state.addons.any { entry -> entry.manifest.catalogs.any { AddonBrowseSection.TV.accepts(it.type) } }) {
                 StageTool(
@@ -381,6 +386,15 @@ private fun AddonsLibraryPage(
         }
         if (state.loading) {
             Box(Modifier.fillMaxWidth().padding(vertical = 24.mpx), contentAlignment = Alignment.Center) { OwnTVSpinner() }
+        } else if (state.libraryUnreadable) {
+            StageSettingsNote(stringResource(R.string.ost_addons_library_unreadable), null)
+            FlowRow(Modifier.padding(horizontal = 22.mpx), horizontalArrangement = Arrangement.spacedBy(12.mpx)) {
+                StageTool(stringResource(R.string.common_retry), onClick = vm::reloadLibrary, icon = OwnTVIcon.REFRESH, enabled = !state.busy)
+                StageTool(
+                    stringResource(R.string.ost_addons_library_reset), onClick = { confirmReset = true },
+                    icon = OwnTVIcon.WARNING, danger = true, enabled = !state.busy,
+                )
+            }
         } else if (state.addons.isEmpty()) {
             StageSettingsNote(
                 stringResource(R.string.ost_addons_library_empty_title),
@@ -402,6 +416,7 @@ private fun AddonsLibraryPage(
                         desc = addonSubtitle(entry),
                         value = null,
                         onClick = { onBrowse(entry.manifest.id) },
+                        enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
                         help = SettingHelp(
                             title = entry.manifest.name,
@@ -438,6 +453,16 @@ private fun AddonsLibraryPage(
                 }
             }
         }
+    }
+
+    if (confirmReset && state.libraryUnreadable) {
+        ConfirmDialog(
+            title = stringResource(R.string.ost_addons_library_reset_title),
+            message = stringResource(R.string.ost_addons_library_reset_message),
+            onConfirm = { confirmReset = false; vm.resetUnreadableLibrary(); focusReset++ },
+            onDismiss = { confirmReset = false; focusReset++ },
+            confirmLabel = R.string.ost_addons_library_reset,
+        )
     }
 
     confirmRemove?.let { entry ->
@@ -591,6 +616,9 @@ private fun AddonsCombinedPage(
             if (state.combinedLoading) OwnTVSpinner(Modifier.size(28.mpx))
         },
     ) {
+        if (state.combinedRetainedPrevious) {
+            StageSettingsNote(stringResource(R.string.ost_addons_playlist_retained), null)
+        }
         state.combinedProgress?.let { progress ->
             Text(
                 stringResource(R.string.ost_addons_process_progress, progress.cataloguesVisited, progress.cataloguesTotal),
@@ -837,7 +865,7 @@ private fun AddonsCatalogsPage(
                     },
                     value = if (unsupported == null) SettingValue.Opens(null) else null,
                     onClick = { if (unsupported == null) vm.openCatalog(addonId, catalog) },
-                    enabled = unsupported == null,
+                    enabled = unsupported == null && !state.busy,
                 )
             }
         }

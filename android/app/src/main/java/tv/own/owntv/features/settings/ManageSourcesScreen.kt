@@ -122,6 +122,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, onOpe
     // edit/re-sync/delete closes, focus lands back inside the list — on the same row if it survived,
     // else the nearest neighbour that slid into its slot, else the first row, else "Add Source".
     var contextId by remember { mutableStateOf<Long?>(null) }
+    var contextRef by remember { mutableStateOf<tv.own.owntv.features.sources.SourceSelectionRef?>(null) }
     var contextIndex by remember { mutableStateOf(-1) }
     val contextFocus = remember { FocusRequester() }
     val firstRowFocus = remember { FocusRequester() }
@@ -405,13 +406,13 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, onOpe
                             item = item,
                             rowFocus = rowFocus,
                             actionsFocus = actionsFocus,
-                            keepPanel = contextIndex == index && phase != null,
+                            keepPanel = contextRef == item.ref && phase != null,
                             activeLabel = activeLabel,
                             makeActiveLabel = makeActiveLabel,
                             activation = phase,
                             onOpenLiveTv = onOpenLiveTv,
-                            onFocused = { contextId = null; contextIndex = index },
-                            onMakeActive = { contextId = null; contextIndex = index; vm.selectSource(item.ref) },
+                            onFocused = { contextId = null; contextRef = item.ref; contextIndex = index },
+                            onMakeActive = { contextId = null; contextRef = item.ref; contextIndex = index; vm.selectSource(item.ref) },
                             onManageProvider = if (item.kind == SourceInventoryKind.PROVIDER) {
                                 { showProviders = true }
                             } else null,

@@ -409,6 +409,46 @@ class AddonsViewModelTest {
         assertEquals(listOf("synth:tv:one", "synth:tv:three"), vm.state.value.catalogItems.map { it.id })
     }
 
+    @Test fun `raw page progress survives filtered and duplicate visible rows`() {
+        fun item(id: String, type: String) = AddonMetaPreview(id, type, id, null, null, null, null, emptyList())
+        val source = FakeSource().apply {
+            preserveCatalogTypes = true
+            pageForSkip = { skip ->
+                when (skip) {
+                    null -> listOf(item("raw:tv:a", "tv"), item("raw:movie:x", "movie"))
+                    2 -> listOf(item("raw:tv:a", "tv"), item("raw:movie:y", "movie"))
+                    4 -> listOf(item("raw:tv:b", "tv"))
+                    else -> emptyList()
+                }
+            }
+        }
+        val vm = viewModel(source, filter = AddonBrowseSection.TV)
+        vm.openAddon(source.manifest.id)
+        vm.openCatalog(source.manifest.catalogs.first { it.type == "tv" })
+        assertEquals(listOf("raw:tv:a"), vm.state.value.catalogItems.map { it.id })
+        assertTrue(vm.loadMore())
+        assertEquals(4, vm.state.value.catalogNextSkip)
+        assertTrue(vm.loadMore())
+        assertEquals(listOf("raw:tv:a", "raw:tv:b"), vm.state.value.catalogItems.map { it.id })
+        assertEquals(listOf(null, 2, 4), source.catalogSkips)
+    }
+
+    @Test fun `catalogue navigation is blocked during manifest refresh`() {
+        val source = FakeSource()
+        val vm = viewModel(source)
+        val addonId = source.manifest.id
+        vm.openAddon(addonId)
+        val gate = CompletableDeferred<Unit>()
+        source.manifestGate = gate
+        vm.refresh(addonId)
+        vm.openCatalog(source.manifest.catalogs.first { it.type == "tv" })
+        assertEquals(AddonRoute.Catalogs(addonId), vm.state.value.route)
+        gate.complete(Unit)
+        source.manifestGate = null
+        vm.openCatalog(source.manifest.catalogs.first { it.type == "tv" })
+        assertTrue(vm.state.value.route is AddonRoute.Items)
+    }
+
     @Test fun `back walks detail to items to catalogs to library`() {
         val source = FakeSource()
         val vm = viewModel(source)

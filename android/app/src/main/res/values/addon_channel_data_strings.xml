@@ -28,4 +28,6 @@
     <string name="ost_guide_addon_scope">Add-on channels</string>
     <string name="ost_guide_addon_unavailable_title">Add-on channels unavailable</string>
     <string name="ost_guide_addon_unavailable_body">The cached add-on channel list is no longer available. Choose another source, or process channels in Add-ons.</string>
+    <string name="ost_preset_guide_refresh_save_failed">Could not save the refresh setting. Open the guide options and try again.</string>
+    <string name="ost_preset_guide_resync_unavailable">Could not re-sync this add-on guide. Try again or add it from the guide presets.</string>
 </resources>

@@ -76,6 +76,36 @@ class AddonPlaylistCacheTest {
         assertFalse(snapshot.appliesTo(listOf(entry.copy(manifest = entry.manifest.copy(version = "2.1.0")))))
     }
 
+    @Test fun `resource type and prefix boundaries keep different stream declarations distinct`() {
+        val typeBound = entry.copy(manifest = entry.manifest.copy(resources = listOf(
+            AddonResource("stream", listOf("tv"), emptyList()),
+        )))
+        val prefixBound = entry.copy(manifest = entry.manifest.copy(resources = listOf(
+            AddonResource("stream", emptyList(), listOf("tv")),
+        )))
+        val bound = snapshot.copy(installBindings = addonPlaylistBindings(listOf(typeBound)))
+        assertTrue(bound.appliesTo(listOf(typeBound)))
+        assertFalse(bound.appliesTo(listOf(prefixBound)))
+        assertFalse(bound.appliesTo(listOf(typeBound.copy(manifest = typeBound.manifest.copy(resources = emptyList())))))
+    }
+
+    @Test fun `only complete empty refreshes can persist an authoritative withdrawal`() {
+        val cache = AddonPlaylistCache(temporary.newFolder(), cipher)
+        val completeEmpty = AddonCombinedCollection(emptyList(), status.copy(contributingInstalls = 0))
+        val partialEmpty = AddonCombinedCollection(emptyList(), completeEmpty.status.copy(complete = 0, failed = 1))
+        assertTrue(partialEmpty.shouldRetainPrevious(snapshot.collection))
+        assertTrue(partialEmpty.shouldRetainPrevious(null))
+        assertFalse(completeEmpty.shouldRetainPrevious(snapshot.collection))
+        assertTrue(cache.write(snapshot))
+        val withdrawn = snapshot.copy(updatedAtMs = 1235, collection = completeEmpty)
+        assertTrue(cache.write(withdrawn))
+        val read = checkNotNull(cache.read(7))
+        assertEquals(withdrawn.updatedAtMs, read.updatedAtMs)
+        assertEquals(withdrawn.installBindings, read.installBindings)
+        assertTrue(read.collection.groups.isEmpty())
+        assertEquals(completeEmpty.status, read.collection.status)
+    }
+
     @Test fun `selected projection rejects stale bindings after removing or editing one of multiple installs`() {
         val other = entry.copy(
             url = "https://addon.example/u/other/manifest.json",

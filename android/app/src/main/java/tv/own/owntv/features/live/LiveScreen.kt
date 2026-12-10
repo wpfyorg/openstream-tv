@@ -181,6 +181,7 @@ fun LiveScreen(
     val railFocus = remember { FocusRequester() }
     val selectedKey by vm.selectedKey.collectAsStateWithLifecycle()
     val count by vm.count.collectAsStateWithLifecycle()
+    val jioView by vm.jioView.collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val showChannelNumbers by vm.showChannelNumbers.collectAsStateWithLifecycle()
     val externalPlayerOn by vm.externalPlayerOn.collectAsStateWithLifecycle()
@@ -766,7 +767,10 @@ fun LiveScreen(
         ) {
             LiveHeader(
                 category = headerLabel,
-                count = if (addonPlaylistSelected) channels.itemCount else count.takeUnless { selectedItem?.sealed == true || filtersActive },
+                count = if (addonPlaylistSelected) channels.itemCount else count.takeUnless {
+                    selectedItem?.sealed == true || filtersActive ||
+                        jioView?.view == tv.own.owntv.providers.jiotv.JioTvChannelView.AVAILABLE
+                },
                 showChevron = !separate && lockedKey == null,
                 modifier = Modifier.padding(start = fx(84), top = 52.mpx).width(listX - fx(84) + listWidth),
             )
@@ -1079,7 +1083,6 @@ fun LiveScreen(
         }
     }
 
-    val jioView by vm.jioView.collectAsStateWithLifecycle()
     LiveBrowseMenu(
         availabilityLabel = jioView?.let { stringResource(if (it.view == tv.own.owntv.providers.jiotv.JioTvChannelView.ALL) R.string.ost_jio_all_channels else R.string.ost_jio_available_channels) },
         onAvailability = vm::toggleJioView,

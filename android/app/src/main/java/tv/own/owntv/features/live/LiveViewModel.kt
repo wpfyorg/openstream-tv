@@ -118,6 +118,10 @@ import tv.own.owntv.features.addons.withStripLanguages
 import tv.own.owntv.features.sources.SourceSelectionRef
 import tv.own.owntv.features.sources.SourceSelectionStore
 
+/** Search actions bind to the exact current projected row, never an equal stale row/name/id. */
+internal fun isCurrentAddonSearchResult(rows: List<ChannelEntity>, channel: ChannelEntity): Boolean =
+    rows.any { it === channel }
+
 class LiveViewModel internal constructor(
     private val appContext: Context,
     private val channelDao: ChannelDao,
@@ -434,12 +438,25 @@ class LiveViewModel internal constructor(
         viewModelScope.launch {
             if (addonPlaylists.activeAdultProfileId() != profile) return@launch
             loadAddonFilters(profile)
-            addonFilterStore.edit()
-                .putStringSet("$profile:groups", filters.groups)
-                .putStringSet("$profile:countries", filters.countries)
-                .putStringSet("$profile:languages", filters.languages)
-                .apply()
-            _addonFilters.value = filters
+            saveAddonFilters(profile, filters)
+        }
+    }
+
+    /** Called only after the suspending profile check; read-modify-write then cannot lose sibling facets. */
+    private fun saveAddonFilters(profile: Long, filters: AddonLiveFilters) {
+        addonFilterStore.edit()
+            .putStringSet("$profile:groups", filters.groups)
+            .putStringSet("$profile:countries", filters.countries)
+            .putStringSet("$profile:languages", filters.languages)
+            .apply()
+        _addonFilters.value = filters
+    }
+
+    private fun updateAddonFilters(profile: Long, transform: (AddonLiveFilters) -> AddonLiveFilters) {
+        viewModelScope.launch {
+            if (addonPlaylists.activeAdultProfileId() != profile) return@launch
+            loadAddonFilters(profile)
+            saveAddonFilters(profile, transform(_addonFilters.value))
         }
     }
 
@@ -499,6 +516,9 @@ class LiveViewModel internal constructor(
                 null
             }
             if (sourceSelection.addonProfileId.value != profileId) return@launch
+            if (snapshot != null && playlist != null && (addonPlaylists.published.value !== snapshot ||
+                    addonPlaylists.channelData.data.value.release != playlist.dataRelease ||
+                    !addonPlaylists.isCurrent(snapshot))) return@launch
             if (playlist == null) {
                 // The cache was removed, the add-on set changed, or the profile is no longer
                 // eligible between the selection and this load. Drop the selection so the pill and
@@ -508,7 +528,11 @@ class LiveViewModel internal constructor(
             }
             loadAddonFilters(profileId)
             stopPreview()
-            if (addonPlaylist.value == null) regularLiveKey = _selected.value
+            val current = addonPlaylist.value
+            if (current != null && current.snapshot.profileId == profileId &&
+                (current.dataRelease != playlist.dataRelease || current.snapshot.updatedAtMs >= playlist.snapshot.updatedAtMs)
+            ) return@launch
+            if (current == null || current.snapshot.profileId != profileId) regularLiveKey = _selected.value
             _selected.value = LiveKey.All
             _search.value = ""
             publishAddonProjection(playlist)
@@ -517,14 +541,14 @@ class LiveViewModel internal constructor(
 
     internal fun isAddonRow(channel: ChannelEntity): Boolean = channel.sourceId == 0L && channel.id < 0L
 
-    /** Search only the already-published add-on projection, and only while its authorized profile is selected. */
-    internal val addonSearchRows = combine(addonPlaylist, sourceSelection.addonProfileId) { playlist, profile ->
-        playlist?.takeIf { it.snapshot.profileId == profile }?.channels.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** The selected profile's projection identity; a refresh may rebuild equal ChannelEntity values. */
+    internal val addonSearchProjection = combine(addonPlaylist, sourceSelection.addonProfileId) { playlist, profile ->
+        playlist?.takeIf { it.snapshot.profileId == profile }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     internal fun watchAddonSearchResult(channel: ChannelEntity): Boolean {
         val current = addonPlaylist.value ?: return false
-        if (current.snapshot.profileId != sourceSelection.addonProfileId.value || current.channels.none { it === channel }) return false
+        if (current.snapshot.profileId != sourceSelection.addonProfileId.value || !isCurrentAddonSearchResult(current.channels, channel)) return false
         return watchFullscreen(channel, current.channels)
     }
 
@@ -1087,14 +1111,14 @@ class LiveViewModel internal constructor(
     fun selectAddonCountry(code: String?) {
         viewModelScope.launch {
             val profile = addonPlaylists.activeAdultProfileId() ?: return@launch
-            applyAddonFilters(profile, _addonFilters.value.withStripCountries(code))
+            updateAddonFilters(profile) { it.withStripCountries(code) }
         }
     }
 
     internal fun selectAddonLanguage(code: String?) {
         viewModelScope.launch {
             val profile = addonPlaylists.activeAdultProfileId() ?: return@launch
-            applyAddonFilters(profile, _addonFilters.value.withStripLanguages(code))
+            updateAddonFilters(profile) { it.withStripLanguages(code) }
         }
     }
 
@@ -1560,15 +1584,28 @@ class LiveViewModel internal constructor(
      * provider folder. Search keeps its own rule — a result is revealed in its own category.
      */
     fun revealChannel(channel: ChannelEntity, preferRemembered: Boolean = false) {
-        // Search's "Go to channel" must always find its channel: the strip's topic/country filters
-        // give way (the position below is computed on the unfiltered query, so a kept filter could
-        // strand the reveal on a list the channel is not in).
+        // Search's Go to channel uses the unfiltered position. Clear the browse filters so an
+        // excluded row cannot shift that position or hide the target.
         requestedFilters.value = LiveBrowseFilters()
         _search.value = ""
         _previewArmed.value = true
         browseTo(channel)
         viewModelScope.launch {
             val c = ctx.first { it.profileId >= 0 }
+            c.jioSourceId?.takeIf { sourceSelection.addonProfileId.value == null }?.let { source ->
+                val active = providerSessions.activeProviderSession()
+                if (active?.provider == tv.own.owntv.providers.ProviderId.JIOTV &&
+                    ctx.value == c && sourceSelection.addonProfileId.value == null &&
+                    providerSessions.state.value.revision == active.revision
+                ) {
+                    val store = jioPlans.store
+                    val account = store.accountKey(active.session)
+                    val all = tv.own.owntv.providers.jiotv.JioTvChannelView.ALL
+                    if (account.isNotBlank() && store.view(account, c.profileId, source) != all) {
+                        store.setView(account, c.profileId, source, all)
+                    }
+                }
+            }
             val sort = settings.sortLive.first()
             val folder = channel.categoryId?.let { LiveKey.Folder(it) }
             val inRail = folder != null &&
@@ -2924,7 +2961,7 @@ class LiveViewModel internal constructor(
             val data = addonPlaylists.channelData.data.value
             if (playlist.dataRelease != data.release) return@withContext emptyMap()
             val result = addonPlaylists.guides.schedules(data, playlist.snapshot.profileId, candidates, now, nextWindowMs)
-            result.takeIf { addonPlaylist.value === playlist && addonPlaylists.activeAdultProfileId() == playlist.snapshot.profileId }.orEmpty()
+            result.takeIf { addonPlaylists.activeAdultProfileId() == playlist.snapshot.profileId && addonPlaylist.value === playlist }.orEmpty()
         }
 
     internal val addonGuideRevision get() = epgRefresh
@@ -3113,7 +3150,12 @@ class LiveViewModel internal constructor(
         viewModelScope.launch {
             addonPlaylists.libraryChanges.collect {
                 val selected = sourceSelection.addonProfileId.value ?: return@collect
-                val current = addonPlaylist.value ?: return@collect
+                val current = addonPlaylist.value
+                if (current == null) {
+                    sourceSelection.refreshAddonAvailability()
+                    if (sourceSelection.addonProfileId.value == selected) applyAddonSelection(selected)
+                    return@collect
+                }
                 if (current.snapshot.profileId != selected || !addonPlaylists.isCurrent(current.snapshot)) {
                     // Revalidate the shared authority against the installed library. A stale cache
                     // is not projected under the old add-on label; closing it must not interrupt a

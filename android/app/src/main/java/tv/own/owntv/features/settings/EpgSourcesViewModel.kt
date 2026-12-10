@@ -89,8 +89,17 @@ class EpgSourcesViewModel internal constructor(
         viewModelScope.launch { addonGuides.remove(record) }
     }
 
+    private var presetRefreshRequest = 0L
+    private val _presetRefreshFailure = MutableStateFlow<tv.own.owntv.features.addons.AddonPresetKey?>(null)
+    internal val presetRefreshFailure = _presetRefreshFailure.asStateFlow()
+
     internal fun setPresetRefresh(record: tv.own.owntv.features.addons.AddonGuideSubscription, refresh: EpgRefresh) {
-        viewModelScope.launch { addonGuides.setRefresh(record, refresh) }
+        val request = ++presetRefreshRequest
+        _presetRefreshFailure.value = null
+        viewModelScope.launch {
+            val saved = addonGuides.setRefresh(record, refresh)
+            if (!saved && request == presetRefreshRequest) _presetRefreshFailure.value = record.key
+        }
     }
 
     /**
@@ -105,9 +114,23 @@ class EpgSourcesViewModel internal constructor(
         }
     }
 
+    private var legacyResyncRequest = 0L
+    private val _legacyResyncFailure = MutableStateFlow<Pair<Long, Long>?>(null)
+    internal val legacyResyncFailure = _legacyResyncFailure.asStateFlow()
+
     fun resync(source: EpgSource) {
+        val request = ++legacyResyncRequest
+        _legacyResyncFailure.value = null
         viewModelScope.launch {
-            if (addonGuides.resyncLegacy(source.id, source.url)) return@launch
+            val profile = settings.activeProfileIdNow()
+            when (addonGuides.resyncLegacy(source.id, source.url)) {
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.QUEUED -> return@launch
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.UNAVAILABLE -> {
+                    if (request == legacyResyncRequest) _legacyResyncFailure.value = profile to source.id
+                    return@launch
+                }
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.NOT_PRESET -> Unit
+            }
             if (store.getAll().none { it.id == source.id && it.url == source.url }) return@launch
             val base = epgDao.countForSources(listOf(source.id))
             epgSyncScheduler.enqueueSync(source.id, "manual_resync", base)

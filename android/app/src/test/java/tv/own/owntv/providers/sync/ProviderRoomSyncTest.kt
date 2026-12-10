@@ -508,6 +508,7 @@ class ProviderRoomSyncTest {
             val newSource = store.sourceSnapshot().first {
                 providerOfSourceUrl(it.url) == ProviderId.AIRTEL_XSTREAM
             }
+            await { harness.defaultSource.value == newSource.id }
             assertEquals(newSource.id, harness.defaultSource.value)
             val visible = providerVisibleSources(
                 kotlinx.coroutines.flow.flowOf(

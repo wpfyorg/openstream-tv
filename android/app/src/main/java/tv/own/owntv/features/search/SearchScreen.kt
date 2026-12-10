@@ -201,19 +201,22 @@ fun SearchScreen(
     val searching = query.trim().length >= 2
     val showingResults = searching || intent != null
     val addonMode by liveVm.addonPlaylistSelected.collectAsStateWithLifecycle()
-    val addonRows by liveVm.addonSearchRows.collectAsStateWithLifecycle()
+    val addonProjection by liveVm.addonSearchProjection.collectAsStateWithLifecycle()
+    val addonRows = addonProjection?.channels.orEmpty()
     val scoped = if (addonMode) SearchResults(movies = results.movies, series = results.series) else results
     val rawShown = if (searching) scoped.only(kinds) else curated
     // Jump to → Channels is a curated query too: while Add-on channels is selected, replace
     // ordinary Room rows with the authorized cached projection rather than revealing the wrong scope.
     val showingAddonCurated = addonMode && !searching && intent == SearchIntent.CHANNELS
     val addonCurated = addonCuratedChannels(addonMode, showingAddonCurated, addonRows)
-    val shown = if (showingAddonCurated) {
+    val shown = if (addonMode && !searching) {
+        // Curated Continue watching / Unwatched rows must not leak ordinary Room channels into the
+        // add-on scope, just as typed Search does.
         SearchResults(movies = rawShown.movies, series = rawShown.series)
     } else rawShown
     // While Add-on channels is selected, global Search's channel rows are exclusively the currently
     // authorized cached projection; never mix in Room/provider channel identities.
-    val matches = remember(addonRows, addonMode, query) {
+    val matches = remember(addonProjection, addonRows, addonMode, query) {
         if (addonMode && searching) addonSearchMatches(addonRows, query) else emptyList()
     }
     val addonSearch = when {
@@ -223,8 +226,11 @@ fun SearchScreen(
     }
     // One filter button on lists that kind alone, uncapped; otherwise the kinds are grouped under headings.
     val singleKind = searching && kinds.size == 1
-    val entries = searchEntries(shown, grouped = !singleKind, capChannels = searching && !singleKind) +
-        addonSearch.map { Entry.AddonChannel(it) }
+    val baseEntries = searchEntries(shown, grouped = !singleKind, capChannels = searching && !singleKind)
+    val entries = if (addonSearch.isNotEmpty() && !singleKind) {
+        baseEntries + Entry.Heading(stringResource(R.string.common_nav_live_tv), "group-addon-live") +
+            addonSearch.map { Entry.AddonChannel(it) }
+    } else baseEntries + addonSearch.map { Entry.AddonChannel(it) }
     // ▼ from the field and ▲ out of the results land on the first button that is on, else the first.
     val filterEntry = filterFocus.getValue(kinds.minOrNull() ?: SearchKind.entries.first())
     var filterFocused by remember { mutableStateOf<SearchKind?>(null) }

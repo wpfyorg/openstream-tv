@@ -68,6 +68,7 @@ internal data class AddonsUiState(
     val addons: List<AddonEntry> = emptyList(),
     val busy: Boolean = false,
     val failure: AddonFailure? = null,
+    val libraryUnreadable: Boolean = false,
     val route: AddonRoute = AddonRoute.Library,
     val catalogs: List<AddonCatalog> = emptyList(),
     val catalogItems: List<AddonMetaPreview> = emptyList(),
@@ -102,6 +103,7 @@ internal data class AddonsUiState(
     val combinedFailure: AddonFailure? = null,
     val combinedStatus: AddonCombinedStatus? = null,
     val combinedProgress: AddonProcessProgress? = null,
+    val combinedRetainedPrevious: Boolean = false,
     val combinedSearch: String = "",
     val combinedChannel: AddonCombinedRow? = null,
     val combinedResolveLoading: Boolean = false,
@@ -138,6 +140,8 @@ internal class AddonsViewModel(
     private var combinedResolveJob: Job? = null
     // Session-only snapshot, discarded on a new query, catalogue, source or browser exit.
     private var localCatalog: List<AddonMetaPreview> = emptyList()
+    // Raw identities track remote paging progress even when the section filter hides rows.
+    private val localCatalogRawIds = LinkedHashSet<Pair<String, String>>()
     // Session-only combined snapshot; the filtered half backs the visible window.
     private var combinedAll: List<AddonCombinedRow> = emptyList()
     private var combinedWindowList: List<AddonCombinedRow> = emptyList()
@@ -150,19 +154,35 @@ internal class AddonsViewModel(
         // that mutation owns the busy flag and will clear it when it completes.
         if (_state.value.busy) return
         loadJob?.cancel()
-        _state.update { it.copy(loading = true, busy = false, failure = null) }
+        _state.update { it.copy(loading = true, busy = false, failure = null, libraryUnreadable = false) }
         loadJob = work.launch {
             try {
                 val entries = library.load()
                 _state.update { it.copy(loading = false, addons = entries) }
             } catch (e: AddonException) {
-                _state.update { it.copy(loading = false, failure = e.failure) }
+                _state.update {
+                    it.copy(loading = false, failure = e.failure, libraryUnreadable = e.failure == AddonFailure.STORAGE)
+                }
+            }
+        }
+    }
+
+    fun resetUnreadableLibrary() {
+        val current = _state.value
+        if (!current.libraryUnreadable || current.busy || current.loading || current.route != AddonRoute.Library) return
+        _state.update { it.copy(busy = true, failure = null) }
+        loadJob = work.launch {
+            try {
+                library.resetUnreadable()
+                _state.value = AddonsUiState(loading = false)
+            } catch (e: AddonException) {
+                _state.update { it.copy(busy = false, failure = e.failure) }
             }
         }
     }
 
     fun install(rawUrl: String, replaceId: String? = null) {
-        if (rawUrl.isBlank() || _state.value.busy) return
+        if (rawUrl.isBlank() || _state.value.busy || _state.value.libraryUnreadable) return
         loadJob?.cancel()
         _state.update { it.copy(busy = true, loading = false, failure = null) }
         loadJob = work.launch {
@@ -224,8 +244,10 @@ internal class AddonsViewModel(
     }
 
     fun openAddon(id: String) {
+        if (_state.value.busy) return
         val entry = _state.value.addons.firstOrNull { it.manifest.id == id } ?: return
         localCatalog = emptyList()
+        localCatalogRawIds.clear()
         catalogJob?.cancel()
         detailJob?.cancel()
         streamsJob?.cancel()
@@ -250,6 +272,7 @@ internal class AddonsViewModel(
     }
 
     fun openCatalog(addonId: String, catalog: AddonCatalog) {
+        if (_state.value.busy) return
         val entry = entry(addonId) ?: return
         val offered = catalogsFor(entry).firstOrNull { it.type == catalog.type && it.id == catalog.id } ?: return
         detailJob?.cancel()
@@ -296,6 +319,7 @@ internal class AddonsViewModel(
                 combinedFailure = null,
                 combinedStatus = null,
                 combinedProgress = null,
+                combinedRetainedPrevious = false,
                 combinedSearch = "",
                 combinedChannel = null,
                 combinedResolveLoading = false,
@@ -310,13 +334,20 @@ internal class AddonsViewModel(
         }
         combinedJob = work.launch {
             try {
+                val previousSnapshot = if (processAll) {
+                    playlists?.let { repository ->
+                        repository.activeAdultProfileId()?.let { profileId -> repository.load(profileId) }
+                    }
+                } else null
                 val entries = library.load()
                 suspend fun collect(): Pair<AddonCombinedStatus, List<AddonCombinedRow>> {
                     val progress: (AddonProcessProgress) -> Unit = { update ->
                         if (processAll) _state.update { it.copy(combinedProgress = update) }
                     }
                     val result = if (processAll && playlists != null) {
-                        playlists.process(progress)?.collection ?: throw AddonException(AddonFailure.INVALID_DATA)
+                        val snapshot = playlists.process(progress) ?: throw AddonException(AddonFailure.INVALID_DATA)
+                        _state.update { it.copy(combinedRetainedPrevious = snapshot === previousSnapshot) }
+                        snapshot.collection
                     } else {
                         collectCombinedChannels(
                             source,
@@ -521,6 +552,7 @@ internal class AddonsViewModel(
     private fun loadFirstPage(entry: AddonEntry, catalog: AddonCatalog, search: String, genre: String?) {
         catalogJob?.cancel()
         localCatalog = emptyList()
+        localCatalogRawIds.clear()
         val ready = (!catalog.requiresSearch || search.isNotBlank()) && (!catalog.requiresGenre || genre != null)
         _state.update {
             it.copy(
@@ -700,6 +732,7 @@ internal class AddonsViewModel(
             }
             is AddonRoute.Items -> {
                 localCatalog = emptyList()
+                localCatalogRawIds.clear()
                 catalogJob?.cancel()
                 detailJob?.cancel()
                 streamsJob?.cancel()
@@ -790,6 +823,7 @@ internal class AddonsViewModel(
     fun closeBrowser() {
         cancelWork()
         localCatalog = emptyList()
+        localCatalogRawIds.clear()
         combinedAll = emptyList()
         combinedWindowList = emptyList()
         _state.update { AddonsUiState(addons = it.addons) }
@@ -807,14 +841,27 @@ internal class AddonsViewModel(
             try {
                 val items = source.fetchCatalog(entry, catalog, search, skip, genre)
                 ensureActive()
+                // Progress is measured before section filtering/deduplication: a server may repeat
+                // visible rows while still returning new raw rows and advancing its offset.
+                var rawProgress = false
+                items.forEach { item ->
+                    val identity = item.type to item.id
+                    if (identity in localCatalogRawIds) return@forEach
+                    if (localCatalogRawIds.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) {
+                        localCatalogRawIds.add(identity)
+                        rawProgress = true
+                    }
+                }
                 val admitted = if (browseSection == null) items else items.filter { browseSection.acceptsItem(catalog.type, it.type) }
                 val previous = if (append) localCatalog else emptyList()
                 val merged = (previous + admitted).distinctBy { it.type to it.id }
                     .take(AddonLimits.MAX_CATALOG_RESPONSE_ITEMS)
-                val stalled = append && admitted.isNotEmpty() && merged.size == previous.size
+                val stalled = append && items.isNotEmpty() && !rawProgress
                 // Filtering affects the local rows, not the server offset. When the declared
                 // schedule ends or reaches the limit, there is no remote action to advertise.
-                val nextSkip = if (catalog.supportsSkip && !stalled && merged.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS) {
+                val nextSkip = if (catalog.supportsSkip && !stalled && merged.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS &&
+                    localCatalogRawIds.size < AddonLimits.MAX_CATALOG_RESPONSE_ITEMS
+                ) {
                     try {
                         AddonUrls.nextOffset(skip ?: 0, items.size, catalog)
                     } catch (failure: AddonException) {

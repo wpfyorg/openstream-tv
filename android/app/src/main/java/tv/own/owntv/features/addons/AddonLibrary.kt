@@ -34,6 +34,12 @@ internal class AddonLibrary(
 
     suspend fun install(rawUrl: String, replaceId: String? = null): AddonEntry = withContext(io) {
         val url = AddonUrls.validateManifest(rawUrl)
+        val edited = replaceId?.let { id ->
+            mutex.withLock {
+                ensureLoadedLocked().firstOrNull { it.manifest.id == id }
+                    ?: throw AddonException(AddonFailure.INVALID_DATA)
+            }
+        }
         val manifest = source.fetchManifest(url)
         val entry = AddonEntry(
             url = url.toString(),
@@ -42,44 +48,27 @@ internal class AddonLibrary(
         )
         mutex.withLock {
             val loaded = ensureLoadedLocked()
-            // Editing an add-on to a URL whose manifest id changed must replace the row the viewer
-            // edited, not leave the old row behind as a second add-on.
-            val current = if (replaceId != null) {
-                loaded.filterNot { it.manifest.id == replaceId }.toMutableList()
+            // An edit owns only the install it started from, not any replacement that arrived
+            // while the manifest request was in flight, nor another row matching the new URL or ID.
+            if (edited != null && loaded.none { it === edited }) throw AddonException(AddonFailure.INVALID_DATA)
+            val collisions = loaded.filter { it !== edited && (it.manifest.id == manifest.id || it.url == entry.url) }
+            if ((edited != null && collisions.isNotEmpty()) || collisions.size > 1) {
+                throw AddonException(AddonFailure.INVALID_DATA)
+            }
+            val previous = edited ?: collisions.singleOrNull()
+            if (previous == null && loaded.size >= AddonLimits.MAX_ADDONS) throw AddonException(AddonFailure.LIMIT)
+            val nextEntry = if (previous != null && previous.manifest.id == manifest.id && previous.url == entry.url) {
+                entry.copy(addedAtEpochMillis = previous.addedAtEpochMillis)
             } else {
-                loaded.toMutableList()
+                entry
             }
-            val previous = current.firstOrNull {
-                it.manifest.id == manifest.id || it.url == entry.url
-            }
-            val nextEntry = previous?.let {
-                entry.copy(addedAtEpochMillis = it.addedAtEpochMillis)
-            } ?: entry
-            val updated = if (previous != null) {
-                // One manifest id and one URL may each appear at most once. Removing both kinds of
-                // match also handles a configured URL whose manifest id changed.
-                val updatedList = current.mapIndexedNotNull { index, item ->
-                    when {
-                        item.manifest.id == manifest.id || item.url == entry.url -> {
-                            if (item === previous) nextEntry else null
-                        }
-                        else -> item
-                    }
-                }.toMutableList()
-                // If the previous entry was not the first match (it always is), make sure the
-                // replacement is present exactly once.
-                if (updatedList.none { it.manifest.id == manifest.id && it.url == entry.url }) {
-                    updatedList.add(0, nextEntry)
-                }
-                updatedList
-            } else {
-                if (current.size >= AddonLimits.MAX_ADDONS) throw AddonException(AddonFailure.LIMIT)
-                (current + nextEntry).toMutableList()
-            }
+            if (previous != null && nextEntry == previous) return@withLock previous
+            val updated = loaded.toMutableList()
+            if (previous == null) updated += nextEntry else updated[loaded.indexOfFirst { it === previous }] = nextEntry
             persistLocked(updated)
             entries = updated
             _changes.tryEmit(Unit)
-            updated.first { it.manifest.id == manifest.id || it.url == entry.url }
+            nextEntry
         }
     }
 
@@ -114,6 +103,18 @@ internal class AddonLibrary(
             persistLocked(updated)
             entries = updated
             _changes.tryEmit(Unit)
+        }
+    }
+
+    /** Only the add-on settings confirmation may call this; never turn a retry into a reset. */
+    suspend fun resetUnreadable() = withContext(io) {
+        mutex.withLock {
+            if (entries != null || store.resetUnreadable() != AddonStoreWrite.Written) {
+                throw AddonException(AddonFailure.STORAGE)
+            }
+            entries = mutableListOf()
+            _changes.tryEmit(Unit)
+            Unit
         }
     }
 

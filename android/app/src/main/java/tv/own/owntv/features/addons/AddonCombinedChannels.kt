@@ -437,7 +437,7 @@ internal suspend fun collectCombinedChannels(
                 // Use the source's schedule or its raw page length before filtering to TV rows.
                 val nextSkip = try {
                     AddonUrls.nextOffset(skip ?: 0, items.size, catalog)
-                        ?: return@run AddonCombinedSourceOutcome.COMPLETE
+                        ?: return@run AddonCombinedSourceOutcome.UNPAGEABLE
                 } catch (failure: AddonException) {
                     return@run when (failure.failure) {
                         AddonFailure.LIMIT -> AddonCombinedSourceOutcome.CAPPED
@@ -553,10 +553,8 @@ internal suspend fun collectCombinedChannels(
 }
 
 /** Kernel admission rules, checked before a row can consume a budget share or a request. */
-private fun admissibleIdentifier(value: String, maxLength: Int): Boolean {
-    val trimmed = value.trim()
-    return trimmed.isNotEmpty() && trimmed.length <= maxLength && trimmed.none { it < ' ' }
-}
+private fun admissibleIdentifier(value: String, maxLength: Int): Boolean =
+    value.isNotBlank() && value.length <= maxLength && value.none { it < ' ' }
 
 private fun admissibleText(value: String, maxLength: Int): Boolean =
     value.length <= maxLength && value.none { it < ' ' }

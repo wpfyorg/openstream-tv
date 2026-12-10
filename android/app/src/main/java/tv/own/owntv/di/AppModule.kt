@@ -86,10 +86,12 @@ val appModule = module {
     // selections go through the existing defaultSourceId; providers through the session boundary;
     // the cached add-on list is remembered per active adult profile without inventing an id.
     single {
+        val addonPlaylists = get<tv.own.owntv.features.addons.AddonPlaylistRepository>()
         tv.own.owntv.features.sources.SourceSelectionStore(
             activeProfileId = get<tv.own.owntv.core.settings.SettingsRepository>().activeProfileId,
-            adultProfileId = { get<tv.own.owntv.features.addons.AddonPlaylistRepository>().activeAdultProfileId() },
-            addonCached = { profile -> get<tv.own.owntv.features.addons.AddonPlaylistRepository>().load(profile) != null },
+            adultProfileId = addonPlaylists::activeAdultProfileId,
+            addonCached = addonPlaylists::hasChannels,
+            addonCacheChanges = addonPlaylists.availabilityChanges,
             setDefaultSource = { id -> get<tv.own.owntv.core.settings.SettingsRepository>().setDefaultSource(id) },
             currentDefaultSource = { get<tv.own.owntv.core.settings.SettingsRepository>().defaultSourceId.first() },
             switchProvider = { provider ->

@@ -15,12 +15,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import org.koin.core.context.GlobalContext
 import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.settings.SettingsRepository
@@ -39,7 +43,12 @@ internal class AddonPlaylistRepository(
     private val writeLock = Mutex()
     private val _published = MutableStateFlow<AddonPlaylistSnapshot?>(null)
     val published = _published.asStateFlow()
+    val availabilityChanges = published
+        .map { snapshot -> snapshot?.let { it.profileId to it.collection.groups.isNotEmpty() } }
+        .distinctUntilChanged().drop(1).map { Unit }
     val libraryChanges = library.changes
+
+    suspend fun hasChannels(profileId: Long): Boolean = load(profileId)?.collection?.groups?.isNotEmpty() == true
 
     suspend fun activeAdultProfileId(): Long? {
         val id = settings.activeProfileIdNow()
@@ -54,14 +63,13 @@ internal class AddonPlaylistRepository(
         val entries = library.load()
         val snapshot = cache.read(profileId)?.takeIf { it.appliesTo(entries) && activeAdultProfileId() == profileId }
         if (snapshot == null) return@withContext null
-        val current = _published.value
-        if (current != null && current.appliesTo(entries) && current.profileId == profileId && current.updatedAtMs >= snapshot.updatedAtMs) {
-            return@withContext current
+        var selected: AddonPlaylistSnapshot? = null
+        _published.update { newer ->
+            (newer?.takeIf {
+                it.profileId == profileId && it.updatedAtMs >= snapshot.updatedAtMs && it.appliesTo(entries)
+            } ?: snapshot).also { selected = it }
         }
-        _published.update { newer -> newer?.takeIf {
-            it.profileId == profileId && it.updatedAtMs >= snapshot.updatedAtMs && it.appliesTo(entries)
-        } ?: snapshot }
-        snapshot
+        selected
     }
 
     suspend fun process(onProgress: (AddonProcessProgress) -> Unit): AddonPlaylistSnapshot? {
@@ -80,8 +88,8 @@ internal class AddonPlaylistRepository(
         val entries = library.load()
         if (!snapshot.appliesTo(entries)) return null
         val data = channelData.load()
-        return withContext(Dispatchers.Default) { AddonLivePlaylist.project(snapshot, entries, data) }
-            .takeIf { activeAdultProfileId() == snapshot.profileId }
+        val projected = withContext(Dispatchers.Default) { AddonLivePlaylist.project(snapshot, entries, data) }
+        return projected.takeIf { isCurrent(snapshot) }
     }
 
     /** Whether an in-flight add-on Auto tune still belongs to the active profile and installs. */
@@ -105,7 +113,7 @@ internal class AddonPlaylistRepository(
         var sourceIndex = 0
         var pending = emptyList<AddonStream>()
         var pendingIndex = 0
-        var seen = HashSet<String>()
+        val seen = HashSet<Triple<HttpUrl, String?, HttpUrl?>>()
         var emitted = 0
         var remainingNanos = TimeUnit.MILLISECONDS.toNanos(AddonCombinedLimits.DEADLINE_MS)
         return resolver@{
@@ -123,8 +131,9 @@ internal class AddonPlaylistRepository(
                         if (activeAdultProfileId() != profileId || !snapshot.appliesTo(library.load())) return@withTimeoutOrNull null
                         while (pendingIndex < pending.size) {
                             val stream = pending[pendingIndex++]
-                            val url = stream.url?.toString() ?: continue
-                            if (stream.playable && seen.add(url)) {
+                            if (!stream.playable) continue
+                            val url = stream.url ?: continue
+                            if (seen.add(Triple(url, stream.mediaHeaders.userAgent, stream.mediaHeaders.referer))) {
                                 emitted++
                                 return@withTimeoutOrNull stream
                             }
@@ -210,11 +219,7 @@ internal class AddonPlaylistRepository(
             if (activeAdultProfileId() != profileId || addonPlaylistBindings(library.load()) != bindings) {
                 return@withLock null
             }
-            val keepPrevious = previous != null && !processed.status.isComplete && (
-                processed.groups.size < previous.collection.groups.size ||
-                    processed.status.contributingInstalls < previous.collection.status.contributingInstalls
-                )
-            if (keepPrevious || processed.groups.isEmpty()) {
+            if (processed.shouldRetainPrevious(previous?.collection)) {
                 val usable = _published.value?.takeIf {
                     previous != null && it.profileId == profileId && it.installBindings == bindings && it.updatedAtMs == previous.updatedAtMs
                 } ?: previous
@@ -243,6 +248,12 @@ internal class AddonPlaylistRepository(
         internal const val PROFILE_KEY = "profile"
     }
 }
+
+/** A verified empty result withdraws channels; an incomplete result cannot make that claim. */
+internal fun AddonCombinedCollection.shouldRetainPrevious(previous: AddonCombinedCollection?): Boolean =
+    !status.isComplete && (groups.isEmpty() || previous != null && (
+        groups.size < previous.groups.size || status.contributingInstalls < previous.status.contributingInstalls
+    ))
 
 /** Refresh only profiles that explicitly processed the playlist; Android may defer this work. */
 class AddonPlaylistRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

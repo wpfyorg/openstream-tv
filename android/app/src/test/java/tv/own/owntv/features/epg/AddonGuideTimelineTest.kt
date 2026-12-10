@@ -189,6 +189,28 @@ class AddonGuideTimelineTest {
         assertEquals(listOf("Recently ended"), rows[channel.id]?.map { it.title })
     }
 
+    @Test fun `expired listing does not outrank a programme that is on air`() {
+        val expired = AddonGuideGeneration(
+            "authorization-a", guideBindingHash(setOf("A")), now,
+            listOf(AddonGuideProgramme("A", now - 90 * MIN, now - 30 * MIN, "Expired")),
+        )
+        val live = AddonGuideGeneration(
+            "authorization-b", guideBindingHash(setOf("B")), now,
+            listOf(AddonGuideProgramme("B", now - 10 * MIN, now + 20 * MIN, "On air")),
+        )
+        val candidates = mapOf(-1L to mapOf("first" to "A", "second" to "B"))
+        val generations = mapOf("first" to expired, "second" to live)
+
+        assertEquals(
+            listOf("On air"),
+            addonSchedulesFor(candidates, listOf("first", "second"), generations, now, 0, windowStart)[-1L]?.map { it.title },
+        )
+        assertEquals(
+            listOf("Expired"),
+            addonSchedulesFor(candidates, listOf("first"), generations, now, 0, windowStart)[-1L]?.map { it.title },
+        )
+    }
+
     @Test fun `programme mapping clips the window and rejects invalid intervals`() {
         val rows = addonGuideProgrammes(
             1L,
