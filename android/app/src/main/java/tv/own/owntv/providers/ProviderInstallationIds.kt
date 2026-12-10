@@ -106,21 +106,17 @@ class ProviderInstallationIds(
             is Stored.Present -> read.values
             Stored.Absent, Stored.Unreadable -> emptyMap()
         }
-        val storedJioTv = stored[KEY_JIO_TV]?.takeIf { isValidId(it) }
-        val storedJioTvPlus = stored[KEY_JIO_TV_PLUS]?.takeIf { isValidId(it) }
-        val storedAirtel = stored[KEY_AIRTEL]?.takeIf { isValidId(it) }
-        val storedVzy = stored[KEY_VZY]?.takeIf { isValidId(it) }
-        // Retrying an absent or incomplete record retains the same fallbacks unless the disk
-        // supplies an existing valid identity. Do not publish new random ids on every retry.
+        val storedJioTv = stored[KEY_JIO_TV]?.takeIf(::isValidId)
         jioTvId = storedJioTv ?: jioTvId.ifEmpty(::newId)
-        jioTvPlusId = storedJioTvPlus ?: jioTvPlusId.ifEmpty(::newId)
+        // Discard a duplicate before picking the fallback. On a failed repair the adapter may
+        // already hold the distinct provisional ID, so do not mint another on each retry.
+        val storedJioTvPlus = stored[KEY_JIO_TV_PLUS]?.takeIf { isValidId(it) && it != jioTvId }
+        jioTvPlusId = storedJioTvPlus ?: jioTvPlusId.takeIf { it.isNotEmpty() && it != jioTvId }
+            ?: generateSequence(::newId).first { it != jioTvId }
+        val storedAirtel = stored[KEY_AIRTEL]?.takeIf(::isValidId)
+        val storedVzy = stored[KEY_VZY]?.takeIf(::isValidId)
         airtelId = storedAirtel ?: airtelId.ifEmpty(::newId)
         vzyId = storedVzy ?: vzyId.ifEmpty(::newId)
-        if (jioTvPlusId == jioTvId) {
-            // The two providers must not share an installation identity, even if a stored file was
-            // hand-edited to repeat one value.
-            jioTvPlusId = newId()
-        }
         // Only a proven-absent file or a readable-but-malformed record is repaired. A read that
         // failed for any other reason may be transient (or the file merely unreadable right now),
         // so the existing record is left untouched and in-memory ids remain unconfirmed.
@@ -128,8 +124,7 @@ class ProviderInstallationIds(
             Stored.Absent -> true
             Stored.Unreadable -> false
             is Stored.Present ->
-                storedJioTv == null || storedJioTvPlus == null || jioTvPlusId != storedJioTvPlus ||
-                    storedAirtel == null || storedVzy == null
+                storedJioTv == null || storedJioTvPlus == null || storedAirtel == null || storedVzy == null
         }
         val writeConfirmed = if (repair) writeStored() else false
         // A valid value that was read unchanged remains confirmed if repairing an unrelated
