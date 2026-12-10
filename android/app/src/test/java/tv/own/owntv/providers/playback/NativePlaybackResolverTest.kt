@@ -216,13 +216,17 @@ class NativePlaybackResolverTest {
         val access = sso.copy(credentials = ProviderCredentials.of(sso.credentials.asMap() + ("accessToken" to "synthetic-new-access")))
         manager.storeSession(active, makeActive = true)
         val dueCalls = mutableListOf<ProviderSession>()
+        var ssoRevision: Long? = null
         val source = FakeSource(
             ProviderId.JIOTV,
             onResolve = { session, _ ->
                 if (session == access && accessAccepted) playback()
                 else throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
             },
-            onRefresh = { access },
+            onRefresh = { refreshedFrom ->
+                if (refreshedFrom == sso) ssoRevision = manager.activeProviderSession()!!.revision
+                access
+            },
             onRefreshDue = { session -> dueCalls += session; sso },
         )
         val resolver = NativePlaybackResolver(manager, listOf(source), nowMillis = { now })
@@ -240,6 +244,16 @@ class NativePlaybackResolverTest {
         assertEquals(listOf(active), dueCalls)
         assertEquals(listOf(sso), source.refreshCalls)
         assertEquals(listOf(sso, access), source.resolveCalls)
+        val finalRevision = manager.activeProviderSession()!!.revision
+        assertNotNull(ssoRevision)
+        assertEquals(finalRevision, resolver.committedRefreshRevision(ProviderId.JIOTV, revision))
+        assertEquals(finalRevision, resolver.committedRefreshRevision(ProviderId.JIOTV, ssoRevision!!))
+
+        // A foreign same-provider login breaks the exact ancestry, even if lookup starts at either
+        // retained edge and the session still otherwise looks like a valid provider session.
+        manager.storeSession(session(token = "foreign"), makeActive = true)
+        assertNull(resolver.committedRefreshRevision(ProviderId.JIOTV, revision))
+        assertNull(resolver.committedRefreshRevision(ProviderId.JIOTV, ssoRevision!!))
     }
 
     @Test

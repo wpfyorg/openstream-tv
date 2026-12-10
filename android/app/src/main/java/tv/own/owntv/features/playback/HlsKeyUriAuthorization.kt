@@ -35,11 +35,13 @@ internal class HlsKeyUriAuthorization(
 
     private val pendingFetch = ThreadLocal<PendingPlaylistFetch?>()
     private val authorizedKeyUriDigests = LinkedHashSet<String>()
-    // Media3 copyWith() produces new objects. Retain a bounded verdict keyed by playlist URI and
+    // Media3 copyWith() produces new objects. Retain bounded verdicts keyed by playlist URI and
     // semantic snapshot contents, so a copied verified snapshot keeps its verdict while an
-    // unverified snapshot at the same URI cannot inherit it.
-    private val parsedPlaylistTrust = LinkedHashMap<String, Boolean>()
+    // unverified snapshot at the same URI cannot inherit it. Masters and media snapshots have
+    // separate bounded caches: ongoing media reloads must not evict the active verified master.
     // Direct-root synthetic multivariants are separately tied to their original verified variant.
+    private val parsedMasterTrust = LinkedHashMap<String, Boolean>()
+    private val parsedMediaTrust = LinkedHashMap<String, Boolean>()
     private val trustedDirectRootMediaUris = LinkedHashSet<String>()
     @Volatile private var invalidated = false
 
@@ -106,10 +108,11 @@ internal class HlsKeyUriAuthorization(
         if (playlist == null) return false
         if (playlist === HlsMultivariantPlaylist.EMPTY) return false
         val identity = snapshotIdentity(playlist) ?: return false
-        synchronized(parsedPlaylistTrust) {
+        val trustCache = playlistTrustCache(playlist)
+        synchronized(trustCache) {
             // A negative verdict for this exact content is terminal, even when its URI matches a
             // previously trusted playlist. No URI-only fallback is permitted.
-            return !invalidated && parsedPlaylistTrust[identity] == true
+            return !invalidated && trustCache[identity] == true
         }
     }
 
@@ -193,7 +196,8 @@ internal class HlsKeyUriAuthorization(
             authorizedKeyUriDigests.clear()
         }
         synchronized(trustedDirectRootMediaUris) { trustedDirectRootMediaUris.clear() }
-        synchronized(parsedPlaylistTrust) { parsedPlaylistTrust.clear() }
+        synchronized(parsedMasterTrust) { parsedMasterTrust.clear() }
+        synchronized(parsedMediaTrust) { parsedMediaTrust.clear() }
         clearPlaylistFetch()
     }
 
@@ -253,15 +257,19 @@ internal class HlsKeyUriAuthorization(
 
     private fun rememberPlaylistVerdict(playlist: HlsPlaylist, trusted: Boolean) {
         val identity = snapshotIdentity(playlist) ?: return
-        synchronized(parsedPlaylistTrust) {
+        val trustCache = playlistTrustCache(playlist)
+        synchronized(trustCache) {
             if (invalidated) return
-            parsedPlaylistTrust.remove(identity)
-            if (parsedPlaylistTrust.size >= MAX_TRUSTED_PLAYLISTS) {
-                parsedPlaylistTrust.remove(parsedPlaylistTrust.keys.first())
+            trustCache.remove(identity)
+            if (trustCache.size >= MAX_TRUSTED_PLAYLISTS) {
+                trustCache.remove(trustCache.keys.first())
             }
-            parsedPlaylistTrust[identity] = trusted
+            trustCache[identity] = trusted
         }
     }
+
+    private fun playlistTrustCache(playlist: HlsPlaylist): LinkedHashMap<String, Boolean> =
+        if (playlist is HlsMultivariantPlaylist) parsedMasterTrust else parsedMediaTrust
 
     /** Bind copied snapshots to their encryption-relevant contents, not just their URI. */
     private fun snapshotIdentity(playlist: HlsPlaylist): String? {

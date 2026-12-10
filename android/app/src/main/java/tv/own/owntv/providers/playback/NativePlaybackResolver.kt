@@ -66,17 +66,23 @@ internal class NativePlaybackResolver(
     )
 
     /**
-     * One provider's rotation gate: the lock that serializes refresh calls and the one refresh this
-     * resolver committed last. [recorded] is written under that provider's mutex and only after the
-     * compare-and-replace succeeded, so the mutex itself is the publication barrier: a reader can
-     * never observe a new generation without its exact recorded revision.
+     * One provider's rotation gate: the lock that serializes refresh calls and the bounded exact
+     * ancestry this resolver committed most recently. [recorded] is written under that provider's
+     * mutex and only after compare-and-replace succeeds, so the mutex is also the publication
+     * barrier. Two receipts are retained because one resolution may commit an SSO rotation followed
+     * by its single access-token recovery; older ancestry is deliberately forgotten.
      */
     private class RefreshGate {
         val mutex = Mutex()
-        var recorded: RecordedRefresh? = null
+        val recorded = ArrayDeque<RecordedRefresh>()
     }
 
     private val sources: Map<ProviderId, ProviderPlaybackSource> = sources.associateBy { it.provider }
+
+    private companion object {
+        /** SSO renewal and one access-token recovery are the maximum contiguous chain. */
+        const val MAX_RECORDED_REFRESHES = 2
+    }
 
     private val refreshGates: Map<ProviderId, RefreshGate> =
         sources.map { it.provider }.distinct().associateWith { RefreshGate() }
@@ -100,16 +106,28 @@ internal class NativePlaybackResolver(
     suspend fun committedRefreshRevision(provider: ProviderId, failedRevision: Long): Long? {
         val gate = refreshGates[provider] ?: return null
         return gate.mutex.withLock {
-            val recorded = gate.recorded ?: return@withLock null
-            if (recorded.failedRevision != failedRevision) return@withLock null
             val live = manager.activeProviderSession() ?: return@withLock null
-            if (live.provider != recorded.refreshed.provider ||
-                live.revision != recorded.refreshed.revision ||
-                live.session != recorded.refreshed.session
-            ) {
-                return@withLock null
+            if (live.provider != provider) return@withLock null
+
+            // Follow only exact contiguous edges. A receipt is usable only when its predecessor
+            // revision and full session match the current cursor, and the complete chain ends at
+            // the exact live snapshot. This lets a cancelled tune pinned at R1 adopt R3 after
+            // resolver-owned R1→R2→R3 rotations without accepting a foreign login or a stale
+            // revision that happens to reuse credentials.
+            val receipts = gate.recorded.toList()
+            val first = receipts.indexOfFirst { it.failedRevision == failedRevision }
+            if (first < 0) return@withLock null
+            var revision = failedRevision
+            var session = receipts[first].failedSession
+            for (receipt in receipts.drop(first)) {
+                if (receipt.failedRevision != revision || receipt.failedSession != session) return@withLock null
+                revision = receipt.refreshed.revision
+                session = receipt.refreshed.session
+                if (revision == live.revision && session == live.session) {
+                    return@withLock live.revision
+                }
             }
-            recorded.refreshed.revision
+            null
         }
     }
 
@@ -306,16 +324,14 @@ internal class NativePlaybackResolver(
                 // the successful refresh of the caller's exact failed generation. An external
                 // reauthentication, an import or an A -> B -> A return is a different login and must
                 // reject rather than retune a stream the player no longer owns.
-                val recorded = gate.recorded
-                if (recorded != null &&
-                    recorded.failedRevision == failed.revision &&
-                    recorded.failedSession == failed.session &&
-                    recorded.refreshed.provider == live.provider &&
-                    recorded.refreshed.revision == live.revision &&
-                    recorded.refreshed.session == live.session
-                ) {
-                    return@withLock recorded
+                val recorded = gate.recorded.lastOrNull { receipt ->
+                    receipt.failedRevision == failed.revision &&
+                        receipt.failedSession == failed.session &&
+                        receipt.refreshed.provider == live.provider &&
+                        receipt.refreshed.revision == live.revision &&
+                        receipt.refreshed.session == live.session
                 }
+                if (recorded != null) return@withLock recorded
                 throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
             }
             if (live.revision != failed.revision) {
@@ -392,7 +408,10 @@ internal class NativePlaybackResolver(
                         failedSession = failed.session,
                         refreshed = active,
                         attemptedAccessRefresh = attemptedAccess,
-                    ).also { gate.recorded = it }
+                    ).also {
+                        gate.recorded.addLast(it)
+                        while (gate.recorded.size > MAX_RECORDED_REFRESHES) gate.recorded.removeFirst()
+                    }
                 }
             }
             // A lost compare-and-replace did not record the provider's replacement. Treat a
