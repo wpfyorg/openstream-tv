@@ -656,6 +656,78 @@ class NativePlaybackPlanTest {
         ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
         assertTrue(churnAuth.authorizes(alternateAfterChurn.toHttpUrl()))
 
+        // Media3 tracks one previous snapshot per advertised rendition. Churning B beyond the
+        // bounded snapshot history must not evict A's current positive verdict or its copy proof.
+        val perRenditionAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        val twoRenditionMaster = parsed(
+            perRenditionAuth, trustedRoot, trustedRoot,
+            """
+                #EXTM3U
+                #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.640028,mp4a.40.2"
+                rendition-a.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2"
+                rendition-b.m3u8
+            """.trimIndent(),
+        )
+        val renditionA = "https://playlist.fixture.invalid/live/rendition-a.m3u8"
+        val renditionB = "https://playlist.fixture.invalid/live/rendition-b.m3u8"
+        val a0Key = "https://tv.media.jio.com/key/a0.pkey"
+        val a0 = parsed(
+            perRenditionAuth, renditionA, renditionA,
+            reloadManifest(0, a0Key), parent = twoRenditionMaster,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        val rejectedAKey = "https://tv.media.jio.com/key/a-rejected-before-b-churn.pkey"
+        val rejectedA = parsed(
+            perRenditionAuth, renditionA, renditionA, reloadManifest(1, rejectedAKey),
+            parent = twoRenditionMaster, mediaParent = a0,
+            exchanges = listOf(renditionA to 302, renditionA to 200),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertFalse(perRenditionAuth.authorizes(rejectedAKey.toHttpUrl()))
+        var bPrevious: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist? = null
+        repeat(70) { sequence ->
+            val blockingReload = "$renditionB?_HLS_msn=$sequence"
+            bPrevious = parsed(
+                perRenditionAuth, blockingReload, blockingReload,
+                reloadManifest(sequence, "https://tv.media.jio.com/key/b$sequence.pkey"),
+                parent = twoRenditionMaster, mediaParent = bPrevious,
+            ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        }
+        assertTrue(perRenditionAuth.authorizes(a0Key.toHttpUrl()))
+        assertTrue(perRenditionAuth.authorizes("https://tv.media.jio.com/key/b69.pkey".toHttpUrl()))
+        val aAfterRejectedKey = "https://tv.media.jio.com/key/a-after-rejected.pkey"
+        parsed(
+            perRenditionAuth, renditionA, renditionA, reloadManifest(2, aAfterRejectedKey),
+            parent = twoRenditionMaster,
+            mediaParent = rejectedA.copyWith(rejectedA.startTimeUs, rejectedA.discontinuitySequence),
+        )
+        assertFalse(perRenditionAuth.authorizes(aAfterRejectedKey.toHttpUrl()))
+        // Media3 may discard the rejected reload and still pass its previously verified A0.
+        val a1Key = "https://tv.media.jio.com/key/a1-after-b-churn.pkey"
+        parsed(
+            perRenditionAuth, renditionA, renditionA, reloadManifest(1, a1Key),
+            parent = twoRenditionMaster,
+            mediaParent = a0.copyWith(a0.startTimeUs, a0.discontinuitySequence),
+        )
+        assertTrue(perRenditionAuth.authorizes(a1Key.toHttpUrl()))
+
+        // A current negative on B is retained independently too, and copying it cannot regain
+        // trust through old positive history for B or affect A's separate current proof.
+        val bNegativeKey = "https://tv.media.jio.com/key/b-negative.pkey"
+        val bNegative = parsed(
+            perRenditionAuth, renditionB, renditionB, reloadManifest(70, bNegativeKey),
+            parent = twoRenditionMaster, mediaParent = bPrevious,
+            exchanges = listOf(renditionB to 302, renditionB to 200),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertFalse(perRenditionAuth.authorizes(bNegativeKey.toHttpUrl()))
+        val bAfterNegativeKey = "https://tv.media.jio.com/key/b-after-negative.pkey"
+        parsed(
+            perRenditionAuth, renditionB, renditionB, reloadManifest(71, bAfterNegativeKey),
+            parent = twoRenditionMaster,
+            mediaParent = bNegative.copyWith(bNegative.startTimeUs, bNegative.discontinuitySequence),
+        )
+        assertFalse(perRenditionAuth.authorizes(bAfterNegativeKey.toHttpUrl()))
+        assertTrue(perRenditionAuth.authorizes(a1Key.toHttpUrl()))
+
         // A redirected reload cannot establish trust even when the active master remains retained.
         val redirectedKey = "https://tv.media.jio.com/key/redirected-after-churn.pkey"
         val untrusted = parsed(
