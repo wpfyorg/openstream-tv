@@ -38,12 +38,29 @@ import tv.own.owntv.ui.theme.stageText
 
 internal data class HomeSpotlightProgramme(val current: XtEpgEntry?, val next: XtEpgEntry?)
 
+private fun followsSpotlightBoundary(boundary: Long, start: Long, stop: Long): Boolean =
+    start >= boundary && stop > start
+
 internal fun homeSpotlightProgramme(programmes: List<EpgProgrammeEntity>, now: Long): HomeSpotlightProgramme {
     val current = programmes.filter { now in it.startMs until it.stopMs }.maxByOrNull { it.startMs }
-    val next = programmes.filter { it.startMs >= (current?.stopMs ?: now) && it.stopMs > it.startMs }
+    val boundary = current?.stopMs ?: now
+    val next = programmes.filter { followsSpotlightBoundary(boundary, it.startMs, it.stopMs) }
         .minByOrNull { it.startMs }
     fun EpgProgrammeEntity.summary() = XtEpgEntry(title, description.orEmpty(), startMs, stopMs, id)
     return HomeSpotlightProgramme(current?.summary(), next?.summary())
+}
+
+internal suspend fun resolveHomeSpotlightNext(
+    current: XtEpgEntry?,
+    compactNext: XtEpgEntry?,
+    nextAtOrAfter: suspend (Long) -> XtEpgEntry?,
+): XtEpgEntry? {
+    if (current == null) return compactNext
+    val boundary = current.stopMs
+    fun valid(programme: XtEpgEntry) = followsSpotlightBoundary(boundary, programme.startMs, programme.stopMs)
+    // The compact lookup normally suffices. If it includes an overlap, seek past the
+    // end of the current programme rather than discarding the next slot altogether.
+    return compactNext?.takeIf(::valid) ?: nextAtOrAfter(boundary)?.takeIf(::valid)
 }
 
 /** Read-only channel lead; focus and tuning remain on the history/favourites shelves below. */

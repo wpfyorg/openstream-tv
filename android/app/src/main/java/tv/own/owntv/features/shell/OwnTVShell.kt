@@ -1846,7 +1846,7 @@ fun OwnTVShell(
                     onDismiss = { scope.launch { settingsRepo.setAutoFrameRatePrompted() } },
                 )
             }
-            if (isFull && !inPip && addonHandoff == null) {
+            if (isFull && !inPip) {
                 // Engine state still distinguishes the live edge from catch-up/archive playback for
                 // controls such as direct number tuning. It must not gate the physical CH keys below.
                 val isLiveStream = native != null || liveOnExo || player.isLiveContent
@@ -1901,6 +1901,7 @@ fun OwnTVShell(
                     onPip = dockPlayer, // PiP/dock works for live on either engine now
                     onAudioMode = if (native == null) toAudioMode else null,
                     nativeControlsLimited = native != null,
+                    chromeSuppressed = addonHandoff != null,
                     // The channel-list overlay draws ABOVE the HUD; while it's open the HUD goes inert so
                     // its hide/error focus grabs can't yank D-pad focus off the overlay.
                     inert = showChannelList || showHistoryList || showCategoryBrowser || showSubtitleSearch || showLocalSubPicker || showFolderSubs || showSubFolderPicker || showOtherChannels || archiveFor != null,
@@ -2037,10 +2038,10 @@ fun OwnTVShell(
                     onSelectRecentLiveChannel = selectRecentHudChannel,
                     modifier = Modifier.fillMaxSize(),
                 )
-                goalToast?.let { a ->
+                if (addonHandoff == null) goalToast?.let { a ->
                     tv.own.owntv.features.sports.GoalToast(a, Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(top = 45.mpx, end = 60.mpx))
                 }
-                archiveFor?.let { ch ->
+                if (addonHandoff == null) archiveFor?.let { ch ->
                     tv.own.owntv.features.epg.ProgrammeDayPage(
                         vm = epgVm,
                         channel = ch,
@@ -2051,7 +2052,7 @@ fun OwnTVShell(
                         onDismiss = { archiveFor = null },
                     )
                 }
-                if (showOtherChannels) {
+                if (addonHandoff == null && showOtherChannels) {
                     val s = matchSession
                     if (s == null) showOtherChannels = false
                     else tv.own.owntv.features.sports.OtherChannelsPanel(
@@ -2063,7 +2064,7 @@ fun OwnTVShell(
                 }
                 // OpenSubtitles search overlay (movies/episodes) — drawn above the HUD; the HUD is inert
                 // while it's open so the D-pad stays on the overlay.
-                if (showSubtitleSearch) {
+                if (addonHandoff == null && showSubtitleSearch) {
                     tv.own.owntv.features.subtitles.SubtitleSearchScreen(
                         onDismiss = { showSubtitleSearch = false },
                         modifier = Modifier.fillMaxSize(),
@@ -2072,7 +2073,7 @@ fun OwnTVShell(
                 // Local subtitle-file picker — hosted in a Dialog window, so D-pad focus
                 // can't fall through to the HUD behind; picking imports a managed UTF-8 copy and
                 // attaches it live to whichever engine is playing.
-                if (showLocalSubPicker) {
+                if (addonHandoff == null && showLocalSubPicker) {
                     tv.own.owntv.ui.components.StorageBrowser(
                         title = stringResource(R.string.content_subtitle_select_file),
                         mode = tv.own.owntv.ui.components.BrowseMode.FILE,
@@ -2089,14 +2090,14 @@ fun OwnTVShell(
                         onDismiss = { showLocalSubPicker = false },
                     )
                 }
-                if (showFolderSubs) {
+                if (addonHandoff == null && showFolderSubs) {
                     tv.own.owntv.features.subtitles.FolderSubtitleScreen(
                         onChangeFolder = { showFolderSubs = false; showSubFolderPicker = true },
                         onFailed = { localSubToast.show(subtitleLoadFailed) },
                         onDismiss = { showFolderSubs = false },
                     )
                 }
-                if (showSubFolderPicker) {
+                if (addonHandoff == null && showSubFolderPicker) {
                     tv.own.owntv.ui.components.StorageBrowser(
                         title = stringResource(R.string.player_subtitle_folder_choose),
                         mode = tv.own.owntv.ui.components.BrowseMode.FOLDER,
@@ -2122,7 +2123,9 @@ fun OwnTVShell(
                     }
                 }
                 val reminderText = dueReminder?.let { listOf(it.title, tv.own.owntv.features.epg.reminderEyebrow(it)).joinToString(" · ") }
-                LaunchedEffect(dueReminder?.id, reminderMode) {
+                val canDeliverFullscreenReminder = addonHandoff == null
+                LaunchedEffect(dueReminder?.id, reminderMode, canDeliverFullscreenReminder) {
+                    if (!canDeliverFullscreenReminder) return@LaunchedEffect
                     val r = dueReminder ?: return@LaunchedEffect
                     when (reminderMode) {
                         tv.own.owntv.core.settings.SettingsRepository.ReminderMode.SWITCH -> watchReminder(r)
@@ -2133,7 +2136,7 @@ fun OwnTVShell(
                         tv.own.owntv.core.settings.SettingsRepository.ReminderMode.ASK -> Unit
                     }
                 }
-                if (dueReminder != null && reminderMode == tv.own.owntv.core.settings.SettingsRepository.ReminderMode.ASK) {
+                if (addonHandoff == null && dueReminder != null && reminderMode == tv.own.owntv.core.settings.SettingsRepository.ReminderMode.ASK) {
                     tv.own.owntv.features.epg.ReminderPrompt(
                         reminder = dueReminder,
                         onWatch = { watchReminder(dueReminder) },
@@ -2149,14 +2152,14 @@ fun OwnTVShell(
                 }
                 // Back on a channel whose saved copy was kept: continue from there, or stay live.
                 val timeshiftResumeAt by liveVm.timeshiftResumeAt.collectAsStateWithLifecycle()
-                if (isFull && timeshiftResumeAt != null) {
+                if (addonHandoff == null && isFull && timeshiftResumeAt != null) {
                     tv.own.owntv.ui.components.TimeshiftResumeDialog(
                         onResume = liveVm::resumeTimeshift,
                         onGoLive = liveVm::dismissTimeshiftResume,
                     )
                 }
                 // Left — the playing channel's own provider category.
-                if (showChannelList && isLiveChannel) {
+                if (addonHandoff == null && showChannelList && isLiveChannel) {
                     if (showCategoryBrowser) {
                         // Second Left — every Live TV category beside the chosen one's channels. Back
                         // closes both panes and the list with them.
@@ -2199,7 +2202,7 @@ fun OwnTVShell(
                     }
                 }
                 // Right — recently watched, to hop straight back to the previous channel.
-                if (showHistoryList && isLiveChannel && historyChannels.isNotEmpty()) {
+                if (addonHandoff == null && showHistoryList && isLiveChannel && historyChannels.isNotEmpty()) {
                     tv.own.owntv.features.shell.components.ChannelListOverlay(
                         channels = historyChannels,
                         currentId = previewChannel?.id,

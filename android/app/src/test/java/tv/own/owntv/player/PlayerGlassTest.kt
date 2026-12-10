@@ -182,8 +182,8 @@ class PlayerGlassTest {
     @Test
     fun `back dialogs and remote focus handling survive the restyle`() {
         val hud = moduleFile("src/main/java/tv/own/owntv/player/PlayerHud.kt").readText()
-        assertTrue(hud.contains("BackHandler(enabled = controlsVisible && !forceShow)"))
-        assertTrue(hud.contains("BackHandler(enabled = digitsActive)"))
+        assertTrue(hud.contains("BackHandler(enabled = controlsVisible && !forceShow && !chromeSuppressed)"))
+        assertTrue(hud.contains("BackHandler(enabled = digitsActive && !chromeSuppressed)"))
         assertTrue(hud.contains("when (dialog)"))
         assertTrue(hud.contains("PlayerOkOutcome.SHOW_CONTROLS"))
         assertTrue(hud.contains("PlayerOkOutcome.CHANNEL_LIST"))

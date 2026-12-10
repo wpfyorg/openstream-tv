@@ -34,6 +34,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -143,6 +145,8 @@ fun PlayerHud(
     // D-pad focus off the overlay. The existing dialog guard below covers only the HUD's OWN dialogs;
     // shell-level overlays need this flag. Default false = no behavior change for other callers.
     inert: Boolean = false,
+    /** Hide all HUD chrome during an add-on handoff without disposing its state or key owner. */
+    chromeSuppressed: Boolean = false,
     onChannelUp: (() -> Unit)? = null,
     onChannelDown: (() -> Unit)? = null,
     // Live: open the channel-list overlay (Left while the controls are hidden). Null = not a live channel.
@@ -281,6 +285,7 @@ fun PlayerHud(
     val recentsFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val catchFocus = remember { FocusRequester() }
+    val handoffFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
     // The timeline, and whether the next reveal of the controls lands on it rather than Play.
     val seekFocus = remember { FocusRequester() }
@@ -307,7 +312,7 @@ fun PlayerHud(
     // First Back hides the controls (instead of leaving the channel); with the controls already hidden
     // this handler is disabled, so Back falls through to the shell, which exits the player. Also disabled
     // while an error/dialog is up (a dialog handles its own Back; an error should exit).
-    BackHandler(enabled = controlsVisible && !forceShow) { controlsVisible = false }
+    BackHandler(enabled = controlsVisible && !forceShow && !chromeSuppressed) { controlsVisible = false }
     // Channel zap (live only): a brief "now watching" card on up/down without revealing the full HUD.
     val canZap = onChannelUp != null && onChannelDown != null
     var channelFlash by remember { mutableIntStateOf(0) }
@@ -439,26 +444,39 @@ fun PlayerHud(
         }
     }
     // Back cancels digit entry before it hides/exits controls.
-    BackHandler(enabled = digitsActive) { digitBuffer = ""; tuneOsd = null }
+    BackHandler(enabled = digitsActive && !chromeSuppressed) { digitBuffer = ""; tuneOsd = null }
 
     // Only for the "report this stream" button, whose readout is now gathered off the main thread.
     val hudScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    LaunchedEffect(forceShow) { if (forceShow) controlsVisible = true }
-    LaunchedEffect(controlsVisible, player) { if (controlsVisible) player.refreshStreamChips() }
+    LaunchedEffect(forceShow, chromeSuppressed) {
+        if (forceShow && !chromeSuppressed) controlsVisible = true
+    }
+    LaunchedEffect(controlsVisible, player, chromeSuppressed) {
+        if (controlsVisible && !chromeSuppressed) player.refreshStreamChips()
+    }
     DisposableEffect(showInfo, player) {
         if (showInfo) player.refreshStreamChips()
         player.setBitrateTrackingEnabled(showInfo)
         onDispose { player.setBitrateTrackingEnabled(false) }
     }
-    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert) {
-        // Don't auto-hide under an overlay — hiding is what triggers the catch-all focus grab below.
-        if (controlsVisible && !forceShow && !inert) { delay(4500); controlsVisible = false }
+    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, chromeSuppressed) {
+        // Don't auto-hide under an overlay or handoff — preserve the user's visibility state.
+        if (controlsVisible && !forceShow && !inert && !chromeSuppressed) { delay(4500); controlsVisible = false }
     }
-    LaunchedEffect(controlsVisible, error, dialog, inert, showNextCard) {
+    LaunchedEffect(chromeSuppressed) {
+        if (chromeSuppressed) {
+            // A track/source dialog belongs to the outgoing channel. Preserve the visibility
+            // choice, not the old controls' dialog or pending seek focus.
+            dialog = HudDialog.NONE
+            focusSeekOnShow = false
+            runCatching { handoffFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(controlsVisible, error, dialog, inert, showNextCard, chromeSuppressed) {
         // Never steal focus while a dialog is open (its rows own it) or while a shell overlay is up
         // (inert — the overlay owns the D-pad); when either closes this re-runs and hands focus back.
-        if (dialog != HudDialog.NONE || inert) return@LaunchedEffect
+        if (dialog != HudDialog.NONE || inert || chromeSuppressed) return@LaunchedEffect
         // The next-episode countdown card owns focus while it's up so Play now / Cancel are reachable.
         if (showNextCard) { runCatching { nextFocus.requestFocus() }; return@LaunchedEffect }
         if (controlsVisible) {
@@ -496,7 +514,7 @@ fun PlayerHud(
             // during live playback can only mean "tune to this channel", and swallowing both KeyDown and
             // KeyUp keeps a half-typed number from leaking into whatever else is focused underneath.
             // onTuneToNumber is null outside fullscreen live (see OwnTVShell), so nothing else is affected.
-            if (onTuneToNumber != null && !inert && dialog == HudDialog.NONE) {
+            if (onTuneToNumber != null && !inert && !chromeSuppressed && dialog == HudDialog.NONE) {
                 val digit = keyToDigit(e.key)
                 if (digit != null) {
                     if (e.type == KeyEventType.KeyUp) {
@@ -539,6 +557,9 @@ fun PlayerHud(
                 }
                 return@onPreviewKeyEvent true
             }
+            // Keep dedicated CH ownership through handoff, but do not let other keys reveal or
+            // activate chrome that is intentionally absent. Back remains owned by BackHandler.
+            if (chromeSuppressed) return@onPreviewKeyEvent false
             // Configured player shortcuts run inside this original, stable preview handler. Direct
             // tune above has first priority, so number keys keep changing live channels fullscreen.
             if (remoteShortcuts.enabled && !inert && dialog == HudDialog.NONE && !digitsActive) {
@@ -649,6 +670,16 @@ fun PlayerHud(
             }
         },
     ) {
+        if (chromeSuppressed) {
+            // A stable, non-semantic focus target prevents focus from escaping to UI underneath while
+            // all interactive HUD descendants are removed. CH+/CH- are still handled by the root above.
+            Box(
+                Modifier.fillMaxSize().focusRequester(handoffFocus)
+                    .clearAndSetSemantics { hideFromAccessibility() }
+                    .focusable(),
+            )
+            return@Box
+        }
         if (!controlsVisible && !showNextCard) {
             Box(
                 Modifier.fillMaxSize().focusRequester(catchFocus).focusable()
@@ -936,6 +967,7 @@ fun PlayerHud(
         }
     }
 
+    if (chromeSuppressed) return
     when (dialog) {
         // Track lists are SNAPSHOT once when the dialog opens (re-polled only while still empty —
         // heavy HDR/DTS streams report their tracks late). Reading player.xxxTracks() directly in

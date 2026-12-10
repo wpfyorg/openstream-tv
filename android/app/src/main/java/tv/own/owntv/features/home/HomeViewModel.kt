@@ -450,13 +450,18 @@ class HomeViewModel(
      * stays here is what only a television does with it: the caches keyed to the previous pass, and the
      * hero carousel's position.
      */
-    /** One local guide read for the spotlight even when the Recent shelf is hidden. */
+    /** Bounded local guide reads for the spotlight even when the Recent shelf is hidden. */
     internal suspend fun spotlightProgramme(channel: ChannelEntity, now: Long): HomeSpotlightProgramme {
         val profile = currentProfileId() ?: return HomeSpotlightProgramme(null, null)
         val custom = customize.visibleOnceRead(profile, MediaType.LIVE).filterNotNull().first()
         val offset = settings.epgOffsetMinutes.first()
         val guide = liveGuide.nowNextAt(channel, now, custom, offset)
-        return HomeSpotlightProgramme(guide?.now, guide?.next)
+        val current = guide?.now
+        val next = resolveHomeSpotlightNext(current, guide?.next) { boundary ->
+            liveGuide.programmeAfter(channel, boundary, custom, offset, liveSourceIds = listOf(channel.sourceId))
+                ?.let { tv.own.owntv.core.parser.XtEpgEntry(it.title, it.description, it.startMs, it.stopMs, it.id) }
+        }
+        return HomeSpotlightProgramme(current, next)
     }
 
     private suspend fun loadHomeData(profileId: Long) {
