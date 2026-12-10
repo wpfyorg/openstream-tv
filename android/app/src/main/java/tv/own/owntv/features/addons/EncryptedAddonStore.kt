@@ -94,6 +94,8 @@ internal class EncryptedAddonStore(
             AddonStoreWrite.Written
         } catch (_: SessionCipherException) {
             AddonStoreWrite.Failed
+        } catch (_: AddonException) {
+            AddonStoreWrite.Failed
         } catch (_: IOException) {
             AddonStoreWrite.Failed
         }
