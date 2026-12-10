@@ -686,7 +686,7 @@ class LiveViewModel internal constructor(
         if (!addonHandoffs.authorizeForeground(epoch)) return
         val pending = pendingAddonPick
         if (pending != null && addonHandoffs.isCurrent(pending.token)) {
-            startAddonFrameGate(pending)
+            startAddonFrameGate(pending, retained = nativeTune.value)
         } else {
             nativeHost.foreground()
         }
@@ -2530,18 +2530,21 @@ class LiveViewModel internal constructor(
         pendingAddonPick === pending && addonPlaylist.value?.snapshot === pending.playlist.snapshot &&
             sourceSelection.addonProfileId.value == pending.playlist.snapshot.profileId
 
-    private fun startAddonFrameGate(pending: PendingAddonPick) {
+    private fun startAddonFrameGate(
+        pending: PendingAddonPick,
+        retained: tv.own.owntv.features.playback.NativeTuneUi? = null,
+    ) {
         val epoch = addonHandoffs.frameEpoch(pending.token) ?: return
         addonFrameJob?.cancel()
         addonFrameJob = viewModelScope.launch {
             val playlist = pending.playlist
             val channel = pending.channel
-            val row = playlist.rows[channel.id]
+            val candidateRow = playlist.rows[channel.id]
             // Draw the connecting surface before the old decoder is released on its UI looper.
             // The next frame callbacks leave one traversal for Compose to present that surface.
             repeat(2) { awaitFrame() }
             if (!addonHandoffs.canFinishFrames(pending.token, epoch)) return@launch
-            val installsCurrent = row != null && matchesAddonPick(pending) && try {
+            val installsCurrent = candidateRow != null && matchesAddonPick(pending) && try {
                 addonPlaylists.isCurrent(playlist.snapshot)
             } catch (_: AddonException) {
                 false
@@ -2550,10 +2553,35 @@ class LiveViewModel internal constructor(
             // choice or commit after a background, even if that choice uses the same token again.
             currentCoroutineContext().ensureActive()
             if (!addonHandoffs.canFinishFrames(pending.token, epoch) || pendingAddonPick !== pending) return@launch
-            val pickStillMatches = matchesAddonPick(pending)
+            val pickUsable = installsCurrent && matchesAddonPick(pending)
+            val profile = playlist.snapshot.profileId
+            // A rejected resumed pick must not strand the prior holder. Recheck the adult
+            // profile before restoring it; the holder itself revalidates its playback source.
+            val retainedProfile = if (!pickUsable && retained != null && nativeTune.value === retained &&
+                sourceSelection.addonProfileId.value == profile
+            ) addonPlaylists.activeAdultProfileId() else null
+            currentCoroutineContext().ensureActive()
+            if (pendingAddonPick !== pending) return@launch
+            val result = addonHandoffs.frameResult(
+                pending.token,
+                epoch,
+                pickUsable,
+                retainedUsable = retained != null && retainedProfile == profile &&
+                    sourceSelection.addonProfileId.value == profile && nativeTune.value === retained,
+            )
+            if (result == AddonPlaybackHandoff.FrameResult.SUPERSEDED) return@launch
             pendingAddonPick = null
             try {
-                if (!installsCurrent || !pickStillMatches) return@launch
+                when (result) {
+                    AddonPlaybackHandoff.FrameResult.RESUME_RETAINED -> {
+                        nativeHost.foreground()
+                        return@launch
+                    }
+                    AddonPlaybackHandoff.FrameResult.OPEN_PICK -> Unit
+                    AddonPlaybackHandoff.FrameResult.DROP_PICK, AddonPlaybackHandoff.FrameResult.SUPERSEDED -> return@launch
+                }
+                // Neither successful-path identity checks nor the handover below suspend.
+                val row = checkNotNull(candidateRow)
                 historyJob?.cancel()
                 nativePreviewHost.stop()
                 live.releaseForArchive()

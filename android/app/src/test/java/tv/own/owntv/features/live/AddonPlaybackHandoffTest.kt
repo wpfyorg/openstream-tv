@@ -80,6 +80,26 @@ class AddonPlaybackHandoffTest {
     }
 
     @Test
+    fun `rejected restored pick resumes only a still eligible retained tune`() {
+        val handoffs = AddonPlaybackHandoff()
+        val pick = handoffs.begin()
+        handoffs.background()
+        val foreground = handoffs.requestForeground()
+        assertTrue(handoffs.authorizeForeground(foreground))
+
+        assertEquals(AddonPlaybackHandoff.FrameResult.RESUME_RETAINED, handoffs.frameResult(pick, foreground, false, true))
+        assertEquals(AddonPlaybackHandoff.FrameResult.DROP_PICK, handoffs.frameResult(pick, foreground, false, false))
+        assertEquals(AddonPlaybackHandoff.FrameResult.OPEN_PICK, handoffs.frameResult(pick, foreground, true, true))
+
+        handoffs.background()
+        assertEquals(AddonPlaybackHandoff.FrameResult.SUPERSEDED, handoffs.frameResult(pick, foreground, false, true))
+        val newerForeground = handoffs.requestForeground()
+        assertTrue(handoffs.authorizeForeground(newerForeground))
+        handoffs.begin()
+        assertEquals(AddonPlaybackHandoff.FrameResult.SUPERSEDED, handoffs.frameResult(pick, newerForeground, false, true))
+    }
+
+    @Test
     fun `rejected zap keeps ownership and an older cleanup cannot clear a fresh pick`() {
         val handoffs = AddonPlaybackHandoff()
         val old = handoffs.begin()

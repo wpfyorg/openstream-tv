@@ -18,6 +18,15 @@ internal class AddonPlaybackHandoff {
 
     fun canFinishFrames(token: Long, epoch: Long): Boolean = frameEpoch(token) == epoch
 
+    enum class FrameResult { SUPERSEDED, OPEN_PICK, RESUME_RETAINED, DROP_PICK }
+
+    fun frameResult(token: Long, epoch: Long, pickUsable: Boolean, retainedUsable: Boolean): FrameResult = when {
+        !canFinishFrames(token, epoch) -> FrameResult.SUPERSEDED
+        pickUsable -> FrameResult.OPEN_PICK
+        retainedUsable -> FrameResult.RESUME_RETAINED
+        else -> FrameResult.DROP_PICK
+    }
+
     /** Invalidate any deferred foreground authorization without dropping the pending selection. */
     fun background() {
         visible = false
