@@ -57,6 +57,15 @@ class LiveTopStripContractTest {
     }
 
     @Test
+    fun `search reveal clears the current JioTV browse filter before asking for an unfiltered position`() {
+        val vm = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
+        val reveal = vm.substringAfter("fun revealChannel(").substringBefore("fun revealDone()")
+        val clear = reveal.indexOf("store.setView(account, c.profileId, source, all)")
+        assertTrue(reveal.contains("providerSessions.state.value.revision == active.revision"))
+        assertTrue(clear >= 0 && reveal.indexOf(".positionOf(channel.id") > clear)
+    }
+
+    @Test
     fun `the compact menu keeps real browse controls reachable`() {
         val menu = read("src/main/java/tv/own/owntv/features/live/LiveBrowseMenu.kt")
 

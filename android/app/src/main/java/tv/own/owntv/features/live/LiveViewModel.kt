@@ -1574,15 +1574,28 @@ class LiveViewModel internal constructor(
      * provider folder. Search keeps its own rule — a result is revealed in its own category.
      */
     fun revealChannel(channel: ChannelEntity, preferRemembered: Boolean = false) {
-        // Search's "Go to channel" must always find its channel: the strip's topic/country filters
-        // give way (the position below is computed on the unfiltered query, so a kept filter could
-        // strand the reveal on a list the channel is not in).
+        // Search's Go to channel uses the unfiltered position. Clear the browse filters so an
+        // excluded row cannot shift that position or hide the target.
         requestedFilters.value = LiveBrowseFilters()
         _search.value = ""
         _previewArmed.value = true
         browseTo(channel)
         viewModelScope.launch {
             val c = ctx.first { it.profileId >= 0 }
+            c.jioSourceId?.takeIf { sourceSelection.addonProfileId.value == null }?.let { source ->
+                val active = providerSessions.activeProviderSession()
+                if (active?.provider == tv.own.owntv.providers.ProviderId.JIOTV &&
+                    ctx.value == c && sourceSelection.addonProfileId.value == null &&
+                    providerSessions.state.value.revision == active.revision
+                ) {
+                    val store = jioPlans.store
+                    val account = store.accountKey(active.session)
+                    val all = tv.own.owntv.providers.jiotv.JioTvChannelView.ALL
+                    if (account.isNotBlank() && store.view(account, c.profileId, source) != all) {
+                        store.setView(account, c.profileId, source, all)
+                    }
+                }
+            }
             val sort = settings.sortLive.first()
             val folder = channel.categoryId?.let { LiveKey.Folder(it) }
             val inRail = folder != null &&
