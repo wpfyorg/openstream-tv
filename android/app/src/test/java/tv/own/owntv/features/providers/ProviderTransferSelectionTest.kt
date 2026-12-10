@@ -105,6 +105,21 @@ class ProviderTransferSelectionTest {
     }
 
     @Test
+    fun `missing picker offers a single stable local destination only for encrypted pending output`() {
+        val blank = ProviderTransferUiState()
+        val encrypted = blank.copy(exported = byteArrayOf(1, 2, 3))
+        assertNull(blank.offerLocalDestination("first.ostv").localExportName)
+        assertNull(encrypted.offerLocalDestination("first.ostv").localExportName)
+        val pending = encrypted.copy(exportPickerLaunched = true)
+        assertNull(pending.copy(exportSaving = true).offerLocalDestination("first.ostv").localExportName)
+        val offered = pending.offerLocalDestination("first.ostv").offerLocalDestination("second.ostv")
+        assertEquals("first.ostv", offered.localExportName)
+        assertFalse(offered.exportSaving)
+        assertNull(offered.exportSaved)
+        assertTrue(offered.exported === encrypted.exported)
+    }
+
+    @Test
     fun `only one stalled export write can be in flight`() {
         ExportWriteGate.finish()
         try {

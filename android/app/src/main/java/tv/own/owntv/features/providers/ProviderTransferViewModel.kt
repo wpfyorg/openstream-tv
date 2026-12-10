@@ -1,8 +1,8 @@
 package tv.own.owntv.features.providers
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -45,6 +45,8 @@ data class ProviderTransferUiState(
     val exportedName: String = "openstream-provider-login.ostv",
     /** A picker has already been opened for [exported]; rotation must not open a second one. */
     val exportPickerLaunched: Boolean = false,
+    /** App-generated basename offered only after the system has no save picker. No write yet. */
+    val localExportName: String? = null,
     /** The destination write is still running; do not start or clear a newer export. */
     val exportSaving: Boolean = false,
     /** `true`/`false` when the accepted destination write finished while this flow still owned it. */
@@ -64,6 +66,11 @@ data class ProviderTransferUiState(
     /** An import write owns the file/preview; a late read must not replace it. */
     val importInProgress: Boolean = false,
 ) {
+    internal fun offerLocalDestination(name: String): ProviderTransferUiState =
+        if (exported != null && exportPickerLaunched && !exportSaving && localExportName == null) {
+            copy(localExportName = name)
+        } else this
+
     internal fun discoveryFailed(reason: TransferFailure) =
         copy(candidates = emptyList(), unavailable = emptyMap(), discoveryLoading = false, discoveryFailure = reason)
 
@@ -145,7 +152,7 @@ class ProviderTransferViewModel(
     fun clearExported() {
         exportGeneration.invalidate()
         _state.update {
-            it.copy(exported = null, exportPickerLaunched = false, exportSaving = false)
+            it.copy(exported = null, exportPickerLaunched = false, exportSaving = false, localExportName = null)
         }
     }
 
@@ -157,7 +164,12 @@ class ProviderTransferViewModel(
 
     fun markExportPickerLaunched() = _state.update { it.copy(exportPickerLaunched = true) }
 
-    fun clearExportSaved() = _state.update { it.copy(exportSaved = null) }
+    fun offerLocalExport() {
+        val name = "openstream-provider-login-${UUID.randomUUID()}.ostv"
+        _state.update { it.offerLocalDestination(name) }
+    }
+
+    fun clearExportSaved() = _state.update { it.copy(exportSaved = null, localExportName = null) }
 
     /**
      * Runs the accepted destination write on the view-model scope so a configuration change cannot
@@ -173,9 +185,11 @@ class ProviderTransferViewModel(
      * a write may still be in flight. A late completion only clears the gate; it never touches a
      * newer export's state.
      */
-    fun saveAcceptedExport(uri: Uri, write: suspend (Uri, ByteArray) -> Boolean) {
-        val bytes = _state.value.exported ?: return
-        if (_state.value.exportSaving) return
+    fun saveAcceptedExport(localName: String? = null, write: suspend (ByteArray) -> Boolean) {
+        val pending = _state.value
+        val bytes = pending.exported ?: return
+        // Never pair a stale button or document-picker result with a different destination.
+        if (pending.exportSaving || !pending.exportPickerLaunched || localName != pending.localExportName) return
         if (!ExportWriteGate.tryStart()) {
             // The previous write is still blocked on the document provider. Release this form but
             // do not start another blocking write.
@@ -186,7 +200,7 @@ class ProviderTransferViewModel(
         _state.update { it.copy(exportSaving = true) }
         val job = viewModelScope.launch {
             val saved = try {
-                write(uri, bytes)
+                write(bytes)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -291,6 +305,7 @@ class ProviderTransferViewModel(
                 exported = null,
                 exportSaved = null,
                 exportPickerLaunched = false,
+                localExportName = null,
                 exportSelection = selected,
                 exportSelectionTouched = true,
             )

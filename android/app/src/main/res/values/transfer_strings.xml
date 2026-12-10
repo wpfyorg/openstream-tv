@@ -66,7 +66,10 @@
     <string name="ost_transfer_loading_logins">Loading saved provider logins…</string>
     <string name="ost_transfer_file_selected">File selected</string>
     <string name="ost_transfer_export_saving">Saving…</string>
-    <string name="ost_transfer_error_export_picker">This device has no system save picker. Export is unavailable here; use another device to create the encrypted login file.</string>
+    <string name="ost_transfer_export_no_picker">This device has no system file picker</string>
+    <string name="ost_transfer_export_local_note">You can save the encrypted file in Android/data/%1$s/files/OwnTV instead. Nothing is saved unless you confirm.</string>
+    <string name="ost_transfer_export_save_local">Save in app folder</string>
+    <string name="ost_transfer_export_local_done">Encrypted login saved to Android/data/%1$s/files/OwnTV/%2$s</string>
     <string name="ost_transfer_import_pick_local">Choose an .ostv file from this device</string>
     <string name="ost_transfer_import_browse_local">Browse local files</string>
     <string name="ost_transfer_import_no_local_files">No app-accessible folder is available. Copy the .ostv file into OpenStream TV\'s own folder, or use another device.</string>
