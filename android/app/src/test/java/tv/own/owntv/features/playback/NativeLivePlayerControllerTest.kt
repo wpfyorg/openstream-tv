@@ -572,7 +572,7 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
-    fun `a resolver refresh during resolution consumes the media auth recovery`() {
+    fun `an SSO-only revision advance leaves the later access recovery available`() {
         val source = FakeTuneSource(initialRevision = 1)
         val engine = FakeEngine()
         val controller = controller(source, engine)
@@ -586,14 +586,14 @@ class NativeLivePlayerControllerTest {
         assertEquals(2L, source.sessions.value.revision)
         assertEquals(1, engine.prepareCount)
 
-        // The stream came from the freshly rotated session. A media 403 must not spend a second
-        // provider refresh for this tune; it lands on the failure panel instead.
+        // Revision advancement alone is not evidence that access credentials were refreshed:
+        // this resolver result represents an SSO-only renewal. A later media 403 can still spend
+        // the one real access-recovery attempt.
         engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
 
-        assertEquals(NativeLivePhase.FAILED, controller.state.value?.phase)
-        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
-        assertEquals(1, source.calls.size)
-        assertEquals(1, engine.prepareCount)
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        assertEquals(listOf(false, true), source.calls.map { it.recoverAuth })
+        assertEquals(2, engine.prepareCount)
     }
 
     @Test
@@ -717,6 +717,34 @@ class NativeLivePlayerControllerTest {
         assertEquals(listOf(false, false, true), source.calls.map { it.recoverAuth })
         assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
         assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun `a failed rolling API access recovery keeps its attributed retry panel`() = runBlocking {
+        val source = FakeTuneSource().apply {
+            makePlayback = { NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true) }
+            failure = {
+                calls.lastOrNull()?.takeIf { it.renewMediaUrl || it.recoverAuth }?.let {
+                    PlaybackResolutionException(
+                        PlaybackFailure.UNAUTHORIZED,
+                        producingRevision = it.revision,
+                        authRefreshAttempted = it.recoverAuth,
+                    )
+                }
+            }
+        }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+
+        assertNull(requireNotNull(engine.renewManifest)())
+
+        assertEquals(listOf(false, true, false), source.calls.map { it.renewMediaUrl })
+        assertEquals(listOf(false, false, true), source.calls.map { it.recoverAuth })
+        assertEquals(NativeLivePhase.FAILED, controller.state.value?.phase)
+        assertEquals(NativeLiveFailure.UNAUTHORIZED, controller.state.value?.failure)
+        assertFalse(controller.closed.value)
+        assertEquals(1, engine.prepareCount)
     }
 
     @Test

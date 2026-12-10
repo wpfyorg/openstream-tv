@@ -138,40 +138,38 @@ internal class NativePlaybackResolver(
 
         if (!allowAuthRefresh) return@withContext resolveOnce(source, requested, channelId)
         if (recoverAuth) {
-            val recovered = refreshForRetry(source, requested).refreshed
-            return@withContext resolveOnce(source, recovered, channelId)
+            return@withContext resolveAfterRefresh(source, refreshForRetryConfirmed(source, requested), channelId)
         }
         val now = nowMillis()
         if (providerRenewalDue(requested.session, now)) {
             // A due access rotation spends the same budget as reactive access recovery. JioTV
             // can instead renew only SSO, so it has not yet tried to replace the access token.
-            var attemptedAccess = attemptsAccessRefresh(requested.session, now)
-            val usable = try {
-                val refresh = refreshForRetry(source, requested, dueAt = now)
+            val (usable, attemptedAccess) = try {
+                val refresh = refreshForRetryConfirmed(source, requested, dueAt = now)
                 // A concurrent tune may have committed a different permitted kind of rotation.
                 // Honor the kind the refresh gate actually recorded for this predecessor.
-                attemptedAccess = refresh.attemptedAccessRefresh
-                refresh.refreshed
+                refresh.refreshed to refresh.attemptedAccessRefresh
             } catch (failure: PlaybackResolutionException) {
                 if (failure.reason != PlaybackFailure.UNAVAILABLE && failure.reason != PlaybackFailure.UNAUTHORIZED ||
                     requested.session.isExpiredAt(nowMillis()) ||
                     activeSession(provider, revision)?.session != requested.session
                 ) throw failure
                 // Failure to refresh is not a playback denial. Try the still-valid access token.
-                requested
+                requested to failure.authRefreshAttempted
             }
             val resolved = try {
                 resolveOnce(source, usable, channelId)
             } catch (failure: PlaybackResolutionException) {
                 if (attemptedAccess || failure.reason != PlaybackFailure.UNAUTHORIZED ||
                     failure.producingRevision != usable.revision
-                ) throw failure
+                ) {
+                    throw failure.afterAccessRefresh(attemptedAccess)
+                }
                 // A confirmed access denial after an SSO-only attempt can spend the remaining
                 // one-access-refresh budget. Never retry an unattributed or second denial here.
-                val recovered = refreshForRetry(source, usable).refreshed
-                resolveOnce(source, recovered, channelId)
+                return@withContext resolveAfterRefresh(source, refreshForRetryConfirmed(source, usable), channelId)
             }
-            return@withContext resolved.copy(authRefreshAttempted = true)
+            return@withContext resolved.copy(authRefreshAttempted = attemptedAccess)
         }
 
         try {
@@ -179,10 +177,22 @@ internal class NativePlaybackResolver(
         } catch (failure: PlaybackResolutionException) {
             if (failure.reason != PlaybackFailure.UNAUTHORIZED) throw failure
             // Exactly one retry: a second denial propagates from resolveOnce.
-            val recovered = refreshForRetry(source, requested).refreshed
-            resolveOnce(source, recovered, channelId)
+            resolveAfterRefresh(source, refreshForRetryConfirmed(source, requested), channelId)
         }
     }
+
+    private suspend fun resolveAfterRefresh(
+        source: ProviderPlaybackSource,
+        refresh: RecordedRefresh,
+        channelId: String,
+    ): ResolvedNativePlayback = try {
+        resolveOnce(source, refresh.refreshed, channelId).copy(authRefreshAttempted = refresh.attemptedAccessRefresh)
+    } catch (failure: PlaybackResolutionException) {
+        throw failure.afterAccessRefresh(refresh.attemptedAccessRefresh)
+    }
+
+    private fun PlaybackResolutionException.afterAccessRefresh(attempted: Boolean) =
+        if (attempted && !authRefreshAttempted) PlaybackResolutionException(reason, producingRevision, true) else this
 
     /** The live snapshot for [provider]/[revision], or null when either has moved on. */
     private suspend fun activeSession(provider: ProviderId, revision: Long): ActiveProviderSession? {
@@ -256,6 +266,26 @@ internal class NativePlaybackResolver(
         dueAt == null || session.provider != ProviderId.JIOTV || providerAccessRenewalDue(session, dueAt)
 
     /**
+     * Runs one auth step and attributes a failed attempt only if its exact input session is still
+     * active. This is especially important after an SSO-only rotation: a subsequent access refresh
+     * refusal belongs to that committed SSO revision, but never to a foreign login or provider.
+     */
+    private suspend fun refreshForRetryConfirmed(
+        source: ProviderPlaybackSource,
+        failed: ActiveProviderSession,
+        dueAt: Long? = null,
+    ): RecordedRefresh = try {
+        refreshForRetry(source, failed, dueAt)
+    } catch (failure: PlaybackResolutionException) {
+        val live = activeSession(failed.provider, failed.revision)
+        throw PlaybackResolutionException(
+            reason = failure.reason,
+            producingRevision = failed.revision.takeIf { live?.session == failed.session },
+            authRefreshAttempted = failure.authRefreshAttempted,
+        )
+    }
+
+    /**
      * Produces the session for one auth step. Rotate or reuse only a refresh tied to the exact
      * active predecessor, and record whether that rotation spent the access recovery budget.
      */
@@ -304,18 +334,19 @@ internal class NativePlaybackResolver(
             // timeout, so this window cannot outlive one refresh. Cancellation before the rotation
             // starts is still preserved, because the check below runs on the caller's job first.
             coroutineContext.ensureActive()
+            val attemptedAccess = attemptsAccessRefresh(live.session, dueAt)
             val refreshedActive = withContext(NonCancellable) {
                 val refreshed = try {
                     if (dueAt != null) source.refreshDue(live.session, dueAt) else source.refresh(live.session)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: PlaybackResolutionException) {
-                    throw failure
+                    throw PlaybackResolutionException(failure.reason, authRefreshAttempted = attemptedAccess)
                 } catch (_: Exception) {
                     // A transport or parse failure is not a confirmed credential rejection: report
                     // it as unavailable so the panel offers a retry rather than a sign-in prompt.
                     // Provider messages are never forwarded.
-                    throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+                    throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE, authRefreshAttempted = attemptedAccess)
                 }
 
                 // Null means the provider cannot refresh (no flow, or the stored credentials do
@@ -325,7 +356,7 @@ internal class NativePlaybackResolver(
                     refreshed == live.session ||
                     refreshed.provider != source.provider
                 ) {
-                    throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+                    throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED, authRefreshAttempted = attemptedAccess)
                 }
 
                 // The provider has already rotated a token, so this commit and its record must not
@@ -360,24 +391,16 @@ internal class NativePlaybackResolver(
                         failedRevision = failed.revision,
                         failedSession = failed.session,
                         refreshed = active,
-                        attemptedAccessRefresh = attemptsAccessRefresh(live.session, dueAt),
+                        attemptedAccessRefresh = attemptedAccess,
                     ).also { gate.recorded = it }
                 }
             }
-            if (refreshedActive == null) {
-                rejectLostRefresh()
-            }
-            refreshedActive
+            // A lost compare-and-replace did not record the provider's replacement. Treat a
+            // local refusal or foreign login as unavailable, never as a credential denial.
+            refreshedActive ?: throw PlaybackResolutionException(
+                PlaybackFailure.UNAVAILABLE,
+                authRefreshAttempted = attemptedAccess,
+            )
         }
     }
-
-    /**
-     * A lost compare-and-replace never persisted or recorded anything, so there is no rotation to
-     * record and the provider's replacement must not be replayed. Whether the exact failed session
-     * survived (a local write refusal) or a different login committed while the refresh was in
-     * flight, the provider accepted the refresh and this is not a credential denial: the caller gets
-     * a retryable availability failure instead of a sign-in prompt.
-     */
-    private fun rejectLostRefresh(): Nothing =
-        throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
 }

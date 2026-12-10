@@ -446,7 +446,6 @@ internal class NativeLivePlayerController(
             // From here this tune owns the exact generation it is resolving. Record the job so a
             // later tune waits for this provider call (and its possible refresh commit) even if
             // this tune is cancelled meanwhile.
-            val resolvedFromRevision = tuneRevision
             resolveJob = coroutineContext[Job]
             val resolveStartedAt = System.nanoTime() / 1_000_000L
             val resolution = try {
@@ -460,7 +459,9 @@ internal class NativeLivePlayerController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: PlaybackResolutionException) {
-                if (renewMediaUrl && tunes.allowsAuthRefresh && id == tuneId && !recoveryUsed &&
+                if (id != tuneId) return@launch
+                if (failure.authRefreshAttempted) recoveryUsed = true
+                if (renewMediaUrl && tunes.allowsAuthRefresh && !recoveryUsed &&
                     failure.reason == PlaybackFailure.UNAUTHORIZED && failure.producingRevision == tuneRevision
                 ) {
                     // The playback API itself, not the CDN, denied the live account session.
@@ -481,10 +482,10 @@ internal class NativeLivePlayerController(
             }
             if (id != tuneId) return@launch
 
-            // A proactive attempt spends the budget even if it fails transiently and the still-valid
-            // access token resolves the stream. In either case, a later media denial must not rotate
-            // the account a second time. A resolver that committed a new revision also spent it.
-            if (resolution.authRefreshAttempted || resolution.revision != resolvedFromRevision) recoveryUsed = true
+            // Only an actual access-credential attempt spends this budget, even if it failed
+            // transiently and the still-valid access token resolved the stream. An SSO-only renewal
+            // can advance the session revision without consuming the one later access recovery.
+            if (resolution.authRefreshAttempted) recoveryUsed = true
 
             // Apply only while the exact generation that produced this stream is still live. A
             // switch, logout or external reauthentication between resolution and apply closes the

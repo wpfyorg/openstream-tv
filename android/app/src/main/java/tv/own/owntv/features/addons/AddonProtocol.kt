@@ -419,7 +419,7 @@ internal object AddonJson {
     fun parseManifest(text: String): AddonManifest = guarded {
         val root = objectOf(text)
         val types = strings(root.optJSONArray("types"), AddonLimits.MAX_TYPES, maxLength = 64)
-        val idPrefixes = strings(root.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200)
+        val idPrefixes = strings(root.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200, preserveWhitespace = true)
         val resources = resources(root.optJSONArray("resources"), types, idPrefixes)
         if (resources.isEmpty()) throw AddonException(AddonFailure.INVALID_MANIFEST)
         AddonManifest(
@@ -503,6 +503,9 @@ internal object AddonJson {
     /** Encode a library snapshot. Unknown fields are dropped; the URL is stored only inside the cipher. */
     fun encodeEntries(entries: List<AddonEntry>): String {
         if (entries.size > AddonLimits.MAX_ADDONS) throw AddonException(AddonFailure.TOO_LARGE)
+        if (entries.mapTo(HashSet()) { it.manifest.id }.size != entries.size) {
+            throw AddonException(AddonFailure.INVALID_DATA)
+        }
         val root = JSONObject().put("version", 1)
         val array = JSONArray()
         entries.forEach { entry ->
@@ -602,7 +605,7 @@ internal object AddonJson {
             resources += AddonResource(
                 name = required(resource, "name", 64),
                 types = strings(resource.optJSONArray("types"), AddonLimits.MAX_TYPES, maxLength = 64),
-                idPrefixes = strings(resource.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200),
+                idPrefixes = strings(resource.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200, preserveWhitespace = true),
             )
         }
         if (resources.isEmpty()) throw AddonException(AddonFailure.INVALID_DATA)
@@ -676,7 +679,7 @@ internal object AddonJson {
                         .ifEmpty { manifestTypes },
                     // A typed resource that omits idPrefixes matches all IDs; only the short
                     // string form inherits the manifest's prefixes (Stremio manifest spec).
-                    idPrefixes = strings(value.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200),
+                    idPrefixes = strings(value.optJSONArray("idPrefixes"), AddonLimits.MAX_TYPES, maxLength = 200, preserveWhitespace = true),
                 )
                 else -> throw AddonException(AddonFailure.INVALID_MANIFEST)
             }
@@ -768,16 +771,20 @@ internal object AddonJson {
             else -> null
         }
         return AddonStream(
-            name = optional(node, "name", 300),
-            title = optional(node, "title", 300),
-            description = optional(node, "description", AddonLimits.MAX_DESCRIPTION),
+            name = streamLabel(node, "name", 300),
+            title = streamLabel(node, "title", 300),
+            description = streamLabel(node, "description", AddonLimits.MAX_DESCRIPTION),
             url = url,
             unsupported = unsupported,
-            filename = hints?.let { optional(it, "filename", 500) } ?: optional(node, "filename", 500),
+            filename = hints?.let { streamLabel(it, "filename", 500) } ?: streamLabel(node, "filename", 500),
             videoSize = hints?.optLongOrNull("videoSize"),
             mediaHeaders = mediaHeaders ?: AddonMediaHeaders.empty,
         )
     }
+
+    // Optional labels are decoration. A malformed label cannot hide another playable choice.
+    private fun streamLabel(node: JSONObject, key: String, maxLength: Int): String? =
+        (node.opt(key) as? String)?.takeIf { it.length <= maxLength }?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun behaviorHints(node: JSONObject?, manifestLevel: Boolean): AddonBehaviorHints =
         AddonBehaviorHints(
@@ -931,7 +938,12 @@ internal object AddonJson {
         return values
     }
 
-    private fun strings(array: JSONArray?, maxItems: Int, maxLength: Int): List<String> {
+    private fun strings(
+        array: JSONArray?,
+        maxItems: Int,
+        maxLength: Int,
+        preserveWhitespace: Boolean = false,
+    ): List<String> {
         if (array == null) return emptyList()
         boundedArray(array, maxItems)
         val values = ArrayList<String>(array.length())
@@ -939,7 +951,8 @@ internal object AddonJson {
             val value = array.opt(index)
             if (value !is String) throw AddonException(AddonFailure.INVALID_DATA)
             if (value.length > maxLength) throw AddonException(AddonFailure.INVALID_DATA)
-            value.trim().takeIf { it.isNotEmpty() }?.let(values::add)
+            val admitted = if (preserveWhitespace) value else value.trim()
+            if (admitted.isNotEmpty()) values += admitted
         }
         return values
     }
