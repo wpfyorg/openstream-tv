@@ -628,6 +628,48 @@ class NativePlaybackPlanTest {
         assertFalse(
             authorization.authorizes("https://tv.media.jio.com/key/selected.pkey?other=private".toHttpUrl()),
         )
+
+        // Use a separate tune to test media verdict eviction without changing the proofs required
+        // by the other controls below. Media3 passes the advertised variant's previous snapshot.
+        val churnAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        val churnMaster = parsed(churnAuth, trustedRoot, trustedRoot, masterManifest)
+        fun reloadManifest(sequence: Int, keyUri: String) = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXT-X-MEDIA-SEQUENCE:$sequence
+            #EXT-X-KEY:METHOD=AES-128,URI="$keyUri"
+            #EXTINF:6.0,
+            segment-$sequence.ts
+        """.trimIndent()
+        var previous: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist? = null
+        repeat(70) { sequence ->
+            val currentKey = "https://tv.media.jio.com/key/churn-$sequence.pkey"
+            previous = parsed(
+                churnAuth, trustedVariant, trustedVariant, reloadManifest(sequence, currentKey),
+                parent = churnMaster, mediaParent = previous,
+            ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        }
+        val alternateAfterChurn = "https://tv.media.jio.com/key/alternate-after-churn.pkey"
+        val latest = parsed(
+            churnAuth, trustedVariant, trustedVariant, reloadManifest(70, alternateAfterChurn),
+            parent = churnMaster, mediaParent = previous,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertTrue(churnAuth.authorizes(alternateAfterChurn.toHttpUrl()))
+
+        // A redirected reload cannot establish trust even when the active master remains retained.
+        val redirectedKey = "https://tv.media.jio.com/key/redirected-after-churn.pkey"
+        val untrusted = parsed(
+            churnAuth, trustedVariant, trustedVariant, reloadManifest(71, redirectedKey),
+            parent = churnMaster, mediaParent = latest,
+            exchanges = listOf(trustedVariant to 302, trustedVariant to 200),
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertFalse(churnAuth.authorizes(redirectedKey.toHttpUrl()))
+        val deniedAfterChurn = "https://tv.media.jio.com/key/denied-after-churn.pkey"
+        parsed(
+            churnAuth, trustedVariant, trustedVariant, reloadManifest(72, deniedAfterChurn),
+            parent = churnMaster, mediaParent = untrusted.copyWith(0L, 0),
+        )
+        assertFalse(churnAuth.authorizes(deniedAfterChurn.toHttpUrl()))
         assertFalse(authorization.authorizes("https://tv.media.jio.com/key/unlisted.pkey?key-token=private".toHttpUrl()))
         assertFalse(authorization.authorizes("https://other.fixture.invalid/key/selected.pkey?key-token=private".toHttpUrl()))
         assertFalse(authorization.authorizes("http://tv.media.jio.com/key/selected.pkey?key-token=private".toHttpUrl()))
