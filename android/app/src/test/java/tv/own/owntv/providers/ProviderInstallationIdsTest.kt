@@ -279,6 +279,34 @@ class ProviderInstallationIdsTest {
     }
 
     @Test
+    fun `repeated repair attempts preserve the distinct JioTV plus ID already handed to the adapter`() {
+        val file = newFile()
+        val originalId = "0123456789abcdef"
+        val original = "${ProviderInstallationIds.KEY_JIO_TV}=$originalId\n" +
+            "${ProviderInstallationIds.KEY_JIO_TV_PLUS}=$originalId\n"
+        file.writeText(original)
+        var writable = false
+        val ids = ProviderInstallationIds(file, writeFile = { target, text ->
+            if (!writable) throw IOException("temporary repair failure")
+            target.writeText(text)
+        })
+
+        val provisional = ids.jioTvPlusAndroidId()
+        assertNotEquals(originalId, provisional)
+        repeat(2) {
+            assertEquals(originalId, ids.requireJioTvDeviceId())
+            assertTrue(runCatching { ids.requireJioTvPlusAndroidId() }.exceptionOrNull() is IOException)
+            assertEquals(provisional, ids.jioTvPlusAndroidId())
+            assertEquals(original, file.readText())
+        }
+        writable = true
+        assertEquals(provisional, ids.requireJioTvPlusAndroidId())
+        val persisted = ProviderInstallationIds(file)
+        assertEquals(originalId, persisted.requireJioTvDeviceId())
+        assertEquals(provisional, persisted.requireJioTvPlusAndroidId())
+    }
+
+    @Test
     fun `an empty readable record is repaired`() {
         val file = newFile()
         requireNotNull(file.parentFile).mkdirs()
