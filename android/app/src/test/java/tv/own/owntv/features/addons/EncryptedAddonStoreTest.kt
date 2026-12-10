@@ -115,8 +115,12 @@ class EncryptedAddonStoreTest {
         val store = EncryptedAddonStore(file, flaky)
         val first = entry()
         assertEquals(AddonStoreWrite.Written, store.write(listOf(first)))
-        val second = first.copy(url = "https://addon.example/other/manifest.json")
+        val duplicate = first.copy(url = "https://addon.example/other/manifest.json")
+        assertEquals(AddonStoreWrite.Failed, store.write(listOf(first, duplicate)))
+        assertEquals(1, writes) // Serialization refusal must not reach encryption.
+        val second = duplicate.copy(manifest = duplicate.manifest.copy(id = "fixture.second"))
         assertEquals(AddonStoreWrite.Failed, store.write(listOf(first, second)))
+        assertEquals(2, writes) // A valid second snapshot still exercises cipher failure.
         val reread = EncryptedAddonStore(file, AesGcmSessionCipher(FixedKeys(key))).read()
         assertTrue(reread is AddonStoreRead.Loaded)
         assertEquals(listOf(first), (reread as AddonStoreRead.Loaded).entries)
