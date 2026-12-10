@@ -85,6 +85,7 @@ internal data class NativePlayback(
 internal data class ResolvedNativePlayback(
     val playback: NativePlayback,
     val revision: Long,
+    /** Whether an access-credential refresh was attempted; SSO-only revision changes do not count. */
     val authRefreshAttempted: Boolean = false,
 )
 
@@ -115,6 +116,8 @@ internal enum class PlaybackFailure {
 internal class PlaybackResolutionException(
     val reason: PlaybackFailure,
     val producingRevision: Long? = null,
+    /** True when this resolution already made its one permitted access-credential refresh attempt. */
+    val authRefreshAttempted: Boolean = false,
 ) : Exception("playback resolution failed: $reason")
 
 /**

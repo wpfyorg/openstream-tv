@@ -22,6 +22,7 @@ internal data class NativeLiveSession(val provider: ProviderId, val revision: Lo
 internal data class NativeLiveResolution(
     val playback: NativePlayback,
     val revision: Long,
+    /** Whether an access-credential refresh was attempted; SSO-only revision changes do not count. */
     val authRefreshAttempted: Boolean = false,
 )
 
