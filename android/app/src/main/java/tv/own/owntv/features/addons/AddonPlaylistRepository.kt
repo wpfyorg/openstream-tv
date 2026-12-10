@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,6 +40,9 @@ internal class AddonPlaylistRepository(
     val guides: AddonGuideReader,
 ) {
     private val writeLock = Mutex()
+    // Serialize disk reads that publish with commit, without waiting for a network rebuild.
+    private val publicationLock = Mutex()
+    private var publicationSequence = 0L
     private val _published = MutableStateFlow<AddonPlaylistSnapshot?>(null)
     val published = _published.asStateFlow()
     val availabilityChanges = published
@@ -60,16 +62,11 @@ internal class AddonPlaylistRepository(
     /** Keep a cached list usable offline, but never use an uninstalled/replaced request identity. */
     suspend fun load(profileId: Long): AddonPlaylistSnapshot? = withContext(Dispatchers.IO) {
         if (activeAdultProfileId() != profileId) return@withContext null
-        val entries = library.load()
-        val snapshot = cache.read(profileId)?.takeIf { it.appliesTo(entries) && activeAdultProfileId() == profileId }
-        if (snapshot == null) return@withContext null
-        var selected: AddonPlaylistSnapshot? = null
-        _published.update { newer ->
-            (newer?.takeIf {
-                it.profileId == profileId && it.updatedAtMs >= snapshot.updatedAtMs && it.appliesTo(entries)
-            } ?: snapshot).also { selected = it }
+        publicationLock.withLock {
+            val snapshot = cache.read(profileId) ?: return@withLock null
+            if (!isCurrent(snapshot)) return@withLock null
+            publishFromDisk(snapshot)
         }
-        selected
     }
 
     suspend fun process(onProgress: (AddonProcessProgress) -> Unit): AddonPlaylistSnapshot? {
@@ -215,23 +212,28 @@ internal class AddonPlaylistRepository(
                     processAll = true, onProgress = onProgress,
                 )
             }
-            currentCoroutineContext().ensureActive()
-            if (activeAdultProfileId() != profileId || addonPlaylistBindings(library.load()) != bindings) {
-                return@withLock null
+            publicationLock.withLock publish@{
+                currentCoroutineContext().ensureActive()
+                val snapshot = AddonPlaylistSnapshot(profileId, System.currentTimeMillis(), bindings, processed)
+                if (!isCurrent(snapshot)) return@publish null
+                if (processed.shouldRetainPrevious(previous?.collection)) {
+                    // The rebuild lock prevented another write since this disk read.
+                    return@publish previous?.let(::publishFromDisk)
+                }
+                if (!cache.write(snapshot)) throw AddonException(AddonFailure.STORAGE)
+                publishNew(snapshot)
             }
-            if (processed.shouldRetainPrevious(previous?.collection)) {
-                val usable = _published.value?.takeIf {
-                    previous != null && it.profileId == profileId && it.installBindings == bindings && it.updatedAtMs == previous.updatedAtMs
-                } ?: previous
-                if (usable != null) _published.value = usable
-                return@withLock usable
-            }
-            val snapshot = AddonPlaylistSnapshot(profileId, System.currentTimeMillis(), bindings, processed)
-            if (!cache.write(snapshot)) throw AddonException(AddonFailure.STORAGE)
-            _published.value = snapshot
-            snapshot
         }
     }
+
+    /** Called under publicationLock for the current durable value. */
+    private fun publishFromDisk(snapshot: AddonPlaylistSnapshot): AddonPlaylistSnapshot =
+        _published.value?.takeIf {
+            it.profileId == snapshot.profileId && it.installBindings == snapshot.installBindings
+        } ?: publishNew(snapshot)
+
+    private fun publishNew(snapshot: AddonPlaylistSnapshot): AddonPlaylistSnapshot =
+        snapshot.copy(publicationOrder = ++publicationSequence).also { _published.value = it }
 
     private fun schedule(profileId: Long) {
         val request = PeriodicWorkRequestBuilder<AddonPlaylistRefreshWorker>(6, TimeUnit.HOURS)

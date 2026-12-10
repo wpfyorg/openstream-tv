@@ -235,7 +235,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             val confirmed = try {
                 kotlinx.coroutines.withTimeoutOrNull(25_000L) {
-                    sourceSelection.select(ref)
+                    if (!sourceSelection.select(ref)) return@withTimeoutOrNull false
                     inventory.first { items -> items.any { it.ref == ref && it.active } }
                     true
                 } == true

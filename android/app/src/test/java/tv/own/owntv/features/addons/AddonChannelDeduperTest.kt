@@ -657,6 +657,19 @@ class AddonChannelDeduperTest {
     }
 
     @Test
+    fun `fallback labels fit the cache without changing opaque playback routes`() {
+        val max = AddonChannelDedupeLimits.MAX_NAME
+        val padded = " ".repeat(max) + "x"
+        val long = "A".repeat(max - 1) + "\uD83D\uDCFA" + "z"
+        val rows = AddonChannelDeduper.dedupe(listOf(
+            candidate(devsChoice, padded, name = padded.take(max)),
+            candidate(devsChoice, long),
+        )).associateBy { it.provenance.itemId }
+        assertEquals("x", rows.getValue(padded).name)
+        assertEquals("A".repeat(max - 1), rows.getValue(long).name)
+    }
+
+    @Test
     fun `Bridge family item ids are bounded by the family ceiling`() {
         // The family ceiling (3,840) is the kernel's item-id bound: a full-length opaque id is
         // admitted, one character past it is rejected with the fixed invalid-data failure.

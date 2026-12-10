@@ -287,13 +287,14 @@ class ShellViewModel(
     /** One selection path for the picker and Settings: playlist, provider, add-on or All. */
     fun selectSource(ref: SourceSelectionRef, onFailure: () -> Unit = {}) {
         viewModelScope.launch {
-            try {
+            val accepted = try {
                 sourceSelection.select(ref)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                onFailure()
+                false
             }
+            if (!accepted) onFailure()
         }
     }
 

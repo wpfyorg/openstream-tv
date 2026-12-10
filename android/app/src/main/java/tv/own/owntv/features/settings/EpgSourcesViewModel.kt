@@ -43,6 +43,9 @@ class EpgSourcesViewModel internal constructor(
     val sources: StateFlow<List<EpgSource>> =
         store.sources.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Current profile scope for profile-owned status, including kids profiles with legacy links. */
+    val activeProfileId = settings.activeProfileId
+
     /** Per-source EPG auto-refresh selection (Off / Startup / staleness threshold). */
     val autoRefresh: StateFlow<Map<Long, EpgRefresh>> = settings.epgAutoRefresh
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -126,7 +129,9 @@ class EpgSourcesViewModel internal constructor(
             when (addonGuides.resyncLegacy(source.id, source.url)) {
                 tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.QUEUED -> return@launch
                 tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.UNAVAILABLE -> {
-                    if (request == legacyResyncRequest) _legacyResyncFailure.value = profile to source.id
+                    if (request == legacyResyncRequest && settings.activeProfileIdNow() == profile) {
+                        _legacyResyncFailure.value = profile to source.id
+                    }
                     return@launch
                 }
                 tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.NOT_PRESET -> Unit

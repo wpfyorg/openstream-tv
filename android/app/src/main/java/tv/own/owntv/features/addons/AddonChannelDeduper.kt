@@ -266,8 +266,7 @@ internal object AddonChannelDeduper {
                 else -> AddonChannelMatch.UNIQUE
             }
             AddonChannelGroup(
-                name = chosen.evidence.name ?: chosen.provenance.itemId
-                    .takeUnless { it.startsWith(AddonLimits.BRIDGE_ID_PREFIX) }.orEmpty(),
+                name = chosen.evidence.name ?: fallbackLabel(chosen.provenance.itemId),
                 kind = chosen.evidence.kind,
                 matchedBy = matchedBy,
                 provenance = chosen.provenance,
@@ -280,7 +279,14 @@ internal object AddonChannelDeduper {
         )
     }
 
-    /** Trims, bounds and sanity-checks one candidate. Only fixed failures leave this object. */
+    private fun fallbackLabel(itemId: String): String {
+        val label = itemId.trim()
+        if (label.startsWith(AddonLimits.BRIDGE_ID_PREFIX)) return String()
+        val bounded = label.take(AddonChannelDedupeLimits.MAX_NAME)
+        return if (bounded.lastOrNull()?.isHighSurrogate() == true) bounded.dropLast(1) else bounded
+    }
+
+    /** Bounds and sanity-checks one candidate. Request identifiers are never trimmed. */
     private fun validate(candidate: AddonChannelCandidate): Row {
         val installId = identifier(candidate.installId, AddonChannelDedupeLimits.MAX_INSTALL_ID)
         val catalogType = identifier(candidate.catalogType, AddonChannelDedupeLimits.MAX_TYPE)

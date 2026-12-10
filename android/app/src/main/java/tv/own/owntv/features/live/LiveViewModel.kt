@@ -422,6 +422,7 @@ class LiveViewModel internal constructor(
     private val _addonFilters = MutableStateFlow<AddonLiveFilters>(AddonLiveFilters())
     internal val addonFilters = _addonFilters.asStateFlow()
     private var addonProfileForFilters: Long? = null
+    private var addonInitializedProfile: Long? = null
     private var addonActivation: Job? = null
     private var preserveAddonPlaybackOnInvalidation = false
 
@@ -491,13 +492,18 @@ class LiveViewModel internal constructor(
      */
     private fun applyAddonSelection(profileId: Long?) {
         if (profileId == null) {
+            val wasInitialized = addonInitializedProfile != null
+            addonInitializedProfile = null
             addonActivation?.cancel()
-            if (addonPlaylist.value == null) return
-            addonPlaylist.value = null
-            invalidateAddonGuide()
-            if (!preserveAddonPlaybackOnInvalidation) stopNativeTune()
+            val hadProjection = addonPlaylist.value != null
+            if (!wasInitialized && !hadProjection) return
+            if (hadProjection) {
+                addonPlaylist.value = null
+                invalidateAddonGuide()
+                if (!preserveAddonPlaybackOnInvalidation) stopNativeTune()
+                stopPreview()
+            }
             preserveAddonPlaybackOnInvalidation = false
-            stopPreview()
             // Back on the provider profile's rail: the remembered scope goes through the same
             // folder/topic invariant as a pick, so a folder remembered under a topic cannot restore
             // a pair whose intersection is empty. The country is independent and stays.
@@ -505,6 +511,16 @@ class LiveViewModel internal constructor(
             _selected.value = regularLiveKey
             _search.value = ""
             return
+        }
+        val isNewAddonSource = addonInitializedProfile != profileId
+        if (isNewAddonSource) {
+            if (addonInitializedProfile == null) regularLiveKey = _selected.value
+            addonInitializedProfile = profileId
+            // Initialize the source transition before any suspending projection work. A newer
+            // metadata publication may supersede this projection, but must not leave the previous
+            // provider's search filtering the newly selected source.
+            _selected.value = LiveKey.All
+            _search.value = ""
         }
         addonActivation?.cancel()
         addonActivation = viewModelScope.launch {
@@ -515,9 +531,10 @@ class LiveViewModel internal constructor(
                 null
             }
             if (sourceSelection.addonProfileId.value != profileId) return@launch
-            if (snapshot != null && playlist != null && (addonPlaylists.published.value !== snapshot ||
-                    addonPlaylists.channelData.data.value.release != playlist.dataRelease ||
-                    !addonPlaylists.isCurrent(snapshot))) return@launch
+            if (snapshot != null && playlist != null && (!addonPlaylists.isCurrent(snapshot) ||
+                    sourceSelection.addonProfileId.value != profileId ||
+                    addonPlaylists.published.value !== snapshot ||
+                    addonPlaylists.channelData.data.value.release != playlist.dataRelease)) return@launch
             if (playlist == null) {
                 // The cache was removed, the add-on set changed, or the profile is no longer
                 // eligible between the selection and this load. Drop the selection so the pill and
@@ -529,11 +546,8 @@ class LiveViewModel internal constructor(
             stopPreview()
             val current = addonPlaylist.value
             if (current != null && current.snapshot.profileId == profileId &&
-                (current.dataRelease != playlist.dataRelease || current.snapshot.updatedAtMs >= playlist.snapshot.updatedAtMs)
+                (current.dataRelease != playlist.dataRelease || current.snapshot.publicationOrder >= playlist.snapshot.publicationOrder)
             ) return@launch
-            if (current == null || current.snapshot.profileId != profileId) regularLiveKey = _selected.value
-            _selected.value = LiveKey.All
-            _search.value = ""
             publishAddonProjection(playlist)
         }
     }
@@ -3140,7 +3154,7 @@ class LiveViewModel internal constructor(
                     ) return@collectLatest
                     val current = addonPlaylist.value
                     if (current == null || current.snapshot.profileId != profile ||
-                        current.snapshot.updatedAtMs < snapshot.updatedAtMs || current.dataRelease != data.release
+                        current.snapshot.publicationOrder < snapshot.publicationOrder || current.dataRelease != data.release
                     ) publishAddonProjection(updated)
                 }
         }

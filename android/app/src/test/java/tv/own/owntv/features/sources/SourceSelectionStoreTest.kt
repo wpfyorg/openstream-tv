@@ -58,10 +58,21 @@ class SourceSelectionStoreTest {
         cached = false
         val store = store()
 
-        store.select(SourceSelectionRef.Addon)
+        assertFalse(store.select(SourceSelectionRef.Addon))
 
         assertFalse(store.addonSelected.value)
         assertFalse(store.addonAvailable.value)
+        assertEquals(5L, defaultSource)
+    }
+
+    @Test
+    fun `an add-on that disappeared from the picker fails without changing the default source`() = runBlocking {
+        val store = store()
+        assertTrue(store.addonAvailable.value)
+        cached = false
+        assertFalse(store.select(SourceSelectionRef.Addon))
+        assertFalse(store.addonAvailable.value)
+        assertFalse(store.addonSelected.value)
         assertEquals(5L, defaultSource)
     }
 
@@ -128,7 +139,7 @@ class SourceSelectionStoreTest {
             id == 7L
         }
         switchDuringRead = true
-        store.select(SourceSelectionRef.Addon)
+        assertFalse(store.select(SourceSelectionRef.Addon))
         assertFalse(store.addonSelected.value)
         assertFalse(store.addonAvailable.value)
     }
