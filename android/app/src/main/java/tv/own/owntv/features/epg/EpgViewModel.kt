@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -438,6 +439,12 @@ class EpgViewModel internal constructor(
      */
     @Volatile private var scopedGuideSources: Set<Long>? = null
     @Volatile private var scopeKnown = false
+    @Volatile private var guideScopeRevision = 0L
+
+    private fun invalidateGuidePrefetch() {
+        guideScopeRevision++
+        prefetchJob?.cancel()
+    }
 
     /** Minutes this channel's guide is shifted by (per-channel override, else the global offset). */
     private fun shiftFor(channel: ChannelEntity): Int =
@@ -450,6 +457,7 @@ class EpgViewModel internal constructor(
         val epgIds = epgSourceStore.getAll().map { it.id }
         val scope = scopedGuideSourceIds(selectedId, sourceIds, epgIds)
         if (scopeKnown && scope != scopedGuideSources) {
+            invalidateGuidePrefetch()
             clearRows()
             _cacheRevision.value++
         }
@@ -533,8 +541,11 @@ class EpgViewModel internal constructor(
         val shift = shiftFor(channel)
         val key = cacheKey(channel, shift)
         cachedRow(key)?.let { return it }
+        val revision = guideScopeRevision
         // The read itself — window, shift and all — is core's; only what to keep is this screen's.
         val list = scopedGuideRow(channel, s.windowStart, s.windowEnd, withText = false)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (revision != guideScopeRevision) return emptyList()
         // An empty answer is not kept: while many rows load at once the provider fallback can still be
         // on its way, and a cached empty row stayed blank until something else re-read it.
         if (list.isNotEmpty()) putRow(key, list)
@@ -558,13 +569,16 @@ class EpgViewModel internal constructor(
         val next = channels.subList((from + 1).coerceAtMost(channels.size), (from + 1 + PREFETCH_AHEAD).coerceAtMost(channels.size))
         if (next.isEmpty()) return
         prefetchJob?.cancel()
+        val revision = guideScopeRevision
         prefetchJob = viewModelScope.launch {
             val s = _state.value
             for (ahead in next) {
                 val key = cacheKey(ahead, shiftFor(ahead))
                 if (cachedRow(key) != null) continue
-                scopedGuideRow(ahead, s.windowStart, s.windowEnd, withText = false)
-                    .takeIf { it.isNotEmpty() }?.let { putRow(key, it) }
+                val rows = scopedGuideRow(ahead, s.windowStart, s.windowEnd, withText = false)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (revision != guideScopeRevision) return@launch
+                if (rows.isNotEmpty()) putRow(key, rows)
             }
         }
     }
@@ -1130,6 +1144,8 @@ class EpgViewModel internal constructor(
      * a race between six stale ones, and the mutex closes the gap while a cancelled load unwinds.
      */
     fun load() {
+        // Invalidate speculative rows immediately, before the serialized reload waits for an older load.
+        invalidateGuidePrefetch()
         val previous = loadJob
         loadJob = viewModelScope.launch {
             previous?.cancelAndJoin()

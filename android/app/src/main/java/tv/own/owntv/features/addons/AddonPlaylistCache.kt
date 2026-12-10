@@ -23,6 +23,8 @@ internal data class AddonPlaylistSnapshot(
     val updatedAtMs: Long,
     val installBindings: Map<String, String>,
     val collection: AddonCombinedCollection,
+    /** In-process publication order; deliberately not serialized or confused with display time. */
+    val publicationOrder: Long = 0,
 ) {
     /** A cached locator is valid only for the exact manifest install it was collected from. */
     fun appliesTo(entries: List<AddonEntry>): Boolean = installBindings == addonPlaylistBindings(entries)
@@ -53,6 +55,18 @@ internal fun addonPlaylistBindings(entries: List<AddonEntry>): Map<String, Strin
                 field(resource.name)
                 fields(resource.types)
                 fields(resource.idPrefixes)
+            }
+            size(entry.manifest.catalogs.size)
+            entry.manifest.catalogs.forEach { catalog ->
+                field(catalog.type)
+                field(catalog.id)
+                field(catalog.name)
+                size(catalog.extras.size)
+                catalog.extras.forEach { extra ->
+                    field(extra.name)
+                    update(byteArrayOf(if (extra.isRequired) 1 else 0))
+                    fields(extra.options)
+                }
             }
         }.digest().joinToString("") { byte ->
             val value = byte.toInt() and 0xff

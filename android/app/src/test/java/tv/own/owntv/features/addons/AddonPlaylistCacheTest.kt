@@ -42,6 +42,7 @@ class AddonPlaylistCacheTest {
         assertFalse(bytes.contains("Synthetic channel"))
         val read = checkNotNull(AddonPlaylistCache(directory, cipher).read(7))
         assertEquals(snapshot.updatedAtMs, read.updatedAtMs)
+        assertEquals(0L, read.publicationOrder) // volatile order never changes the v1 disk format
         assertEquals(listOf(group), read.collection.groups)
         assertEquals(status, read.collection.status)
         assertTrue(read.appliesTo(listOf(entry)))
@@ -76,6 +77,27 @@ class AddonPlaylistCacheTest {
         assertFalse(snapshot.appliesTo(listOf(entry.copy(manifest = entry.manifest.copy(version = "2.1.0")))))
     }
 
+    @Test fun `catalogue identity requirements and order invalidate cached bindings`() {
+        val original = addonPlaylistBindings(listOf(entry))
+        assertEquals(original, addonPlaylistBindings(listOf(entry.copy(manifest = entry.manifest.copy(catalogs = entry.manifest.catalogs.toList())))))
+        val catalog = entry.manifest.catalogs.first()
+        val changedId = entry.copy(manifest = entry.manifest.copy(catalogs = listOf(catalog.copy(id = catalog.id + "-replacement"))))
+        val changedRequirement = entry.copy(manifest = entry.manifest.copy(catalogs = listOf(
+            catalog.copy(extras = catalog.extras + AddonExtra("genre", true, listOf("News"))),
+        )))
+        val orderedCatalogs = listOf(catalog, catalog.copy(id = catalog.id + "-second"))
+        val ordered = entry.copy(manifest = entry.manifest.copy(catalogs = orderedCatalogs))
+        val changedOrder = ordered.copy(manifest = ordered.manifest.copy(catalogs = orderedCatalogs.reversed()))
+        assertFalse(snapshot.copy(installBindings = original).appliesTo(listOf(changedId)))
+        assertFalse(snapshot.copy(installBindings = original).appliesTo(listOf(changedRequirement)))
+        val collisionLeft = entry.copy(manifest = entry.manifest.copy(catalogs = listOf(catalog.copy(id = "a", name = "bc"))))
+        val collisionRight = entry.copy(manifest = entry.manifest.copy(catalogs = listOf(catalog.copy(id = "ab", name = "c"))))
+        assertFalse(addonPlaylistBindings(listOf(collisionLeft)) == addonPlaylistBindings(listOf(collisionRight)))
+        val orderedBindings = addonPlaylistBindings(listOf(ordered))
+        assertEquals(orderedBindings, addonPlaylistBindings(listOf(ordered.copy(manifest = ordered.manifest.copy(catalogs = orderedCatalogs.toList())))))
+        assertFalse(orderedBindings == addonPlaylistBindings(listOf(changedOrder)))
+    }
+
     @Test fun `resource type and prefix boundaries keep different stream declarations distinct`() {
         val typeBound = entry.copy(manifest = entry.manifest.copy(resources = listOf(
             AddonResource("stream", listOf("tv"), emptyList()),
@@ -87,6 +109,21 @@ class AddonPlaylistCacheTest {
         assertTrue(bound.appliesTo(listOf(typeBound)))
         assertFalse(bound.appliesTo(listOf(prefixBound)))
         assertFalse(bound.appliesTo(listOf(typeBound.copy(manifest = typeBound.manifest.copy(resources = emptyList())))))
+    }
+
+    @Test fun `publication order accepts clock rollback and a verified withdrawal`() {
+        val olderDisplayTime = snapshot.copy(updatedAtMs = 1_000, publicationOrder = 2)
+        val newerPublication = snapshot.copy(updatedAtMs = 900, publicationOrder = 3)
+        assertTrue(newerPublication.updatedAtMs < olderDisplayTime.updatedAtMs)
+        assertTrue(newerPublication.publicationOrder > olderDisplayTime.publicationOrder)
+        val empty = newerPublication.copy(
+            updatedAtMs = 800,
+            publicationOrder = 4,
+            collection = AddonCombinedCollection(emptyList(), status.copy(contributingInstalls = 0)),
+        )
+        assertTrue(empty.publicationOrder > newerPublication.publicationOrder)
+        assertTrue(empty.collection.groups.isEmpty())
+        assertEquals(0, AddonLivePlaylist.project(empty, listOf(entry)).channels.size)
     }
 
     @Test fun `only complete empty refreshes can persist an authoritative withdrawal`() {

@@ -66,9 +66,13 @@ internal class AddonPresetGuides(
         // Metadata releases can add/remove guide bindings without changing consent. Reconcile only
         // the affected active-profile timers, and do not reset periodic schedules on every release.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // Do not reconcile the initial empty StateFlow placeholder against persisted timers.
+            // load() publishes the bundled/cached metadata before the collector may cancel or update
+            // any existing periodic work.
+            metadata.load()
             settings.activeProfileId.combine(metadata.data) { profile, data -> profile to data }
                 .collect { (profile, data) ->
-                    if (!canUse(profile)) return@collect
+                    if (data.release <= 0 || !canUse(profile)) return@collect
                     mutex.withLock {
                         if (!canUse(profile)) return@withLock
                         loadLocked()
@@ -215,8 +219,10 @@ internal class AddonPresetGuides(
             for (record in _subscriptions.value.filter { it.key.profile == profile }) {
                 // Reinstall a timer on profile re-entry if bindings became available while this
                 // authorization was inactive; do not reset an unchanged periodic schedule.
-                val has = hasBindings(record, data)
-                if (knownBindings.put(record.authorization, has) != has) configureTimer(record)
+                if (data.release > 0) {
+                    val has = hasBindings(record, data)
+                    if (knownBindings.put(record.authorization, has) != has) configureTimer(record)
+                }
                 if (!started.add(record.authorization)) continue
                 if (record.refresh.mode == EpgAutoRefresh.STARTUP || due(record, data, System.currentTimeMillis())) enqueue(record)
             }
@@ -296,7 +302,11 @@ internal class AddonPresetGuides(
 
     private fun configureTimer(record: AddonGuideSubscription) {
         val threshold = record.refresh.thresholdMs
-        if (threshold == null || !hasBindings(record, metadata.data.value)) {
+        val data = metadata.data.value
+        // An unavailable pack is not evidence that a preset was removed. An explicit Off
+        // policy can still cancel its timer even while metadata is unavailable.
+        if (threshold != null && data.release <= 0) return
+        if (threshold == null || !hasBindings(record, data)) {
             work.cancelUniqueWork(timerName(record.key))
             return
         }

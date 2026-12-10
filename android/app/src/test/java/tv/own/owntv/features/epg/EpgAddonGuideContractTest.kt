@@ -97,6 +97,44 @@ class EpgAddonGuideContractTest {
     }
 
     @Test
+    fun `preset timer reconciliation waits for loaded metadata`() {
+        val guides = read("src/main/java/tv/own/owntv/features/addons/AddonPresetGuides.kt")
+        val init = guides.substringAfter("init {").substringBefore("private suspend fun canUse")
+        assertTrue(init.indexOf("metadata.load()") in 1 until init.indexOf("settings.activeProfileId.combine(metadata.data)"))
+        assertTrue(init.contains("configureTimer(record)"))
+        val timer = guides.substringAfter("private fun configureTimer(").substringBefore("private fun ")
+        val unavailable = timer.indexOf("if (threshold != null && data.release <= 0) return")
+        assertTrue(unavailable >= 0 && timer.indexOf("work.cancelUniqueWork(timerName(record.key))") > unavailable)
+        assertTrue(timer.contains("if (threshold == null || !hasBindings(record, data))"))
+    }
+
+    @Test
+    fun `prefetch rows cannot publish after a guide reload or scope change`() {
+        val epg = read("src/main/java/tv/own/owntv/features/epg/EpgViewModel.kt")
+        val prefetch = epg.substringAfter("private fun prefetchAfter(channel: ChannelEntity)")
+            .substringBefore("/** One channel's programmes")
+        assertTrue(prefetch.contains("val revision = guideScopeRevision"))
+        assertTrue(prefetch.indexOf("scopedGuideRow(ahead") < prefetch.indexOf("currentCoroutineContext().ensureActive()"))
+        assertTrue(prefetch.indexOf("currentCoroutineContext().ensureActive()") < prefetch.indexOf("if (revision != guideScopeRevision)"))
+        assertTrue(prefetch.indexOf("if (revision != guideScopeRevision)") < prefetch.indexOf("putRow(key, rows)"))
+        val visibleRow = epg.substringAfter("suspend fun programmesFor(channel: ChannelEntity)").substringBefore("private fun prefetchAfter(")
+        val rejectOld = visibleRow.indexOf("if (revision != guideScopeRevision) return emptyList()")
+        assertTrue(rejectOld >= 0 && visibleRow.indexOf("putRow(key, list)") > rejectOld)
+        assertTrue(epg.contains("fun load() {\n        // Invalidate speculative rows immediately"))
+        assertTrue(epg.contains("if (scopeKnown && scope != scopedGuideSources) {\n            invalidateGuidePrefetch()"))
+    }
+
+    @Test
+    fun `legacy resync failure is visible only in the profile that attempted it`() {
+        val screen = read("src/main/java/tv/own/owntv/features/settings/EpgSourcesScreen.kt")
+        val viewModel = read("src/main/java/tv/own/owntv/features/settings/EpgSourcesViewModel.kt")
+        assertTrue(screen.contains("legacyResyncFailure == (activeProfileId to source.id)"))
+        assertTrue(screen.contains("vm.activeProfileId.collectAsStateWithLifecycle(initialValue = null)"))
+        assertTrue(viewModel.contains("settings.activeProfileIdNow() == profile"))
+        assertTrue(viewModel.contains("_legacyResyncFailure.value = profile to source.id"))
+    }
+
+    @Test
     fun `add-on artwork uses the bounded add-on loader only`() {
         val stage = read("src/main/java/tv/own/owntv/features/epg/GuideStage.kt")
         assertTrue(stage.contains("addonArtwork = channel.isAddonGuideRow()"))

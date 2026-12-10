@@ -108,12 +108,14 @@ class SourceSelectionStore(
         _addonProfile.value = null
     }
 
-    suspend fun select(ref: SourceSelectionRef): Unit = selectionMutex.withLock {
+    /** False when an add-on disappeared or became ineligible before selection. */
+    suspend fun select(ref: SourceSelectionRef): Boolean = selectionMutex.withLock {
         when (ref) {
             SourceSelectionRef.Addon -> {
                 val profile = cachedAdultProfile()
                 _addonAvailable.value = profile != null
                 _addonProfile.value = profile
+                if (profile == null) return@withLock false
             }
             SourceSelectionRef.All -> {
                 clearAddon()
@@ -147,5 +149,6 @@ class SourceSelectionStore(
                 setDefaultSource(ref.sourceId)
             }
         }
+        true
     }
 }
