@@ -659,16 +659,14 @@ class NativePlaybackPlanTest {
         // Media3 tracks one previous snapshot per advertised rendition. Churning B beyond the
         // bounded snapshot history must not evict A's current positive verdict or its copy proof.
         val perRenditionAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
-        val twoRenditionMaster = parsed(
-            perRenditionAuth, trustedRoot, trustedRoot,
-            """
-                #EXTM3U
-                #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.640028,mp4a.40.2"
-                rendition-a.m3u8
-                #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2"
-                rendition-b.m3u8
-            """.trimIndent(),
-        )
+        val twoRenditionManifest = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.640028,mp4a.40.2"
+            rendition-a.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2"
+            rendition-b.m3u8
+        """.trimIndent()
+        val twoRenditionMaster = parsed(perRenditionAuth, trustedRoot, trustedRoot, twoRenditionManifest)
         val renditionA = "https://playlist.fixture.invalid/live/rendition-a.m3u8"
         val renditionB = "https://playlist.fixture.invalid/live/rendition-b.m3u8"
         val a0Key = "https://tv.media.jio.com/key/a0.pkey"
@@ -794,6 +792,48 @@ class NativePlaybackPlanTest {
             }
             appendLine("#EXT-X-ENDLIST")
         }
+        // A long snapshot of B can evict A's exact keys without evicting A's snapshot verdict.
+        // Only a verified reload on the same rendition can restore those keys, and then only
+        // from the previous snapshot Media3 actually retains.
+        val keyCacheAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        val keyCacheMaster = parsed(keyCacheAuth, trustedRoot, trustedRoot, twoRenditionManifest)
+        val nextAKey = "https://tv.media.jio.com/key/next-a.pkey"
+        val retainedManifest = reloadManifest(100, a0Key) + "\n" + """
+            #EXT-X-KEY:METHOD=AES-128,URI="$nextAKey"
+            #EXTINF:6.0,
+            segment-101.ts
+        """.trimIndent()
+        val retainedSnapshot = parsed(
+            keyCacheAuth, renditionA, renditionA, retainedManifest, parent = keyCacheMaster,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertTrue(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        val dvrB = rotatingKeys.removeSuffix("#EXT-X-ENDLIST\n")
+        val fullB = parsed(
+            keyCacheAuth, renditionB, renditionB, dvrB, parent = keyCacheMaster,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertFalse(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        parsed(
+            keyCacheAuth, renditionB, renditionB, dvrB,
+            parent = keyCacheMaster, mediaParent = retainedSnapshot,
+        )
+        assertFalse(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        val unchangedA = "$renditionA?_HLS_msn=102"
+        parsed(
+            keyCacheAuth, unchangedA, unchangedA, retainedManifest,
+            parent = keyCacheMaster, mediaParent = retainedSnapshot,
+        )
+        assertTrue(keyCacheAuth.authorizes(a0Key.toHttpUrl()))
+        assertTrue(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        val nextBManifest = dvrB.replace("#EXT-X-TARGETDURATION:6", "#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:1")
+        parsed(keyCacheAuth, renditionB, renditionB, nextBManifest, parent = keyCacheMaster, mediaParent = fullB)
+        assertFalse(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        parsed(
+            keyCacheAuth, unchangedA, unchangedA, retainedManifest.replace(nextAKey, equalKey),
+            parent = keyCacheMaster, mediaParent = retainedSnapshot,
+        )
+        assertTrue(keyCacheAuth.authorizes(nextAKey.toHttpUrl()))
+        assertFalse(keyCacheAuth.authorizes(equalKey.toHttpUrl()))
+
         parsed(authorization, trustedVariant, trustedVariant, rotatingKeys)
         assertFalse(authorization.authorizes("https://tv.media.jio.com/key/0.pkey".toHttpUrl()))
         assertTrue(authorization.authorizes("https://tv.media.jio.com/key/256.pkey".toHttpUrl()))

@@ -160,12 +160,15 @@ internal class HlsKeyUriAuthorization(
                     resolvedUriDigest != null && trustedParents &&
                         (directRootVariantUri == null ||
                             parsedUri != null && compatibleDirectRootReload(directRootVariantUri, parsedUri)) &&
-                        recordParsedPlaylist(uri, parsed, resolvedUriDigest, directRootParser, accepted)
+                        recordParsedPlaylist(
+                            uri, parsed, resolvedUriDigest, directRootParser,
+                            priorMediaSnapshot.takeUnless { accepted },
+                        )
                 } catch (_: Exception) {
                     false
                 }
-                // A verified but discarded load must neither add proof nor turn an unchanged
-                // snapshot into an explicit negative. Actual provenance failures still fail closed.
+                // A verified but discarded load can refresh keys from the retained snapshot, but
+                // cannot publish its own verdict or turn an unchanged snapshot into a negative.
                 if (accepted || !trusted) rememberPlaylistVerdict(parsed, trusted, accepted)
                 return parsed
             } finally {
@@ -232,14 +235,24 @@ internal class HlsKeyUriAuthorization(
         playlist: HlsPlaylist,
         resolvedUriDigest: String,
         directRootParser: Boolean,
-        accepted: Boolean,
+        retainedMediaSnapshot: HlsMediaPlaylist?,
     ): Boolean {
         val parsedUri = uri.toString().toHttpUrlOrNull() ?: return false
         if (digest(parsedUri.toString()) != resolvedUriDigest) return false
         val playlistBase = playlist.baseUri.toHttpUrlOrNull() ?: return false
         if (digest(playlistBase.toString()) != resolvedUriDigest) return false
-        val mediaPlaylist = playlist as? HlsMediaPlaylist ?: return playlist is HlsMultivariantPlaylist
-        if (!accepted) return true // The transport was verified; the tracker keeps its previous media.
+        val loaded = playlist as? HlsMediaPlaylist ?: return playlist is HlsMultivariantPlaylist
+        val mediaPlaylist = if (retainedMediaSnapshot == null) {
+            loaded
+        } else {
+            // Another rendition may have evicted these keys since the last load. Replenish the
+            // exact keys of the snapshot Media3 still uses, never those in the discarded response.
+            val rendition = mediaRenditionKey(loaded) ?: return true
+            if (mediaRenditionKey(retainedMediaSnapshot) != rendition || !isTrustedParent(retainedMediaSnapshot)) {
+                return true
+            }
+            retainedMediaSnapshot
+        }
         synchronized(trustedDirectRootMediaUris) {
             // Keep the original direct-root media identity separate from subsequent blocking
             // reload URIs. A reload may vary only by Media3's documented HLS reload parameters.
@@ -257,8 +270,7 @@ internal class HlsKeyUriAuthorization(
         synchronized(authorizedKeyUriDigests) {
             if (invalidated) return false
             keyUriDigests.forEach { uriDigest ->
-                // Re-touch keys in every parsed snapshot so active proofs remain newest in
-                // the bounded set and stale/noncurrent proofs are evicted first.
+                // Keep keys from the active snapshot newest so stale proofs are evicted first.
                 authorizedKeyUriDigests.remove(uriDigest)
                 if (authorizedKeyUriDigests.size >= MAX_AUTHORIZED_KEY_URIS) {
                     authorizedKeyUriDigests.remove(authorizedKeyUriDigests.first())
