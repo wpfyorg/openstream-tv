@@ -79,7 +79,9 @@ class PlayerHudLiveStripContractTest {
         assertTrue(shell.contains("liveVm.observeHistoryChannels(30).collect"))
         assertTrue(shell.contains("liveVm.isVisibleToActiveProfile(it)"))
         assertTrue(shell.contains("if (liveVm.isVisibleToActiveProfile(channel))"))
-        assertTrue(shell.contains("liveVm.ensurePlayingByIdAsync(channel.id)"))
+        val recentPick = shell.substringAfter("val selectRecentHudChannel:").substringBefore("val historyNowPlaying")
+        assertTrue(recentPick.contains("liveVm.ensurePlayingByIdAsync("))
+        assertTrue(recentPick.contains("onExternalPlayback ="))
         // The strip is a real, bounded 5×2 watch-history grid; it has no filler cards and carries
         // channel entities only (never stream URLs) into the UI.
         val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")

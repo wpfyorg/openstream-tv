@@ -67,9 +67,15 @@ fun blurArgbPixels(pixels: IntArray, width: Int, height: Int, radius: Int): IntA
     val r = radius
     val w = width
     val h = height
-    if (w < 3 || h < 3 || r < 1 || pixels.size < w * h) return pixels
+    // Validate the product in Long before allocating or indexing: public callers may supply
+    // dimensions whose Int product wraps (for example 65,536 × 65,536).
+    val pixelCount = w.toLong() * h.toLong()
+    if (w < 3 || h < 3 || r < 1 || pixelCount > Int.MAX_VALUE || pixels.size.toLong() < pixelCount) {
+        return pixels
+    }
 
-    val tmp = IntArray(w * h)
+    val count = pixelCount.toInt()
+    val tmp = IntArray(count)
     val a = pixels
     val b = tmp
 

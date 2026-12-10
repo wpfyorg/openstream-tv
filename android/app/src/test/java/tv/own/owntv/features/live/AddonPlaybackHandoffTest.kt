@@ -10,8 +10,30 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.features.addons.AddonCombinedCollection
+import tv.own.owntv.features.addons.AddonCombinedStatus
+import tv.own.owntv.features.addons.AddonPlaylistSnapshot
 
 class AddonPlaybackHandoffTest {
+    @Test
+    fun `a new playlist publication invalidates a pending pick before Live replaces its projection`() {
+        val first = AddonPlaylistSnapshot(
+            profileId = 7,
+            updatedAtMs = 1234,
+            installBindings = mapOf("fixture" to "unchanged-binding"),
+            collection = AddonCombinedCollection(emptyList(), AddonCombinedStatus(1, 0, 0, 0, 0, 0, 0, 1, 0)),
+            publicationOrder = 1,
+        )
+        val second = first.copy(publicationOrder = 2)
+        assertTrue(matchesPendingAddonPublication(first, first, first, 7))
+        // The installation and adult profile still match, but the visible row came from S1.
+        assertFalse(matchesPendingAddonPublication(first, first, second, 7))
+        assertFalse(matchesPendingAddonPublication(first, first, null, 7))
+        assertFalse(matchesPendingAddonPublication(second, first, second, 7))
+        assertFalse(matchesPendingAddonPublication(second, second, second, 8))
+        assertTrue(matchesPendingAddonPublication(second, second, second, 7))
+    }
+
     @Test
     fun `accepted zap suppresses the older tune while the newer tune is still deferred`() = runBlocking {
         val handoffs = AddonPlaybackHandoff()

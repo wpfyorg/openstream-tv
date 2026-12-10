@@ -2,6 +2,15 @@ package tv.own.owntv.features.live
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import tv.own.owntv.features.addons.AddonPlaylistSnapshot
+
+/** A pending selection cannot outlive its exact publication, even if UI projection lags behind. */
+internal fun matchesPendingAddonPublication(
+    picked: AddonPlaylistSnapshot,
+    projected: AddonPlaylistSnapshot?,
+    published: AddonPlaylistSnapshot?,
+    activeProfile: Long?,
+): Boolean = picked === projected && picked === published && picked.profileId == activeProfile
 
 /** Main-thread ownership of the connecting surface while an add-on tune awaits its frames. */
 internal class AddonPlaybackHandoff {

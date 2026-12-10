@@ -22,7 +22,6 @@ BRAND = re.compile(
     r"""(?<![A-Za-z0-9./@-])own[ \u00a0-]*tv(?![A-Za-z0-9/_@]|\.[A-Za-z0-9]|-[^\s<>()"'/]*[./@][A-Za-z0-9])""",
     re.IGNORECASE,
 )
-LEGACY_BACKUP = re.compile(r"\bowntv-[^\s<>\"/]+\.own\b", re.IGNORECASE)
 URL = re.compile(r"(https?://[^\s<>]+)", re.IGNORECASE)
 ET.register_namespace("xliff", "urn:oasis:names:tc:xliff:document:1.2")
 
@@ -30,7 +29,19 @@ ET.register_namespace("xliff", "urn:oasis:names:tc:xliff:document:1.2")
 def rebrand(value: str | None) -> str | None:
     if not value:
         return value
-    return "".join(part if i % 2 else BRAND.sub("OpenStream TV", LEGACY_BACKUP.sub("owntv-backup.own", part)) for i, part in enumerate(URL.split(value)))
+    return "".join(part if i % 2 else BRAND.sub("OpenStream TV", part) for i, part in enumerate(URL.split(value)))
+
+
+def localize_hindi_language_count(item: ET.Element) -> None:
+    """Use count-neutral Hindi wording while retaining the upstream xliff argument."""
+    placeholder = next(
+        (child for child in item if child.tag == "{urn:oasis:names:tc:xliff:document:1.2}g" and child.get("id") == "count"),
+        None,
+    )
+    if placeholder is None or placeholder.text != "%1$d":
+        raise ValueError("Hindi language-count plural is missing its xliff count placeholder")
+    item.text = "OpenStream TV के हर मेनू और संदेश की भाषा। उपलब्ध भाषाओं की संख्या: "
+    placeholder.tail = "; जब तक आप न चुनें, टीवी की अपनी भाषा अपनाती है।"
 
 
 def overrides(aar: Path) -> dict[Path, str]:
@@ -51,6 +62,20 @@ def overrides(aar: Path) -> dict[Path, str]:
                     continue
                 clone = copy.deepcopy(item)
                 changed = False
+                if locale.name == "values-hi" and key == ("plurals", "settings_help_language"):
+                    for plural_item in clone.findall("item"):
+                        localize_hindi_language_count(plural_item)
+                    changed = True
+                if key == ("string", "companion_download_description") and clone.text:
+                    # This one label references CompanionHtml's literal download attribute.
+                    # Correct its translated examples without rewriting unrelated filenames.
+                    example = {
+                        "values-hi": "(owntv-बैकअप.own)",
+                        "values-ml": "(owntv-ബാക്കപ്പ്.own)",
+                    }.get(locale.name)
+                    if example and example in clone.text:
+                        clone.text = clone.text.replace(example, "(owntv-backup.own)")
+                        changed = True
                 for child in clone.iter():
                     new_text, new_tail = rebrand(child.text), rebrand(child.tail)
                     changed |= (child.text, child.tail) != (new_text, new_tail)

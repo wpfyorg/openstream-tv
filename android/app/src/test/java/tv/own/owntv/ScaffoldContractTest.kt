@@ -307,7 +307,9 @@ class ScaffoldContractTest {
         val live = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
         assertTrue(live.contains("isProviderPlaybackAllowed("))
         assertTrue(live.contains("fun ensurePlaying(channel: ChannelEntity): Boolean"))
-        assertTrue(live.contains("suspend fun ensurePlayingByIdAsync(channelId: Long"))
+        val byId = live.substringAfter("suspend fun ensurePlayingByIdAsync(").substringBefore("private var historyJob")
+        assertTrue(byId.contains("channelDao.getById(channelId)"))
+        assertTrue(byId.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         // Both the synchronous entry point and the coroutine that actually tunes check again.
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return"))

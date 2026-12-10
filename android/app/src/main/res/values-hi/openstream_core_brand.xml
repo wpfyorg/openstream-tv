@@ -2,8 +2,8 @@
 <!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
 <resources>
     <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_help_language">
-        <item quantity="one">OpenStream TV के हर मेनू और संदेश की भाषा। <xliff:g id="count">%1$d</xliff:g> भाषाएँ; जब तक आप न चुनें, टीवी की अपनी भाषा अपनाती है।</item>
-        <item quantity="other">OpenStream TV के हर मेनू और संदेश की भाषा। <xliff:g id="count">%1$d</xliff:g> भाषाएँ; जब तक आप न चुनें, टीवी की अपनी भाषा अपनाती है।</item>
+        <item quantity="one">OpenStream TV के हर मेनू और संदेश की भाषा। उपलब्ध भाषाओं की संख्या: <xliff:g id="count">%1$d</xliff:g>; जब तक आप न चुनें, टीवी की अपनी भाषा अपनाती है।</item>
+        <item quantity="other">OpenStream TV के हर मेनू और संदेश की भाषा। उपलब्ध भाषाओं की संख्या: <xliff:g id="count">%1$d</xliff:g>; जब तक आप न चुनें, टीवी की अपनी भाषा अपनाती है।</item>
     </plurals>
     <string name="app_icon_restart_message">आपने नया आइकन और लोगो चुना है। OpenStream TV रीस्टार्ट होने के बाद ये लागू होंगे।</string>
     <string name="app_icon_restart_title">OpenStream TV रीस्टार्ट करें?</string>

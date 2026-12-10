@@ -3,8 +3,34 @@ package tv.own.owntv.features.home
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.home.GuideSliceState
 
 class HomeRulesTest {
+
+    @Test
+    fun `pending source switch hides only published live rows immediately`() {
+        val channel = ChannelEntity(
+            id = 4, sourceId = 1, categoryId = 2, name = "Fixture",
+            streamUrl = "http://fixture/live", remoteId = "fixture",
+        )
+        val state = HomeUiState(
+            recentLive = listOf(channel), favoriteLive = listOf(channel),
+            recentGuide = GuideSliceState(channels = listOf(channel), programmes = mapOf(4L to emptyList())),
+            favoriteGuide = GuideSliceState(channels = listOf(channel), programmes = mapOf(4L to emptyList())),
+        )
+
+        val hidden = hideLiveHomeRows(state)
+
+        assertEquals(emptyList<ChannelEntity>(), hidden.recentLive)
+        assertEquals(emptyList<ChannelEntity>(), hidden.favoriteLive)
+        assertEquals(emptyList<ChannelEntity>(), hidden.recentGuide.channels)
+        assertEquals(emptyList<ChannelEntity>(), hidden.favoriteGuide.channels)
+        assertEquals(emptyMap<Long, List<Nothing>>(), hidden.recentGuide.programmes)
+        assertEquals(emptyMap<Long, List<Nothing>>(), hidden.favoriteGuide.programmes)
+        assertEquals(state.favoriteMovies, hidden.favoriteMovies)
+        assertEquals(state.favoriteSeries, hidden.favoriteSeries)
+    }
 
     // --- Keep watching stills: TMDB backdrop → provider backdrop → poster → channel logo ---
 

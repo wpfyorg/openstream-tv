@@ -38,6 +38,11 @@ import tv.own.owntv.ui.theme.stageText
 
 internal data class HomeSpotlightProgramme(val current: XtEpgEntry?, val next: XtEpgEntry?)
 
+internal fun hasUsableSpotlightProgramme(programme: HomeSpotlightProgramme, now: Long): Boolean =
+    programme.current?.let { it.startMs <= now && now < it.stopMs }
+        ?: programme.next?.let { now < it.startMs && it.startMs < it.stopMs }
+        ?: false
+
 private fun followsSpotlightBoundary(boundary: Long, start: Long, stop: Long): Boolean =
     start >= boundary && stop > start
 

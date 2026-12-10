@@ -691,7 +691,7 @@ fun PlayerHud(
         // up, so the chrome stays readable on a bright stadium/scoreboard frame. It is plain
         // translucency — never a blur — and it disappears with the controls. Drawn before the info
         // overlay so that overlay keeps its own contrast.
-        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(0.58f)))
+        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(PLAYER_HUD_SCRIM_ALPHA)))
 
         // Stream technical info — drawn over everything (and kept up even when the controls auto-hide), so
         // you can read live bitrate/buffer while watching. Toggled from the bottom bar's info button.

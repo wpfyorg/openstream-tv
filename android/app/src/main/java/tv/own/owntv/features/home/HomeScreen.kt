@@ -359,17 +359,19 @@ fun HomeScreen(
             kotlinx.coroutines.delay(60_000L - homeClock % 60_000L)
         }
     }
-    val resolvedSpotlight by androidx.compose.runtime.produceState<Pair<Long, HomeSpotlightProgramme>?>(null, liveSpotlight?.id, homeClock) {
-        value = null
-        val channel = liveSpotlight ?: return@produceState
+    var resolvedSpotlight by remember(liveSpotlight?.id) { mutableStateOf<Pair<Long, HomeSpotlightProgramme>?>(null) }
+    LaunchedEffect(liveSpotlight?.id, homeClock) {
+        val channel = liveSpotlight ?: return@LaunchedEffect
         // Fast D-pad moves only update the still; pause before asking the local guide.
         kotlinx.coroutines.delay(180)
-        value = channel.id to vm.spotlightProgramme(channel, homeClock)
+        resolvedSpotlight = channel.id to vm.spotlightProgramme(channel, homeClock)
     }
     val spotlightProgramme = liveSpotlight?.let { channel ->
         val entries = state.recentGuide.programmes[channel.id].orEmpty()
             .ifEmpty { state.favoriteGuide.programmes[channel.id].orEmpty() }
-        resolvedSpotlight?.takeIf { it.first == channel.id }?.second ?: homeSpotlightProgramme(entries, homeClock)
+        resolvedSpotlight
+            ?.takeIf { it.first == channel.id && hasUsableSpotlightProgramme(it.second, homeClock) }
+            ?.second ?: homeSpotlightProgramme(entries, homeClock)
     }
     // Scroll only as far as the focused row needs to be fully on screen (focus on Favourite
     // channels leaves Keep watching and the folded title where they are). The TV default instead pins

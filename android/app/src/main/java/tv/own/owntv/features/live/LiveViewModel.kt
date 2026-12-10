@@ -2447,19 +2447,21 @@ class LiveViewModel internal constructor(
      *  full **mpv** player ONLY if ExoPlayer **errors** (a stream it can't open) — never just
      *  because it's still loading (clicking OK before the preview is ready used to drop to mpv and
      *  stick on a black screen for HLS). */
-    fun ensurePlaying(channel: ChannelEntity): Boolean {
+    fun ensurePlaying(channel: ChannelEntity): Boolean = requestPlaying(channel)
+
+    private fun requestPlaying(channel: ChannelEntity, onExternalPlayback: (() -> Unit)? = null): Boolean {
         // A deliberate pick, not a CH+/- step: an unclaimed zap press must not be timed against it.
         // Returning the result closes the window between the caller's check and this tune: a sign-out
         // or switch that lands in between must not let the caller mount the fullscreen chrome.
         if (isAddonRow(channel) && addonPlaylist.value?.rows?.containsKey(channel.id) != true) return false
         if (!isProviderPlayable(providerOf(channel))) return false
         tv.own.owntv.player.ZapTiming.shared.clear()
-        startTune(channel)
+        startTune(channel, onExternalPlayback)
         return true
     }
 
     /** [ensurePlaying] without forgetting the zap press: the tune a CH+/- step opens, timed from that press. */
-    private fun startTune(channel: ChannelEntity) {
+    private fun startTune(channel: ChannelEntity, onExternalPlayback: (() -> Unit)? = null) {
         clearPendingAddonPick()
         zapList.cancelPendingRebuild()
         // A deliberate pick supersedes a CH+/- step still waiting out its delay — otherwise the deferred
@@ -2471,7 +2473,7 @@ class LiveViewModel internal constructor(
         if (!isAddonRow(channel)) live.expectPromotion(channel)
         // The controller's one tune job: a quicker second pick cancels the first wherever it has
         // got to, so two picks can no longer finish in the wrong order.
-        live.launch { playChannel(channel) }
+        live.launch { playChannel(channel, onExternalPlayback) }
     }
 
     private suspend fun getSource(sourceId: Long): tv.own.owntv.core.database.entity.SourceEntity? =
@@ -2480,7 +2482,7 @@ class LiveViewModel internal constructor(
     /** Internal playback: the canonical ExoPlayer / mpv / Stalker / history side-effects for a
      *  channel. Direct-tune's background rebuild path calls this without cancelling the rebuild
      *  so the in-flight rebuild it owns isn't killed by its own play. */
-    private suspend fun playChannel(channel: ChannelEntity) {
+    private suspend fun playChannel(channel: ChannelEntity, onExternalPlayback: (() -> Unit)? = null) {
         if (isAddonRow(channel)) { playAddonChannel(channel); return }
         val pid = currentProfileId() ?: return
         if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return
@@ -2505,7 +2507,11 @@ class LiveViewModel internal constructor(
         // History is still recorded, so the channel shows up in History/Recently watched either way.
         // A protected channel stays in-app whatever this setting says: no standard intent extra
         // carries a licence URL, so the external player would open it and fail immediately.
-        if (externalPlayerOn.value && channel.drmConfig == null) { playExternal(channel); return }
+        if (externalPlayerOn.value && channel.drmConfig == null) {
+            playExternal(channel)
+            onExternalPlayback?.invoke()
+            return
+        }
         tuned(channel)
         clearTimeshift() // normal live = not timeshifted
         _catchupActive.value = false // tuning live ends any archive playback the HUD was showing
@@ -2527,8 +2533,12 @@ class LiveViewModel internal constructor(
     }
 
     private fun matchesAddonPick(pending: PendingAddonPick): Boolean =
-        pendingAddonPick === pending && addonPlaylist.value?.snapshot === pending.playlist.snapshot &&
-            sourceSelection.addonProfileId.value == pending.playlist.snapshot.profileId
+        pendingAddonPick === pending && matchesPendingAddonPublication(
+            picked = pending.playlist.snapshot,
+            projected = addonPlaylist.value?.snapshot,
+            published = addonPlaylists.published.value,
+            activeProfile = sourceSelection.addonProfileId.value,
+        )
 
     private fun startAddonFrameGate(
         pending: PendingAddonPick,
@@ -2653,7 +2663,11 @@ class LiveViewModel internal constructor(
     /** Open a channel from a caller-owned rail (for example Home favorites), preserving that rail as the
      *  playback browse/zap context instead of replacing it with provider-category metadata. A channel in
      *  a locked category, or one that is gone, does not open: false. */
-    suspend fun ensurePlayingByIdAsync(channelId: Long, zapChannels: List<ChannelEntity> = emptyList()): Boolean {
+    suspend fun ensurePlayingByIdAsync(
+        channelId: Long,
+        zapChannels: List<ChannelEntity> = emptyList(),
+        onExternalPlayback: (() -> Unit)? = null,
+    ): Boolean {
         val channel = channelDao.getById(channelId)?.takeUnless { customize.sealsCategory(settings.activeProfileId.first(), it.categoryId) } ?: return false
         if (!isProviderPlayable(providerOf(channel))) return false
         if (zapChannels.isEmpty()) {
@@ -2662,7 +2676,7 @@ class LiveViewModel internal constructor(
         } else {
             zapList.armFromBrowse(zapChannels, title = null, key = null, categoryId = null)
         }
-        return ensurePlaying(channel)
+        return requestPlaying(channel, onExternalPlayback)
     }
 
     private var historyJob: Job? = null

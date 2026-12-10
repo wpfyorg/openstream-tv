@@ -102,6 +102,10 @@ private enum class ShellLayer { SIDEBAR, CONTENT }
 /** Player presentation: hidden, fullscreen, docked mini-player, or audio-only now-playing bar. */
 internal enum class PlayerMode { NONE, FULLSCREEN, MINI, AUDIO }
 
+/** A completed external handoff must not leave an empty in-app fullscreen surface. */
+internal fun playerModeAfterExternalRecentHandoff(current: PlayerMode): PlayerMode =
+    if (current == PlayerMode.FULLSCREEN) PlayerMode.NONE else current
+
 /**
  * The MD3 shell: a fixed navigation panel (Layer 1) plus the active destination. Settings is a
  * single-pane sectioned screen; browse sections keep the Folder Rail → Content → Preview layout.
@@ -491,7 +495,15 @@ fun OwnTVShell(
     val selectRecentHudChannel: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit = { channel ->
         scope.launch {
             if (liveVm.isVisibleToActiveProfile(channel)) {
-                liveVm.ensurePlayingByIdAsync(channel.id)
+                liveVm.ensurePlayingByIdAsync(channel.id, onExternalPlayback = {
+                    // The VM calls this only after scheduling a fresh row's external handoff; changing
+                    // shell presentation here leaves that independent launch untouched.
+                    if (playerMode == PlayerMode.FULLSCREEN) {
+                        playerMode = playerModeAfterExternalRecentHandoff(playerMode)
+                        restoreFocus = true
+                        focusRail()
+                    }
+                })
             }
         }
     }

@@ -121,6 +121,21 @@ data class HomeUiState(
 enum class ContinueKind { LIVE, MOVIE, EPISODE }
 enum class ContinueAction { RESUME, PLAY, NEXT_UP, LAST_CHANNEL }
 
+internal fun hideLiveHomeRows(state: HomeUiState): HomeUiState {
+    val heroItems = state.heroItems.filterNot { it is HeroItem.LiveHero }
+    val selectedHero = state.heroItems.getOrNull(state.activeHeroIndex)
+    val activeHeroIndex = selectedHero?.takeUnless { it is HeroItem.LiveHero }
+        ?.let(heroItems::indexOf)?.takeIf { it >= 0 } ?: 0
+    return state.copy(
+        heroItems = heroItems,
+        activeHeroIndex = activeHeroIndex,
+        recentLive = emptyList(),
+        favoriteLive = emptyList(),
+        recentGuide = state.recentGuide.copy(channels = emptyList(), programmes = emptyMap()),
+        favoriteGuide = state.favoriteGuide.copy(channels = emptyList(), programmes = emptyMap()),
+    )
+}
+
 /** A single resumable target: semantic action and display name. */
 @Immutable
 data class ContinueTarget(
@@ -219,7 +234,12 @@ class HomeViewModel(
                 .collect { reloadRequests.emit(null) }
         }
         viewModelScope.launch {
-            settings.defaultSourceId.distinctUntilChanged().drop(1).collect { reloadRequests.emit(null) }
+            settings.defaultSourceId.distinctUntilChanged().drop(1).collect { sourceId ->
+                if (sourceId == tv.own.owntv.providers.sync.SOURCE_SWITCH_PENDING_ID) {
+                    _uiState.value = hideLiveHomeRows(_uiState.value)
+                }
+                reloadRequests.emit(null)
+            }
         }
     }
 
@@ -466,19 +486,23 @@ class HomeViewModel(
 
     private suspend fun loadHomeData(profileId: Long) {
         val previous = _uiState.value
-        val activeProvider = providerSessions.state.value.activeProvider
+        val activation = providerSessions.state.value
+        val sourceId = settings.defaultSourceId.first()
+        val sourceSwitchPending = sourceId == tv.own.owntv.providers.sync.SOURCE_SWITCH_PENDING_ID
         val data = feed.load(profileId)
-        val sourceSwitchPending = settings.defaultSourceId.first() ==
-            tv.own.owntv.providers.sync.SOURCE_SWITCH_PENDING_ID
         // Core's feed reads every active source id, including a signed-out provider's retained rows.
         // Keep the retained rows (re-login restores favourites/history) but never surface them here.
         val sourceUrls = withContext(Dispatchers.IO) {
             sourceDao.getAllOnce().associate { it.id to it.url }
         }
+        // Do not publish a feed built for a source/profile that changed while Room was reading.
+        if (currentProfileId() != profileId || settings.defaultSourceId.first() != sourceId ||
+            providerSessions.state.value.revision != activation.revision
+        ) return
         fun channelVisible(channel: ChannelEntity): Boolean = !sourceSwitchPending && isProviderChannelVisible(
             streamUrl = channel.streamUrl,
             sourceUrl = sourceUrls[channel.sourceId],
-            activeProvider = activeProvider,
+            activeProvider = activation.activeProvider,
         )
         val heroItems = data.heroItems.filter { hero ->
             hero !is HeroItem.LiveHero || channelVisible(hero.channel)

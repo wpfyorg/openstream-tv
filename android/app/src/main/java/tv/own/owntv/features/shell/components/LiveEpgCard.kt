@@ -1,6 +1,7 @@
 package tv.own.owntv.features.shell.components
 
 import tv.own.owntv.ui.theme.hudInk
+import tv.own.owntv.player.NOW_PLAYING_DETAIL_ALPHA
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,10 @@ import tv.own.owntv.core.live.EpgNowNext
 /** Which pair of slots a [LiveEpgCard] is describing: what is on air now, or what was on air
  *  at the moment being replayed out of the archive. */
 enum class EpgCardVariant { LIVE, ARCHIVE }
+
+/** Replay guide intervals are half-open: the stop instant belongs to the following programme. */
+internal fun replayProgrammeCoversInstant(startMs: Long, stopMs: Long, atMs: Long): Boolean =
+    startMs <= atMs && atMs < stopMs
 
 /**
  * Now / Next for the PLAYING live channel, laid out horizontally so it can live in the player's top
@@ -268,7 +273,13 @@ fun LiveNowPlayingHeader(
 ) {
     // A replay's clock can arrive before its guide lookup. Never label it with a live show.
     val replaying = atMs != null
-    val primary = if (replaying) archive?.now else epg?.now
+    val primary = if (replaying) {
+        atMs?.let { replayAt ->
+            archive?.now?.takeIf { entry -> replayProgrammeCoversInstant(entry.startMs, entry.stopMs, replayAt) }
+        }
+    } else {
+        epg?.now
+    }
     val next = if (replaying) null else epg?.next
     val liveNow = if (replaying && primary != null) epg?.now else null
     // Minute precision only; a 20 s tick keeps "12 min left" honest without a per-frame wake.
@@ -277,6 +288,7 @@ fun LiveNowPlayingHeader(
     val nowMs = atMs ?: wallNow
     val formatTime = rememberSystemTimeFormatter()
     val accent = tv.own.owntv.ui.theme.stageAccent.accent
+    val detailInk = hudInk.copy(alpha = NOW_PLAYING_DETAIL_ALPHA)
 
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -306,7 +318,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         detail,
                         style = tv.own.owntv.ui.theme.stageText(22, 400),
-                        color = hudInk.copy(alpha = 0.72f),
+                        color = detailInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.mpx),
@@ -322,7 +334,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         if (next != null) stringResource(R.string.content_live_next) else stringResource(R.string.content_live_now),
                         style = tv.own.owntv.ui.theme.stageText(13, 700).copy(letterSpacing = 1.4.sp),
-                        color = if (next != null) hudInk.copy(alpha = 0.55f) else accent,
+                        color = detailInk,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -342,7 +354,7 @@ fun LiveNowPlayingHeader(
                             formatTime(side.stopMs),
                         ),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.60f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                 }
@@ -359,7 +371,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         formatTime(entry.startMs),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.62f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                     Box(
@@ -377,7 +389,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         formatTime(entry.stopMs),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.62f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                 }
@@ -386,7 +398,7 @@ fun LiveNowPlayingHeader(
                 Text(
                     synopsis,
                     style = tv.own.owntv.ui.theme.stageText(22, 400),
-                    color = hudInk.copy(alpha = 0.78f),
+                    color = detailInk,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 12.mpx),

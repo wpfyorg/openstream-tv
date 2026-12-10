@@ -47,6 +47,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
@@ -155,6 +157,7 @@ internal fun TopBar(
                         meta.subtitle?.takeIf { it.isNotBlank() }?.let {
                             Text(
                                 it,
+                                modifier = Modifier.widthIn(max = 240.mpx),
                                 style = tv.own.owntv.ui.theme.stageText(32, 600),
                                 color = hudInk.copy(alpha = 0.45f),
                                 fontWeight = FontWeight.SemiBold,
@@ -170,6 +173,7 @@ internal fun TopBar(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     Spacer(Modifier.height(7.mpx))
@@ -214,11 +218,16 @@ internal fun TopBar(
 }
 
 internal const val PLAYER_HUD_BADGE_HEIGHT = 30
+internal val PLAYER_HUD_ARCHIVE_INK = Color(0xFF382000)
+
+internal fun playerHudBadgeForeground(archive: Boolean): Color =
+    if (archive) PLAYER_HUD_ARCHIVE_INK else Color.White
 
 /** The red LIVE badge, or amber ARCHIVE while a replayed picture is on screen. */
 @Composable
 private fun LiveBadge(archive: Boolean) {
     val tint = if (archive) Color(0xFFE8A33D) else Color(0xFFD8392F)
+    val foreground = playerHudBadgeForeground(archive)
     Row(
         Modifier.height(PLAYER_HUD_BADGE_HEIGHT.mpx).clip(CircleShape).background(tint).padding(horizontal = 12.mpx),
         verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +237,7 @@ private fun LiveBadge(archive: Boolean) {
         Text(
             stringResource(if (archive) R.string.content_channel_archive else R.string.player_live),
             style = tv.own.owntv.ui.theme.stageText(14, 700).copy(letterSpacing = 1.2.sp),
-            color = Color.White,
+            color = foreground,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -597,7 +606,18 @@ internal fun BottomBar(
             .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = 24.mpx),
     ) {
         if (guideHeader != null) {
-            guideHeader()
+            // Only the programme header gets a small contrast wash. The panel material,
+            // transport and video stay unchanged, even with Blur Strength set to zero.
+            val wash = hudShade(NOW_PLAYING_HEADER_WASH_ALPHA)
+            Box(Modifier.fillMaxWidth().drawBehind {
+                val inset = 6.mpx.toPx()
+                drawRoundRect(
+                    color = wash,
+                    topLeft = Offset(-inset, -inset),
+                    size = Size(size.width + 2 * inset, size.height + 2 * inset),
+                    cornerRadius = CornerRadius(inset),
+                )
+            }) { guideHeader() }
             Spacer(Modifier.height(16.mpx))
         }
         // Band A — the instrument. The times are the bar's own end caps now; the separate time row is

@@ -1,6 +1,10 @@
 package tv.own.owntv.player
 
 import java.io.File
+import kotlin.math.pow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import tv.own.owntv.ui.theme.blurArgbPixels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +36,13 @@ class PlayerGlassTest {
         isLight = light,
         platformSupportsBackdropBlur = api31,
     )
+
+    @Test
+    fun `oversized blur dimensions are rejected before temporary allocation`() {
+        val empty = intArrayOf()
+        assertTrue(blurArgbPixels(empty, 65_536, 65_536, 3) === empty)
+        assertTrue(blurArgbPixels(empty, Int.MAX_VALUE, 2, 3) === empty)
+    }
 
     @Test
     fun `glass disabled is a flat readable surface`() {
@@ -180,6 +191,59 @@ class PlayerGlassTest {
     }
 
     @Test
+    fun `archive badge foreground contrasts on amber while live and quality stay white`() {
+        val archive = playerHudBadgeForeground(archive = true)
+        val live = playerHudBadgeForeground(archive = false)
+        val amber = androidx.compose.ui.graphics.Color(0xFFE8A33D)
+        val contrast = contrastRatio(archive, amber)
+        assertTrue("archive contrast was $contrast:1", contrast >= 4.5f)
+        assertEquals(androidx.compose.ui.graphics.Color.White, live)
+    }
+
+    @Test
+    fun `top edge is clipped to the rounded panel path and subtitle cannot consume title width`() {
+        val glass = moduleFile("src/main/java/tv/own/owntv/player/PlayerGlass.kt").readText()
+        val chrome = moduleFile("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt").readText()
+        val topOnlyRim = glass.substringAfter("The design's Panel Top Edge").substringBefore("} else {")
+        assertTrue(topOnlyRim.contains("clipPath(path)"))
+        assertTrue(topOnlyRim.contains("drawRect(spec.rim"))
+        val liveTitleRow = chrome.substringAfter("meta.subtitle?.takeIf { it.isNotBlank() }?.let {")
+            .substringBefore("Spacer(Modifier.height(7.mpx))")
+        assertTrue(liveTitleRow.contains("widthIn(max = 240.mpx)"))
+        assertTrue(liveTitleRow.contains("modifier = Modifier.weight(1f)"))
+    }
+
+    @Test
+    fun `now playing details stay readable against extreme frames across glass settings`() {
+        for (light in listOf(false, true)) {
+            val paper = Color(244, 247, 245)
+            val tint = if (light) paper else Color.Black
+            val worstVideo = if (light) Color.Black else Color.White
+            val ink = if (light) Color(0xFF0F1A16) else Color.White
+            val shadeScale = if (light) 1.15f else 1f
+            val scrim = tint.copy(alpha = PLAYER_HUD_SCRIM_ALPHA * shadeScale).compositeOver(worstVideo)
+            for (alpha in 0..100 step 5) for (blur in listOf(0, 1, 25, 50, 75, 100)) {
+                val panel = playerGlassSpec(
+                    kind = PlayerGlassKind.PANEL,
+                    glassEnabled = true,
+                    glassAlpha = alpha / 100f,
+                    blurPct = blur,
+                    isLight = light,
+                    platformSupportsBackdropBlur = false,
+                )
+                val plateLimit = if (light) Color.Black else Color.White
+                val background = tint.copy(alpha = NOW_PLAYING_HEADER_WASH_ALPHA * shadeScale).compositeOver(
+                    panel.sheen.compositeOver(
+                        plateLimit.copy(alpha = panel.plateAlpha).compositeOver(panel.fill.compositeOver(scrim))
+                    )
+                )
+                val detail = ink.copy(alpha = NOW_PLAYING_DETAIL_ALPHA).compositeOver(background)
+                assertTrue("light=$light opacity=$alpha blur=$blur", contrastRatio(detail, background) >= 4.5f)
+            }
+        }
+    }
+
+    @Test
     fun `back dialogs and remote focus handling survive the restyle`() {
         val hud = moduleFile("src/main/java/tv/own/owntv/player/PlayerHud.kt").readText()
         assertTrue(hud.contains("BackHandler(enabled = controlsVisible && !forceShow && !chromeSuppressed)"))
@@ -193,6 +257,19 @@ class PlayerGlassTest {
         val chrome = moduleFile("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt").readText()
         assertTrue(chrome.contains("focusRequester(playFocus)"))
         assertTrue(chrome.contains("focusGroup()"))
+    }
+
+    private fun contrastRatio(
+        foreground: androidx.compose.ui.graphics.Color,
+        background: androidx.compose.ui.graphics.Color,
+    ): Float {
+        fun linear(channel: Float): Float =
+            if (channel <= 0.04045f) channel / 12.92f else ((channel + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
+        fun luminance(color: androidx.compose.ui.graphics.Color) =
+            0.2126f * linear(color.red) + 0.7152f * linear(color.green) + 0.0722f * linear(color.blue)
+        val a = luminance(foreground)
+        val b = luminance(background)
+        return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
     }
 
     private fun moduleFile(relative: String): File =

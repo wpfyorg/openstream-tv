@@ -59,6 +59,9 @@ import tv.own.owntv.ui.theme.mpx
  */
 /** Player backdrops use half-strength glass; content and focus keep their normal opacity. */
 internal const val PLAYER_GLASS_OPACITY_SCALE = 0.5f
+internal const val PLAYER_HUD_SCRIM_ALPHA = 0.58f
+internal const val NOW_PLAYING_HEADER_WASH_ALPHA = 0.14f
+internal const val NOW_PLAYING_DETAIL_ALPHA = 0.86f
 
 internal enum class PlayerGlassKind {
     /** Small floating chrome: back, transport, clock, speed pill. */
@@ -291,9 +294,11 @@ internal fun Modifier.playerGlass(
                 }
             }
             if (topOnly) {
-                // The design's Panel Top Edge: one lit hairline across the top. A rounded inner ring
-                // would arc away from the panel's square bottom corners.
-                drawRect(spec.rim, topLeft = Offset.Zero, size = Size(size.width, one))
+                // The design's Panel Top Edge: one lit hairline across the top. Clip it to the same
+                // rounded silhouette as the fill so neither end paints over the video.
+                clipPath(path) {
+                    drawRect(spec.rim, topLeft = Offset.Zero, size = Size(size.width, one))
+                }
             } else {
                 drawInnerRing(spec.rim, one, r)
             }

@@ -8,6 +8,16 @@ import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.parser.XtEpgEntry
 
 class HomeSpotlightProgrammeTest {
+    @Test fun `a resolved spotlight is reusable only while its current interval is airing`() {
+        val resolved = HomeSpotlightProgramme(summary(10, 20, "Current"), summary(20, 30, "Next"))
+        assertEquals(true, hasUsableSpotlightProgramme(resolved, now = 19))
+        assertEquals(false, hasUsableSpotlightProgramme(resolved, now = 20))
+        assertEquals(false, hasUsableSpotlightProgramme(HomeSpotlightProgramme(null, null), now = 19))
+        val upcomingOnly = HomeSpotlightProgramme(null, summary(20, 60, "Soon"))
+        assertEquals(true, hasUsableSpotlightProgramme(upcomingOnly, now = 19))
+        assertEquals(false, hasUsableSpotlightProgramme(upcomingOnly, now = 20))
+    }
+
     @Test fun `home spotlight selects the airing interval and the next nonoverlapping show`() {
         val selected = homeSpotlightProgramme(listOf(
             entry(20, 40, "Next"), entry(6, 15, "Earlier overlap"),
