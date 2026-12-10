@@ -66,6 +66,18 @@ class LiveTopStripContractTest {
     }
 
     @Test
+    fun `entering an add-on source clears the old preview before any projection wins`() {
+        val vm = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
+        val activation = vm.substringAfter("val isNewAddonSource =").substringBefore("internal fun isAddonRow")
+        val transition = activation.substringAfter("if (isNewAddonSource) {").substringBefore("addonActivation?.cancel()")
+        assertTrue(transition.contains("stopPreview()"))
+        assertTrue(transition.contains("_search.value ="))
+        val projection = activation.substringAfter("addonActivation = viewModelScope.launch")
+        assertTrue(projection.contains("addonPlaylists.published.value !== snapshot"))
+        assertFalse(projection.contains("stopPreview()"))
+    }
+
+    @Test
     fun `the compact menu keeps real browse controls reachable`() {
         val menu = read("src/main/java/tv/own/owntv/features/live/LiveBrowseMenu.kt")
 
