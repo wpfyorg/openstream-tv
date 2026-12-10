@@ -142,6 +142,7 @@ internal class HlsKeyUriAuthorization(
         trustedParents: Boolean,
         directRootParser: Boolean = false,
         directRootVariantUri: HttpUrl? = null,
+        priorMediaSnapshot: HlsMediaPlaylist? = null,
     ): ParsingLoadable.Parser<HlsPlaylist> = object : ParsingLoadable.Parser<HlsPlaylist> {
         override fun parse(uri: Uri, input: InputStream): HlsPlaylist {
             // Media3 closes the input while parsing, which also clears the fetch context.
@@ -150,18 +151,22 @@ internal class HlsKeyUriAuthorization(
             }
             try {
                 val parsed = parser.parse(uri, input)
+                // Use the pinned Media3 comparison, not parse order, to match the snapshot its
+                // tracker will keep. An equal or older verified load does not replace the prior.
+                val accepted = priorMediaSnapshot == null || parsed !is HlsMediaPlaylist ||
+                    parsed.isNewerThan(priorMediaSnapshot)
                 val trusted = try {
                     val parsedUri = uri.toString().toHttpUrlOrNull()
                     resolvedUriDigest != null && trustedParents &&
                         (directRootVariantUri == null ||
                             parsedUri != null && compatibleDirectRootReload(directRootVariantUri, parsedUri)) &&
-                        recordParsedPlaylist(uri, parsed, resolvedUriDigest, directRootParser)
+                        recordParsedPlaylist(uri, parsed, resolvedUriDigest, directRootParser, accepted)
                 } catch (_: Exception) {
                     false
                 }
-                // Keep explicit negative decisions too. A copied failed snapshot with identical
-                // contents must not inherit provenance merely because its URI was trusted before.
-                rememberPlaylistVerdict(parsed, trusted)
+                // A verified but discarded load must neither add proof nor turn an unchanged
+                // snapshot into an explicit negative. Actual provenance failures still fail closed.
+                if (accepted || !trusted) rememberPlaylistVerdict(parsed, trusted, accepted)
                 return parsed
             } finally {
                 clearPlaylistFetch()
@@ -188,6 +193,7 @@ internal class HlsKeyUriAuthorization(
                 } else {
                     isTrustedParent(multivariantPlaylist) && (mediaPlaylist == null || isTrustedParent(mediaPlaylist))
                 },
+                priorMediaSnapshot = mediaPlaylist,
                 directRootVariantUri = if (multivariantPlaylist.baseUri.isEmpty()) {
                     multivariantPlaylist.variants.singleOrNull()?.url?.toString()?.toHttpUrlOrNull()
                 } else {
@@ -226,12 +232,14 @@ internal class HlsKeyUriAuthorization(
         playlist: HlsPlaylist,
         resolvedUriDigest: String,
         directRootParser: Boolean,
+        accepted: Boolean,
     ): Boolean {
         val parsedUri = uri.toString().toHttpUrlOrNull() ?: return false
         if (digest(parsedUri.toString()) != resolvedUriDigest) return false
         val playlistBase = playlist.baseUri.toHttpUrlOrNull() ?: return false
         if (digest(playlistBase.toString()) != resolvedUriDigest) return false
         val mediaPlaylist = playlist as? HlsMediaPlaylist ?: return playlist is HlsMultivariantPlaylist
+        if (!accepted) return true // The transport was verified; the tracker keeps its previous media.
         synchronized(trustedDirectRootMediaUris) {
             // Keep the original direct-root media identity separate from subsequent blocking
             // reload URIs. A reload may vary only by Media3's documented HLS reload parameters.
@@ -275,7 +283,7 @@ internal class HlsKeyUriAuthorization(
         }
     }
 
-    private fun rememberPlaylistVerdict(playlist: HlsPlaylist, trusted: Boolean) {
+    private fun rememberPlaylistVerdict(playlist: HlsPlaylist, trusted: Boolean, accepted: Boolean) {
         val identity = snapshotIdentity(playlist) ?: return
         val rendition = mediaRenditionKey(playlist)
         val trustCache = playlistTrustCache(playlist)
@@ -286,7 +294,7 @@ internal class HlsKeyUriAuthorization(
                 trustCache.remove(trustCache.keys.first())
             }
             trustCache[identity] = trusted
-            if (rendition != null) {
+            if (rendition != null && (accepted || !trusted && currentMediaTrust[rendition]?.verified == identity)) {
                 val current = currentMediaTrust.remove(rendition) ?: MediaRenditionVerdicts()
                 if (currentMediaTrust.size >= MAX_TRACKED_RENDITIONS) {
                     currentMediaTrust.remove(currentMediaTrust.keys.first())
@@ -342,7 +350,8 @@ internal class HlsKeyUriAuthorization(
                 field(playlist.mediaSequence)
                 field(playlist.version)
                 field(playlist.targetDurationUs)
-                field(playlist.hasEndTag)
+                // Media3 may apply copyWithEndTag() to the prior snapshot when it discards a
+                // stale ENDLIST reload. This copy changes no segment or encryption context.
                 field(playlist.segments.size)
                 playlist.segments.forEach(::segment)
                 field(playlist.trailingParts.size)
