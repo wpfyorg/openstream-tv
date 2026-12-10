@@ -50,8 +50,8 @@ class AddonLiveActionsContractTest {
     fun `fullscreen add-on handoff masks the old surface before releasing its decoder`() {
         val live = source("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
         val handoff = live.substringAfter("private suspend fun playAddonChannel(").substringBefore("internal fun watchAddonChoice(")
-        assertTrue(handoff.indexOf("_addonHandoff.value = handoff") in 0 until handoff.indexOf("awaitFrame()"))
-        assertTrue(handoff.indexOf("_addonHandoff.value != handoff") in 0 until handoff.indexOf("nativePreviewHost.stop()"))
+        assertTrue(handoff.indexOf("addonHandoffs.begin()") in 0 until handoff.indexOf("awaitFrame()"))
+        assertTrue(handoff.indexOf("!addonHandoffs.isCurrent(handoff)") in 0 until handoff.indexOf("nativePreviewHost.stop()"))
         assertTrue(handoff.indexOf("nativePreviewHost.stop()") in 0 until handoff.indexOf("nativeHost.openAddon("))
         val shell = source("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
         val surfaces = shell.substringAfter("val native = nativeTune").substringBefore("val audioOnlyMedia")

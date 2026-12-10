@@ -605,9 +605,8 @@ class LiveViewModel internal constructor(
     /** The open provider tune, or null while no provider channel is playing. */
     val nativeTune: StateFlow<tv.own.owntv.features.playback.NativeTuneUi?> = nativeHost.tune
     val nativeTuneDismissals = nativeHost.dismissals
-    private var nextAddonHandoff = 0L
-    private val _addonHandoff = MutableStateFlow<Long?>(null)
-    internal val addonHandoff = _addonHandoff.asStateFlow()
+    private val addonHandoffs = AddonPlaybackHandoff()
+    internal val addonHandoff = addonHandoffs.active
 
     /** The provider behind a channel's source row, or null for an ordinary playlist channel. */
     private fun providerOf(channel: ChannelEntity): tv.own.owntv.providers.ProviderId? =
@@ -648,13 +647,13 @@ class LiveViewModel internal constructor(
 
     /** Stops the open provider tune and releases its player. Idempotent. */
     fun stopNativeTune() {
-        _addonHandoff.value = null
+        addonHandoffs.invalidate()
         nativeHost.stop()
     }
 
     /** The app became invisible: release the native tune's decoder like the other engines. */
     fun onNativeBackground() {
-        _addonHandoff.value = null
+        addonHandoffs.invalidate()
         nativeHost.background()
     }
 
@@ -2194,7 +2193,7 @@ class LiveViewModel internal constructor(
     private fun zapTo(channel: ChannelEntity) {
         // The zap list is rebuilt on a provider change, but a step already queued must not preview
         // (or time) a channel whose provider is no longer active.
-        if (!isProviderPlayable(providerOf(channel))) return
+        if (!addonHandoffs.acceptZap(playable = isProviderPlayable(providerOf(channel)))) return
         tuned(channel)
         val now = android.os.SystemClock.elapsedRealtime()
         val delayMs = zapTuneDelayMs(lastZapPressMs, now)
@@ -2485,13 +2484,12 @@ class LiveViewModel internal constructor(
     private suspend fun playAddonChannel(channel: ChannelEntity, preferred: tv.own.owntv.features.addons.AddonCombinedSourceChoice? = null) {
         val playlist = addonPlaylist.value ?: return
         val row = playlist.rows[channel.id] ?: return
-        val handoff = ++nextAddonHandoff
-        _addonHandoff.value = handoff
+        val handoff = addonHandoffs.begin()
         try {
             // Draw the connecting surface before the old decoder is released on its UI looper.
             // The next frame callbacks leave one traversal for Compose to present that surface.
             repeat(2) { awaitFrame() }
-            if (_addonHandoff.value != handoff || addonPlaylist.value?.snapshot !== playlist.snapshot ||
+            if (!addonHandoffs.isCurrent(handoff) || addonPlaylist.value?.snapshot !== playlist.snapshot ||
                 sourceSelection.addonProfileId.value != playlist.snapshot.profileId
             ) return
             historyJob?.cancel()
@@ -2512,7 +2510,7 @@ class LiveViewModel internal constructor(
                 },
             )
         } finally {
-            if (_addonHandoff.value == handoff) _addonHandoff.value = null
+            addonHandoffs.finish(handoff)
         }
     }
 
