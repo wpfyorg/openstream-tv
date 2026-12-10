@@ -16,9 +16,9 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.WeakHashMap
 
 /** Per-tune proof for AES key URIs from a parser-verified, no-redirect HTTPS playlist fetch. */
 @UnstableApi
@@ -28,16 +28,18 @@ internal class HlsKeyUriAuthorization(
 ) {
     private class PendingPlaylistFetch(
         var trusted: Boolean,
+        val requestedUriDigest: String?,
         var resolvedUriDigest: String? = null,
-        var exchanges: Int = 0,
+        var successfulWireUriDigest: String? = null,
     )
 
     private val pendingFetch = ThreadLocal<PendingPlaylistFetch?>()
     private val authorizedKeyUriDigests = LinkedHashSet<String>()
-    private val parsedPlaylistTrust = WeakHashMap<HlsPlaylist, Boolean>()
-    // Media3 copyWith() snapshots and the direct-root synthetic multivariant have no parser
-    // identity. Permit ancestry only for an exact URI proven by this tune's no-redirect fetch.
-    private val trustedPlaylistUris = LinkedHashSet<String>()
+    // Media3 copyWith() produces new objects. Retain a bounded verdict keyed by playlist URI and
+    // semantic snapshot contents, so a copied verified snapshot keeps its verdict while an
+    // unverified snapshot at the same URI cannot inherit it.
+    private val parsedPlaylistTrust = LinkedHashMap<String, Boolean>()
+    // Direct-root synthetic multivariants are separately tied to their original verified variant.
     private val trustedDirectRootMediaUris = LinkedHashSet<String>()
     @Volatile private var invalidated = false
 
@@ -45,7 +47,10 @@ internal class HlsKeyUriAuthorization(
     fun beginPlaylistFetch(requestedUri: Uri) {
         val requested = requestedUri.toString().toHttpUrlOrNull()
         pendingFetch.set(
-            PendingPlaylistFetch(trusted = requested != null && hasTrustedTuneOrigin(requested)),
+            PendingPlaylistFetch(
+                trusted = requested != null && hasTrustedTuneOrigin(requested),
+                requestedUriDigest = requested?.let { digest(it.toString()) },
+            ),
         )
     }
 
@@ -67,25 +72,28 @@ internal class HlsKeyUriAuthorization(
         val response = chain.proceed(request)
         request.tag(PendingPlaylistFetch::class.java)?.let { fetch ->
             synchronized(fetch) {
-                fetch.exchanges += 1
-                if (!hasTrustedTuneOrigin(request.url) || response.code in 300..399) fetch.trusted = false
+                // Require the successful exchange observed on the wire. The logical URI may
+                // differ only after the dedicated cookie path verifies its exact substitution.
+                if (!hasTrustedTuneOrigin(request.url) || response.code in 300..399 ||
+                    response.request.url != request.url
+                ) fetch.trusted = false
+                if (response.code in 200..299) fetch.successfulWireUriDigest = digest(request.url.toString())
             }
         }
         response
     }
 
     /** Require observed network metadata and final URI; cache hits and missing metadata fail closed. */
-    fun finishPlaylistFetch(resolvedUri: Uri?) {
+    fun finishPlaylistFetch(wireUri: Uri?, parserUri: Uri?) {
         val fetch = pendingFetch.get() ?: return
-        val resolved = resolvedUri?.toString()?.toHttpUrlOrNull()
+        val wire = wireUri?.toString()?.toHttpUrlOrNull()
+        val parser = parserUri?.toString()?.toHttpUrlOrNull()
         synchronized(fetch) {
-            fetch.trusted = fetch.trusted && fetch.exchanges > 0 && resolved != null &&
-                hasTrustedTuneOrigin(resolved)
-            fetch.resolvedUriDigest = if (fetch.trusted) {
-                digest(requireNotNull(resolved).toString())
-            } else {
-                null
-            }
+            val parserDigest = parser?.let { digest(it.toString()) }
+            fetch.trusted = fetch.trusted && wire != null && parser != null &&
+                hasTrustedTuneOrigin(wire) && hasTrustedTuneOrigin(parser) &&
+                digest(wire.toString()) == fetch.successfulWireUriDigest && parserDigest == fetch.requestedUriDigest
+            fetch.resolvedUriDigest = parserDigest.takeIf { fetch.trusted }
         }
     }
 
@@ -96,15 +104,13 @@ internal class HlsKeyUriAuthorization(
 
     private fun isTrustedParent(playlist: HlsPlaylist?): Boolean {
         if (playlist == null) return false
-        synchronized(parsedPlaylistTrust) {
-            // An explicitly untrusted parser result is terminal. Do not let its URI digest
-            // fallback turn a failed provenance check into trusted ancestry.
-            if (parsedPlaylistTrust.containsKey(playlist)) return parsedPlaylistTrust[playlist] == true
-        }
         if (playlist === HlsMultivariantPlaylist.EMPTY) return false
-        val base = playlist.baseUri.toHttpUrlOrNull() ?: return false
-        val uriDigest = digest(base.toString())
-        return synchronized(trustedPlaylistUris) { !invalidated && uriDigest in trustedPlaylistUris }
+        val identity = snapshotIdentity(playlist) ?: return false
+        synchronized(parsedPlaylistTrust) {
+            // A negative verdict for this exact content is terminal, even when its URI matches a
+            // previously trusted playlist. No URI-only fallback is permitted.
+            return !invalidated && parsedPlaylistTrust[identity] == true
+        }
     }
 
     /** Wrap Media3's parser so only parsed playlists consumed by Media3 can establish key intent. */
@@ -115,6 +121,7 @@ internal class HlsKeyUriAuthorization(
         parser: ParsingLoadable.Parser<HlsPlaylist>,
         trustedParents: Boolean,
         directRootParser: Boolean = false,
+        directRootVariantUri: HttpUrl? = null,
     ): ParsingLoadable.Parser<HlsPlaylist> = object : ParsingLoadable.Parser<HlsPlaylist> {
         override fun parse(uri: Uri, input: InputStream): HlsPlaylist {
             // Media3 closes the input while parsing, which also clears the fetch context.
@@ -124,13 +131,17 @@ internal class HlsKeyUriAuthorization(
             try {
                 val parsed = parser.parse(uri, input)
                 val trusted = try {
-                    resolvedUriDigest != null && trustedParents && recordParsedPlaylist(
-                        uri, parsed, resolvedUriDigest, directRootParser,
-                    )
+                    val parsedUri = uri.toString().toHttpUrlOrNull()
+                    resolvedUriDigest != null && trustedParents &&
+                        (directRootVariantUri == null ||
+                            parsedUri != null && compatibleDirectRootReload(directRootVariantUri, parsedUri)) &&
+                        recordParsedPlaylist(uri, parsed, resolvedUriDigest, directRootParser)
                 } catch (_: Exception) {
                     false
                 }
-                synchronized(parsedPlaylistTrust) { parsedPlaylistTrust[parsed] = trusted }
+                // Keep explicit negative decisions too. A copied failed snapshot with identical
+                // contents must not inherit provenance merely because its URI was trusted before.
+                rememberPlaylistVerdict(parsed, trusted)
                 return parsed
             } finally {
                 clearPlaylistFetch()
@@ -157,6 +168,11 @@ internal class HlsKeyUriAuthorization(
                 } else {
                     isTrustedParent(multivariantPlaylist) && (mediaPlaylist == null || isTrustedParent(mediaPlaylist))
                 },
+                directRootVariantUri = if (multivariantPlaylist.baseUri.isEmpty()) {
+                    multivariantPlaylist.variants.singleOrNull()?.url?.toString()?.toHttpUrlOrNull()
+                } else {
+                    null
+                },
             )
         }
     }
@@ -176,8 +192,8 @@ internal class HlsKeyUriAuthorization(
             invalidated = true
             authorizedKeyUriDigests.clear()
         }
-        synchronized(trustedPlaylistUris) { trustedPlaylistUris.clear() }
         synchronized(trustedDirectRootMediaUris) { trustedDirectRootMediaUris.clear() }
+        synchronized(parsedPlaylistTrust) { parsedPlaylistTrust.clear() }
         clearPlaylistFetch()
     }
 
@@ -191,21 +207,11 @@ internal class HlsKeyUriAuthorization(
         if (digest(parsedUri.toString()) != resolvedUriDigest) return false
         val playlistBase = playlist.baseUri.toHttpUrlOrNull() ?: return false
         if (digest(playlistBase.toString()) != resolvedUriDigest) return false
-        synchronized(trustedPlaylistUris) {
-            if (invalidated) return false
-            trustedPlaylistUris.remove(resolvedUriDigest)
-            if (trustedPlaylistUris.size >= MAX_TRUSTED_PLAYLISTS) trustedPlaylistUris.remove(trustedPlaylistUris.first())
-            trustedPlaylistUris += resolvedUriDigest
-        }
-        val mediaPlaylist = playlist as? HlsMediaPlaylist ?: return true
+        val mediaPlaylist = playlist as? HlsMediaPlaylist ?: return playlist is HlsMultivariantPlaylist
         synchronized(trustedDirectRootMediaUris) {
-            // A direct-root media playlist is a verified media snapshot with no verified
-            // multivariant ancestor; only a matching variant may back a synthetic parent.
-            if (!invalidated && directRootParser) {
-                trustedDirectRootMediaUris.remove(resolvedUriDigest)
-                if (trustedDirectRootMediaUris.size >= MAX_TRUSTED_PLAYLISTS) {
-                    trustedDirectRootMediaUris.remove(trustedDirectRootMediaUris.first())
-                }
+            // Keep the original direct-root media identity separate from subsequent blocking
+            // reload URIs. A reload may vary only by Media3's documented HLS reload parameters.
+            if (!invalidated && directRootParser && trustedDirectRootMediaUris.isEmpty()) {
                 trustedDirectRootMediaUris += resolvedUriDigest
             }
         }
@@ -238,9 +244,102 @@ internal class HlsKeyUriAuthorization(
         if (mediaPlaylist == null || !isTrustedParent(mediaPlaylist)) return false
         val base = mediaPlaylist.baseUri.toHttpUrlOrNull() ?: return false
         val variant = parent.variants.singleOrNull()?.url?.toString()?.toHttpUrlOrNull() ?: return false
-        if (variant != base || parent.mediaPlaylistUrls.size != 1) return false
-        val digest = digest(base.toString())
-        return synchronized(trustedDirectRootMediaUris) { !invalidated && digest in trustedDirectRootMediaUris }
+        if (parent.mediaPlaylistUrls.size != 1 || !compatibleDirectRootReload(variant, base)) return false
+        val rootDigest = digest(variant.toString())
+        return synchronized(trustedDirectRootMediaUris) {
+            !invalidated && rootDigest in trustedDirectRootMediaUris
+        }
+    }
+
+    private fun rememberPlaylistVerdict(playlist: HlsPlaylist, trusted: Boolean) {
+        val identity = snapshotIdentity(playlist) ?: return
+        synchronized(parsedPlaylistTrust) {
+            if (invalidated) return
+            parsedPlaylistTrust.remove(identity)
+            if (parsedPlaylistTrust.size >= MAX_TRUSTED_PLAYLISTS) {
+                parsedPlaylistTrust.remove(parsedPlaylistTrust.keys.first())
+            }
+            parsedPlaylistTrust[identity] = trusted
+        }
+    }
+
+    /** Bind copied snapshots to their encryption-relevant contents, not just their URI. */
+    private fun snapshotIdentity(playlist: HlsPlaylist): String? {
+        val base = playlist.baseUri.toHttpUrlOrNull() ?: return null
+        val hash = MessageDigest.getInstance("SHA-256")
+        val length = ByteBuffer.allocate(Int.SIZE_BYTES)
+        fun field(value: Any?) {
+            val bytes = value?.toString()?.toByteArray(Charsets.UTF_8)
+            // Length-prefix untrusted values; playlist text may contain delimiter characters.
+            hash.update(length.putInt(0, bytes?.size ?: -1).array())
+            if (bytes != null) hash.update(bytes)
+        }
+        fun segment(value: HlsMediaPlaylist.SegmentBase?) {
+            field(value != null)
+            if (value == null) return
+            field(value.url)
+            field(value.durationUs)
+            field(value.relativeStartTimeUs)
+            field(value.relativeDiscontinuitySequence)
+            field(value.fullSegmentEncryptionKeyUri)
+            field(value.encryptionIV)
+            field(value.byteRangeOffset)
+            field(value.byteRangeLength)
+            field(value.hasGapTag)
+            segment(value.initializationSegment)
+            val parts = (value as? HlsMediaPlaylist.Segment)?.parts.orEmpty()
+            field(parts.size)
+            parts.forEach(::segment)
+        }
+        field(base)
+        field(playlist.hasIndependentSegments)
+        when (playlist) {
+            is HlsMediaPlaylist -> {
+                field(0)
+                field(playlist.mediaSequence)
+                field(playlist.version)
+                field(playlist.targetDurationUs)
+                field(playlist.hasEndTag)
+                field(playlist.segments.size)
+                playlist.segments.forEach(::segment)
+                field(playlist.trailingParts.size)
+                playlist.trailingParts.forEach(::segment)
+                segment(playlist.lastSeenInitSegment)
+            }
+            is HlsMultivariantPlaylist -> {
+                field(1)
+                field(playlist.variants.size)
+                playlist.variants.forEach { field(it.url) }
+                field(playlist.mediaPlaylistUrls.size)
+                playlist.mediaPlaylistUrls.forEach(::field)
+                field(playlist.variableDefinitions.size)
+                playlist.variableDefinitions.toSortedMap().forEach { (name, value) -> field(name); field(value) }
+            }
+            else -> return null
+        }
+        return Base64.getEncoder().encodeToString(hash.digest())
+    }
+
+    /**
+     * A direct-root synthetic master points at the original verified URI. Permit only a reload of
+     * that exact resource with Media3's HLS blocking-reload query keys added/updated; all original
+     * query pairs must remain identical and no unrelated query keys may appear.
+     */
+    private fun compatibleDirectRootReload(original: HttpUrl, reload: HttpUrl): Boolean {
+        if (reload == original) return true
+        if (original.queryParameterNames.any { it in RELOAD_PARAMS }) return false
+        val originalRoute = reload.newBuilder().apply { RELOAD_PARAMS.forEach(::removeAllQueryParameters) }.build()
+        if (originalRoute != original) return false
+        if (RELOAD_PARAMS.any { name ->
+            val values = reload.queryParameterValues(name)
+            values.size > 1 || values.any { it == null }
+        }) return false
+        val msn = reload.queryParameter(RELOAD_MSN)
+        val part = reload.queryParameter(RELOAD_PART)
+        val skip = reload.queryParameter(RELOAD_SKIP)
+        return (msn == null || msn.toLongOrNull()?.let { it >= 0 } == true) &&
+            (part == null || part.toIntOrNull()?.let { it >= 0 } == true) &&
+            (skip == null || skip == "YES" || skip == "v2")
     }
 
     private fun collectKeyUris(
@@ -269,6 +368,10 @@ internal class HlsKeyUriAuthorization(
     private companion object {
         const val MAX_AUTHORIZED_KEY_URIS = 256
         const val MAX_TRUSTED_PLAYLISTS = 64
+        const val RELOAD_MSN = "_HLS_msn"
+        const val RELOAD_PART = "_HLS_part"
+        const val RELOAD_SKIP = "_HLS_skip"
+        val RELOAD_PARAMS = setOf(RELOAD_MSN, RELOAD_PART, RELOAD_SKIP)
     }
 }
 
@@ -288,7 +391,7 @@ internal class HlsPlaylistProvenanceDataSource(
             val length = delegate.open(dataSpec)
             val resolved = delegate.uri
             parserUri = resolved?.let { logicalUriFor?.invoke(dataSpec.uri, it) ?: it }
-            authorization.finishPlaylistFetch(parserUri)
+            authorization.finishPlaylistFetch(resolved, parserUri)
             return length
         } catch (error: Exception) {
             parserUri = null

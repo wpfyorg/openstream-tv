@@ -572,6 +572,7 @@ class NativePlaybackPlanTest {
             parent: androidx.media3.exoplayer.hls.playlist.HlsPlaylist? = null,
             mediaParent: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist? = null,
             exchanges: List<Pair<String, Int>> = listOf(requested to 200),
+            logicalPlaylistUri: ((Uri, Uri) -> Uri?)? = null,
         ): androidx.media3.exoplayer.hls.playlist.HlsPlaylist {
             val source = NativeHlsDataSourceFactory(
                 media = DataSource.Factory {
@@ -581,6 +582,7 @@ class NativePlaybackPlanTest {
                 },
                 key = DataSource.Factory { FakeDataSource("key") },
                 keyUriAuthorization = authorization,
+                logicalPlaylistUri = logicalPlaylistUri,
             ).createDataSource(C.DATA_TYPE_MANIFEST)
             source.open(DataSpec(SyntheticUri(requested)))
             return try {
@@ -597,7 +599,7 @@ class NativePlaybackPlanTest {
                     factory.createPlaylistParser()
                 }
                 parser.parse(
-                    SyntheticUri(resolved),
+                    requireNotNull(source.uri),
                     ByteArrayInputStream(manifest.toByteArray(Charsets.UTF_8)),
                 )
             } finally {
@@ -630,6 +632,24 @@ class NativePlaybackPlanTest {
         assertFalse(authorization.authorizes("https://other.fixture.invalid/key/selected.pkey?key-token=private".toHttpUrl()))
         assertFalse(authorization.authorizes("http://tv.media.jio.com/key/selected.pkey?key-token=private".toHttpUrl()))
         assertFalse(authorization.authorizes("https://tv.media.jio.com:444/key/selected.pkey?key-token=private".toHttpUrl()))
+
+        // The cookie transport may replace a signed URL with a verified wire URL. Accept that
+        // logical URI only when this load observed the successful exchange on the matching wire.
+        val signed = "$trustedVariant?__hdnea__=fixture"
+        val cookieVerified: (Uri, Uri) -> Uri? = { requested, wire ->
+            requested.takeIf { it.toString() == signed && wire.toString() == trustedVariant }
+        }
+        for ((exchanges, expected) in listOf(
+            listOf(signed to 403, trustedVariant to 200) to true,
+            listOf(signed to 200) to false,
+        )) {
+            val cookieAuth = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+            parsed(cookieAuth, signed, trustedVariant, variantManifest, exchanges = exchanges, logicalPlaylistUri = cookieVerified)
+            assertEquals(expected, cookieAuth.authorizes(selectedKey.toHttpUrl()))
+        }
+        val unrelatedWire = HlsKeyUriAuthorization(PlaybackOrigin.of(trustedRoot.toHttpUrl()), keyPolicy)
+        parsed(unrelatedWire, signed, trustedVariant, variantManifest, exchanges = listOf(trustedVariant to 200))
+        assertFalse(unrelatedWire.authorizes(selectedKey.toHttpUrl()))
 
         val rotatingKeys = buildString {
             appendLine("#EXTM3U")
@@ -761,13 +781,42 @@ class NativePlaybackPlanTest {
         ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
         assertTrue(falseVerdictAuth.authorizes("https://tv.media.jio.com/key/first.pkey".toHttpUrl()))
         val syntheticReloadKey = "https://tv.media.jio.com/key/reload.pkey"
+        // Media3's copyWith() creates a distinct snapshot object. Identical URI alone is not the
+        // proof: the bounded content identity must retain the verified snapshot's provenance.
+        val copiedDirect = firstDirect.copyWith(firstDirect.startTimeUs, firstDirect.discontinuitySequence)
+        assertTrue(copiedDirect !== firstDirect)
         parsed(
-            falseVerdictAuth, directRootMedia, directRootMedia,
+            falseVerdictAuth, "$directRootMedia?_HLS_msn=1", "$directRootMedia?_HLS_msn=1",
             variantManifest.replace(selectedKey, syntheticReloadKey),
             parent = syntheticParent(directRootMedia),
-            mediaParent = firstDirect,
+            mediaParent = copiedDirect,
         )
         assertTrue(falseVerdictAuth.authorizes(syntheticReloadKey.toHttpUrl()))
+
+        // A second verified blocking reload may introduce a different exact key URI. Its parent
+        // remains the original direct-root variant, while its wire URI is the prior reload URI.
+        val secondReloadUri = "$directRootMedia?_HLS_msn=2&_HLS_part=0"
+        val secondReloadKey = "https://tv.media.jio.com/key/reload-second.pkey?key=second"
+        val firstReload = parsed(
+            falseVerdictAuth, "$directRootMedia?_HLS_msn=1", "$directRootMedia?_HLS_msn=1",
+            variantManifest.replace(selectedKey, syntheticReloadKey),
+            parent = syntheticParent(directRootMedia), mediaParent = firstDirect,
+        ) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        parsed(
+            falseVerdictAuth, secondReloadUri, secondReloadUri,
+            variantManifest.replace(selectedKey, secondReloadKey),
+            parent = syntheticParent(directRootMedia), mediaParent = firstReload,
+        )
+        assertTrue(falseVerdictAuth.authorizes(secondReloadKey.toHttpUrl()))
+
+        // No unrelated query parameter may be grafted onto the verified direct-root URI.
+        val mismatchingQueryKey = "https://tv.media.jio.com/key/query-mismatch.pkey"
+        parsed(
+            falseVerdictAuth, "$directRootMedia?other=unproven", "$directRootMedia?other=unproven",
+            variantManifest.replace(selectedKey, mismatchingQueryKey),
+            parent = syntheticParent(directRootMedia), mediaParent = firstDirect,
+        )
+        assertFalse(falseVerdictAuth.authorizes(mismatchingQueryKey.toHttpUrl()))
         val mismatchedKey = "https://tv.media.jio.com/key/mismatched.pkey"
         parsed(
             falseVerdictAuth, directRootMedia, directRootMedia,
