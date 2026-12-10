@@ -487,16 +487,21 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     color = StageColors.Text,
                 )
                 if (state.candidates.isEmpty()) {
-                    if (state.failure == null) {
-                        StageSettingsNote(
-                            stringResource(R.string.ost_transfer_export_empty),
-                            null,
-                        )
-                    }
-                    if (state.failure == TransferFailure.STORE_READ) {
+                    val discoveryError = state.discoveryFailure
+                    if (discoveryError != null) {
+                        Text(failureText(discoveryError), style = stageText(18, 500), color = StageColors.Muted)
                         StageButton(
                             text = stringResource(R.string.ost_transfer_retry_discovery),
-                            onClick = { vm.refresh() },
+                            onClick = { if (!state.discoveryLoading) vm.refresh() },
+                            enabled = !state.discoveryLoading,
+                        )
+                    } else {
+                        StageSettingsNote(
+                            stringResource(
+                                if (state.discoveryLoading) R.string.ost_transfer_loading_logins
+                                else R.string.ost_transfer_export_empty,
+                            ),
+                            null,
                         )
                     }
                 } else {
@@ -550,13 +555,14 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                     StageButton(
                         modifier = Modifier.focusRequester(exportActionFocus),
+                        enabled = !state.discoveryLoading,
                         text = when {
                             state.exportSaving -> stringResource(R.string.ost_transfer_export_saving)
                             state.working -> stringResource(R.string.ost_transfer_export_working)
                             else -> stringResource(R.string.ost_transfer_export_action)
                         },
                         onClick = {
-                            if (state.exportSaving || state.working) return@StageButton
+                            if (state.exportSaving || state.working || state.discoveryLoading) return@StageButton
                             notice = null
                             localError = exportValidation.resourceId()?.let(context::getString)
                             if (localError == null && state.exportSelection.isEmpty()) {
