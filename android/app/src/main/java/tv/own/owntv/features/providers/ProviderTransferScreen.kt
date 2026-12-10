@@ -29,6 +29,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
@@ -212,9 +217,9 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         val appContext = context.applicationContext
         // The write is bounded and force-closes a destination that never returns; only a write that
         // actually completed is reported as saved, and the single-write gate follows the worker.
-        vm.saveAcceptedExport(uri) { target, data ->
+        vm.saveAcceptedExport { data ->
             withContext(Dispatchers.IO) {
-                ProviderTransferDocumentIo.writeDocument(appContext, target, data)
+                ProviderTransferDocumentIo.writeDocument(appContext, uri, data)
             }
         }
     }
@@ -323,27 +328,24 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             try {
                 exportLauncher.launch(state.exportedName)
             } catch (_: ActivityNotFoundException) {
-                vm.clearExported()
-                localError = context.getString(R.string.ost_transfer_error_export_picker)
+                // The user accepted creating ciphertext, not a different storage destination.
+                // Keep only the encrypted bytes and wait for an explicit local save or Back.
+                vm.offerLocalExport()
             }
         }
     }
 
     LaunchedEffect(state.exportSaved) {
         val saved = state.exportSaved ?: return@LaunchedEffect
+        val savedMessage = state.localExportName?.let { name ->
+            context.getString(R.string.ost_transfer_export_local_done, context.packageName, name)
+        } ?: context.getString(R.string.ost_transfer_export_done)
         vm.clearExportSaved()
         when (step) {
-            TransferStep.EXPORT -> {
+            TransferStep.EXPORT, TransferStep.MENU -> {
                 step = TransferStep.MENU
                 if (saved) {
-                    notice = context.getString(R.string.ost_transfer_export_done)
-                } else {
-                    localError = context.getString(R.string.ost_transfer_error_write)
-                }
-            }
-            TransferStep.MENU -> {
-                if (saved) {
-                    notice = context.getString(R.string.ost_transfer_export_done)
+                    notice = savedMessage
                 } else {
                     localError = context.getString(R.string.ost_transfer_error_write)
                 }
@@ -488,7 +490,36 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     style = stageText(26, 700),
                     color = StageColors.Text,
                 )
-                if (state.discoveryLoading) {
+                val localName = state.localExportName
+                if (localName != null && state.exported != null) {
+                    val cancelFocus = remember { FocusRequester() }
+                    LaunchedEffect(localName) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        runCatching { cancelFocus.requestFocus() }
+                    }
+                    StageSettingsNote(
+                        stringResource(R.string.ost_transfer_export_no_picker),
+                        stringResource(R.string.ost_transfer_export_local_note, context.packageName),
+                    )
+                    StageButton(
+                        text = stringResource(if (state.exportSaving) R.string.ost_transfer_export_saving else R.string.ost_transfer_export_save_local),
+                        enabled = !state.exportSaving,
+                        onClick = {
+                            val appContext = context.applicationContext
+                            vm.saveAcceptedExport(localName = localName) { data ->
+                                withContext(Dispatchers.IO) {
+                                    ProviderTransferDocumentIo.writeAppExport(appContext, localName, data)
+                                }
+                            }
+                        },
+                    )
+                    StageButton(
+                        text = stringResource(R.string.common_cancel),
+                        modifier = Modifier.focusRequester(cancelFocus),
+                        enabled = !state.exportSaving,
+                        onClick = clearTransferDraft,
+                    )
+                } else if (state.discoveryLoading) {
                     StageSettingsNote(stringResource(R.string.ost_transfer_loading_logins), null)
                 } else if (state.candidates.isEmpty()) {
                     val discoveryError = state.discoveryFailure
@@ -511,6 +542,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             title = providerLabel(candidate.provider),
                             desc = expiryLabel(candidate.expiresAtEpochMillis),
                             value = SettingValue.Switch(on),
+                            modifier = providerSelectionSemantics(on),
                             onClick = {
                                 if (state.exportSaving) return@StageSettingRow
                                 val next = if (on) {
@@ -694,6 +726,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             title = providerLabel(candidate.provider),
                             desc = desc,
                             value = SettingValue.Switch(on),
+                            modifier = providerSelectionSemantics(on),
                             enabled = !blocked,
                             onClick = {
                                 if (blocked) return@StageSettingRow
@@ -787,6 +820,11 @@ private fun expiryLabel(expiresAtEpochMillis: Long?): String {
         DateFormat.getDateTimeInstance().format(Date(it))
     } ?: return stringResource(R.string.ost_transfer_no_expiry)
     return stringResource(R.string.ost_transfer_expires, text)
+}
+
+private fun providerSelectionSemantics(checked: Boolean): Modifier = Modifier.semantics {
+    role = Role.Switch
+    toggleableState = ToggleableState(checked)
 }
 
 @Composable

@@ -10,6 +10,11 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.nio.file.LinkOption
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.nio.channels.Channels
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -20,6 +25,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KClass
+import tv.own.owntv.providers.transfer.ProviderLoginTransferCrypto
 
 /**
  * Bounded, cancellation-aware I/O against an external document provider.
@@ -398,6 +404,126 @@ internal object ProviderTransferDocumentIo {
         }
         return outcome is DocumentIoOutcome.Done && outcome.value
     }
+
+    /**
+     * Saves already-encrypted transfer bytes into the fixed OwnTV child of the app's external
+     * files directory. Only UUID-named .ostv exports are accepted; the create is exclusive and never overwrites.
+     * All filesystem access runs on the bounded WRITE worker.
+     */
+    fun writeAppExport(context: Context, fileName: String, ciphertext: ByteArray): Boolean {
+        return try {
+            writeAppExportFromRoot(
+                { context.getExternalFilesDir(null) },
+                fileName,
+                ciphertext,
+                runner,
+                WRITE_DEADLINE_MILLIS,
+                CLOSE_GRACE_MILLIS,
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Internal seam for deterministic filesystem tests; production always uses app external files. */
+    internal fun writeAppExportInDirectory(
+        directory: File,
+        fileName: String,
+        ciphertext: ByteArray,
+        ioRunner: DocumentIoRunner,
+        deadlineMillis: Long,
+        graceMillis: Long,
+        writeBytes: (OutputStream, ByteArray) -> Unit = ::writeStreamBounded,
+    ): Boolean = writeAppExportFromRoot(
+        { directory }, fileName, ciphertext, ioRunner, deadlineMillis, graceMillis, writeBytes,
+    )
+
+    private fun writeAppExportFromRoot(
+        rootDirectory: () -> File?,
+        fileName: String,
+        ciphertext: ByteArray,
+        ioRunner: DocumentIoRunner,
+        deadlineMillis: Long,
+        graceMillis: Long,
+        writeBytes: (OutputStream, ByteArray) -> Unit = ::writeStreamBounded,
+    ): Boolean {
+        if (!isAppExportFileName(fileName) || !ProviderLoginTransferCrypto.hasSupportedEnvelope(ciphertext)) return false
+
+        val request = ioRunner.request()
+        val outcome = ioRunner.run(
+            DocumentIoKind.WRITE,
+            request,
+            deadlineMillis,
+            graceMillis,
+        ) {
+            if (request.isCancelled()) throw InterruptedIOException()
+            val directory = rootDirectory() ?: throw FileNotFoundException()
+            val exportDirectory = File(directory, "OwnTV")
+            val target = File(exportDirectory, fileName)
+            val root = directory.toPath().toAbsolutePath().normalize()
+            val exportPath = exportDirectory.toPath().toAbsolutePath().normalize()
+            if (exportPath.parent != root || Files.isSymbolicLink(root) ||
+                !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
+            ) throw FileNotFoundException()
+            try {
+                Files.createDirectory(exportPath)
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                // Validate below; an existing ordinary directory is the only accepted case.
+            }
+            if (Files.isSymbolicLink(exportPath) ||
+                !Files.isDirectory(exportPath, LinkOption.NOFOLLOW_LINKS)
+            ) throw FileNotFoundException()
+
+            var createdFileKey: Any? = null
+            var completed = false
+            try {
+                if (request.isCancelled()) throw InterruptedIOException()
+                val channel = Files.newByteChannel(
+                    target.toPath(),
+                    setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
+                )
+                channel.use {
+                    createdFileKey = fileKey(target)
+                    if (!request.attach(it) || request.isCancelled()) throw InterruptedIOException()
+                    val stream = Channels.newOutputStream(it)
+                    writeBytes(stream, ciphertext)
+                    stream.flush()
+                }
+                if (request.isCancelled()) throw InterruptedIOException()
+                completed = true
+                true
+            } finally {
+                // A failed, cancelled, or late operation may have created only our unique partial.
+                // CREATE_NEW ensures collisions never enter this cleanup path.
+                if (createdFileKey != null && (!completed || request.isCancelled())) {
+                    try {
+                        // Never remove a file replaced by somebody else while the write was blocked.
+                        if (!Files.isSymbolicLink(exportPath) && fileKey(target) == createdFileKey) {
+                            Files.deleteIfExists(target.toPath())
+                        }
+                    } catch (_: Exception) {
+                        // The result remains failure; never block the caller with cleanup errors.
+                    }
+                }
+            }
+        }
+        return outcome is DocumentIoOutcome.Done && outcome.value
+    }
+
+    internal fun isAppExportFileName(fileName: String): Boolean {
+        val match = APP_EXPORT_NAME.matchEntire(fileName) ?: return false
+        return try {
+            UUID.fromString(match.groupValues[1]).toString() == match.groupValues[1].lowercase()
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private val APP_EXPORT_NAME = Regex("openstream-provider-login-([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})\\.ostv")
+
+    private fun fileKey(file: File): Any? = Files.readAttributes(
+        file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
+    ).fileKey()
 
     /** Named so a stalled document operation is identifiable in a thread dump or bug report. */
     private fun daemonThreads(owner: KClass<*>): ThreadFactory = ThreadFactory { runnable ->

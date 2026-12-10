@@ -255,8 +255,15 @@ object ProviderLoginTransferCrypto {
         }
     }
 
-    fun decrypt(file: ByteArray, passphrase: CharArray): TransferDocument {
-        validatePassphrase(passphrase)
+    /** Header and length only, for the ciphertext file writer. Authentication still requires decrypt. */
+    internal fun hasSupportedEnvelope(file: ByteArray): Boolean = try {
+        readEnvelopeParameters(file)
+        true
+    } catch (_: TransferException) {
+        false
+    }
+
+    private fun readEnvelopeParameters(file: ByteArray): Pair<ByteArray, ByteArray> {
         if (file.size > MAX_FILE_BYTES) throw TransferException(TransferFailure.TOO_LARGE)
         if (file.size < MIN_FILE_BYTES) throw TransferException(TransferFailure.TRUNCATED)
         if (!file.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
@@ -290,6 +297,12 @@ object ProviderLoginTransferCrypto {
         ) {
             throw TransferException(TransferFailure.TRUNCATED)
         }
+        return salt to nonce
+    }
+
+    fun decrypt(file: ByteArray, passphrase: CharArray): TransferDocument {
+        validatePassphrase(passphrase)
+        val (salt, nonce) = readEnvelopeParameters(file)
         val header = file.copyOfRange(0, HEADER_LEN)
         val ciphertext = file.copyOfRange(HEADER_LEN, file.size)
         val key = deriveKey(passphrase, salt)
