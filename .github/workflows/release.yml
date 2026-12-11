@@ -203,7 +203,9 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Four release variants are minified per release: universal ARM, arm64-v8a only, armeabi-v7a
+    # only, and x86_64 (emulator). The old two-flavor job fit in 45 minutes; leave headroom.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -274,19 +276,36 @@ jobs:
           echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
           VERSION_NAME="$version" VERSION_CODE="$version_code" \
-            ./gradlew --no-daemon :app:assembleStandardRelease :app:assembleX86_64Release
+            ./gradlew --no-daemon \
+              :app:assembleStandardRelease \
+              :app:assembleArm64Release \
+              :app:assembleArmv7Release \
+              :app:assembleX86_64Release
           mkdir -p "$GITHUB_WORKSPACE/dist-android"
+          # Versioned assets. `standard-arm` is the universal ARM APK and the only ARM asset the
+          # in-app updater selects; the per-ABI assets are smaller sideloads for Downloader users.
           cp app/build/outputs/apk/standard/release/app-standard-release.apk \
             "$GITHUB_WORKSPACE/dist-android/openstream-tv-native-android-${version}-standard-arm.apk"
+          cp app/build/outputs/apk/arm64/release/app-arm64-release.apk \
+            "$GITHUB_WORKSPACE/dist-android/openstream-tv-native-android-${version}-arm64-v8a.apk"
+          cp app/build/outputs/apk/armv7/release/app-armv7-release.apk \
+            "$GITHUB_WORKSPACE/dist-android/openstream-tv-native-android-${version}-armeabi-v7a.apk"
           cp app/build/outputs/apk/x86_64/release/app-x86_64-release.apk \
             "$GITHUB_WORKSPACE/dist-android/openstream-tv-native-android-${version}-x86_64-x86_64.apk"
+          # Version-less alias inside every stable release. The Downloader short code points at
+          # https://github.com/wpfyorg/openstream-tv/releases/latest/download/<this name>, so a code
+          # created once keeps serving the newest stable APK. Its name deliberately carries no
+          # version, which keeps it out of the updater's asset contract (see UpdateReleaseParser).
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk \
+            "$GITHUB_WORKSPACE/dist-android/openstream-tv-native-android-latest-arm.apk"
       - name: Verify signed package identity and version metadata
         shell: bash
         run: |
           set -euo pipefail
           aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)"
           apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
-          test "$(find dist-android -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 2
+          # Four versioned variants plus the version-less Downloader alias.
+          test "$(find dist-android -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 5
           for apk in dist-android/*.apk; do
             test -s "$apk"
             "$apksigner" verify --print-certs "$apk" >/dev/null
@@ -299,15 +318,28 @@ jobs:
             fi
             grep -q 'REQUEST_INSTALL_PACKAGES' <<<"$tree"
             case "$apk" in
-              *standard-arm.apk)
+              *-standard-arm.apk|*latest-arm.apk)
                 grep -q "native-code: .*'arm64-v8a'" <<<"$badging"
                 grep -q "native-code: .*'armeabi-v7a'" <<<"$badging" ;;
-              *x86_64-x86_64.apk)
+              *-arm64-v8a.apk)
+                grep -q "native-code: .*'arm64-v8a'" <<<"$badging"
+                if grep -q "native-code: .*'armeabi-v7a'" <<<"$badging"; then
+                  echo "::error::$apk is the arm64-only variant but packages armeabi-v7a"; exit 1
+                fi ;;
+              *-armeabi-v7a.apk)
+                grep -q "native-code: .*'armeabi-v7a'" <<<"$badging"
+                if grep -q "native-code: .*'arm64-v8a'" <<<"$badging"; then
+                  echo "::error::$apk is the armeabi-v7a-only variant but packages arm64-v8a"; exit 1
+                fi ;;
+              *-x86_64-x86_64.apk)
                 grep -q "native-code: .*'x86_64'" <<<"$badging" ;;
               *)
                 echo "::error::$apk has an unexpected native asset name"; exit 1 ;;
             esac
           done
+          # The Downloader alias must stay byte-identical to the universal ARM APK it mirrors.
+          cmp dist-android/openstream-tv-native-android-${VERSION_NAME}-standard-arm.apk \
+            dist-android/openstream-tv-native-android-latest-arm.apk
       - name: Remove the decoded keystore
         if: always()
         shell: bash

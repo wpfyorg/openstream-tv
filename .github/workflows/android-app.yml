@@ -13,7 +13,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Four debug flavors plus three minified ARM release flavors on every PR.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # JDK 25 is what android/gradle/gradle-daemon-jvm.properties pins for the Gradle
@@ -44,12 +45,14 @@ jobs:
         # debug unit-test tasks are named explicitly: the ABI flavors differ in packaged native
         # libs, not in testable source, and a break in either must fail this job.
         run: ./gradlew --no-daemon testStandardDebugUnitTest testX86_64DebugUnitTest assembleDebug
-      - name: Build the unsigned standard release APK (R8 and resource shrinking)
+      - name: Build the unsigned ARM release APKs (R8 and resource shrinking)
         working-directory: android
         # Release shrinks code and resources; a rule that only breaks under R8 must fail on the PR,
         # not first on a stable tag's signed android-native job. There are no signing secrets here,
-        # so this deliberately produces an unsigned APK.
-        run: ./gradlew --no-daemon :app:assembleStandardRelease
+        # so this deliberately produces unsigned APKs. All three ARM flavors are built so a flavor
+        # that only fails at packaging time (missing native lib for its ABI) cannot first surface
+        # on a stable tag.
+        run: ./gradlew --no-daemon :app:assembleStandardRelease :app:assembleArm64Release :app:assembleArmv7Release
       - name: Check the APKs are launchable native OpenStream builds
         shell: bash
         run: |
@@ -112,6 +115,26 @@ jobs:
           grep -q "^package: name='org.wpfy.openstreamtv'" <<<"$release_badging"
           grep -q "application-label:'OpenStream TV'" <<<"$release_badging"
           grep -q "launchable-activity" <<<"$release_badging"
+          # The per-ABI release flavors are what Downloader users pick when they know their box:
+          # each must carry its own engine and nothing from the other ARM ABI.
+          arm64_release="$(ls android/app/build/outputs/apk/arm64/release/app-arm64-release*.apk 2>/dev/null | head -n1)"
+          armv7_release="$(ls android/app/build/outputs/apk/armv7/release/app-armv7-release*.apk 2>/dev/null | head -n1)"
+          for apk in "$arm64_release" "$armv7_release"; do
+            test -s "$apk"
+            apk_badging="$("$aapt2" dump badging "$apk")"
+            grep -q "^package: name='org.wpfy.openstreamtv'" <<<"$apk_badging"
+            grep -q "launchable-activity" <<<"$apk_badging"
+          done
+          arm64_entries="$(unzip -Z1 "$arm64_release")"
+          grep -Fx 'lib/arm64-v8a/libmpv.so' <<<"$arm64_entries"
+          if grep -Fxq 'lib/armeabi-v7a/libmpv.so' <<<"$arm64_entries"; then
+            echo "::error::the arm64 release flavor packages armeabi-v7a"; exit 1
+          fi
+          armv7_entries="$(unzip -Z1 "$armv7_release")"
+          grep -Fx 'lib/armeabi-v7a/libmpv.so' <<<"$armv7_entries"
+          if grep -Fxq 'lib/arm64-v8a/libmpv.so' <<<"$armv7_entries"; then
+            echo "::error::the armv7 release flavor packages arm64-v8a"; exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: openstream-tv-android-debug-apks
