@@ -199,6 +199,7 @@ fun LiveScreen(
     val previewOnOk by vm.livePreviewOnOk.collectAsStateWithLifecycle()
     val paneChannel by vm.paneChannel.collectAsStateWithLifecycle()
     val channels = vm.channels.collectAsLazyPagingItems()
+    val sourcePending by vm.sourcePending.collectAsStateWithLifecycle()
     val moveState by vm.moveState.collectAsStateWithLifecycle()
     val categoryMoveState by vm.categoryMoveState.collectAsStateWithLifecycle()
 
@@ -902,7 +903,10 @@ fun LiveScreen(
                     }
                     Spacer(Modifier.height(20.mpx))
                 }
-                if (channels.itemCount == 0 && filtersActive && channels.loadState.refresh is androidx.paging.LoadState.Loading) {
+                if (
+                    channels.itemCount == 0 &&
+                    (sourcePending || (filtersActive && channels.loadState.refresh is androidx.paging.LoadState.Loading))
+                ) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { OwnTVSpinner() }
                 } else if (channels.itemCount == 0) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

@@ -1397,6 +1397,17 @@ class LiveViewModel internal constructor(
         .flatMapLatest { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    /**
+     * True while a provider switch is waiting for its first projected source. The channel list is
+     * genuinely empty then, but it is syncing rather than empty, so Live shows a spinner instead of
+     * "No channels here" (the sentinel source list the query uses would otherwise render instantly
+     * as a finished empty page until projection commits).
+     */
+    val sourcePending: StateFlow<Boolean> = ctx
+        .map { it.sourceSwitchPending }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val count: StateFlow<Int> = combine(_selected, ctx, hiddenCategoryIds, sealedCategoryIds) { key, c, hidden, sealed -> countFlow(key, c, hidden, sealed) }
         .flatMapLatest { it.throttleLatest() } // Cap live COUNT re-runs during bulk sync
         .combine(combine(addonPlaylist, addonFilters, ::Pair)) { count, (addon, filters) ->
