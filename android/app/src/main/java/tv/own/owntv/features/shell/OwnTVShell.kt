@@ -2299,7 +2299,7 @@ fun OwnTVShell(
       }
 
         dialHud?.let { hud ->
-            if (playerMode == PlayerMode.NONE) {
+            if (playerMode == PlayerMode.NONE || hud is DialHud.Resolved) {
                 val typing = hud as? DialHud.Typing
                 val resolved = hud as? DialHud.Resolved
                 val noMatch = hud as? DialHud.NoMatch
