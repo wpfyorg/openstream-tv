@@ -551,6 +551,7 @@
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	$profile:groups
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	$profile:languages
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	LiveEngine
+1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	OSTVDial
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	OwnTVHome
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	addon-live-filters
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	catch-up '${ch.name}' prog='${programme.title}' -> ${tv.own.owntv.core.network.HttpClient.redactUrl(url)}
@@ -561,6 +562,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	ensurePlaying history record failed channelId=${channel.id} profile=$pid
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	groups
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	languages
+1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	lookup n=$number sources=${selection.sourceIds} rows=${rows.size}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	stalker resolve failed channelId=${channel.id}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	zap: tune wait ${delayMs}ms — ${zapWaitReason(lastZapPressMs, now, singleConnection)}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveZapList.kt	LiveZapList
@@ -1145,7 +1147,8 @@
 14	empty	app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt	\0
 5	empty	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	\0
 2	technical	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	+
-6	empty	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	\0
+5	empty	app/src/main/java/tv/own/owntv/features/shell/DialNumberKeys.kt	\0
+3	empty	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	\0
 1	protocol	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	ass
 1	performance	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	epg-preload
 1	performance	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	shell-composed

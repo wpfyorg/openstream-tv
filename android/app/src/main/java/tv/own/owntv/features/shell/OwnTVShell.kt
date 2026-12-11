@@ -3,6 +3,7 @@ package tv.own.owntv.features.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.input.key.type
 import tv.own.owntv.core.epg.displayLogoUrl
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -171,8 +173,9 @@ fun OwnTVShell(
     var showPlaylistPicker by remember { mutableStateOf(false) }
     // Direct tune from anywhere: digits accumulate, then the last number tunes after a pause.
     val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
-    var tuneDigits by remember { mutableStateOf("") }
-    var tuneTimer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val dialContext = androidx.compose.ui.platform.LocalContext.current
+    val dialKeys = rememberDialNumberKeys(scope)
+    val dialHud by dialKeys.hud
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
     // does not close a film that is playing.
     val shellVm = org.koin.androidx.compose.koinViewModel<ShellViewModel>()
@@ -1125,9 +1128,7 @@ fun OwnTVShell(
         if (selectedSection == MainSection.SETTINGS || showExit || showAvatarPicker ||
             showAvatarChooser || showPlaylistPicker || playerMode != PlayerMode.NONE
         ) {
-            tuneTimer?.cancel()
-            tuneTimer = null
-            tuneDigits = ""
+            dialKeys.clear()
         }
     }
     val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
@@ -1153,38 +1154,22 @@ fun OwnTVShell(
                     // A key pressed on the rail is the user using it, however focus got there.
                     if (railHasFocus) railFocused = true
                 }
-                if (e.type == KeyEventType.KeyDown && playerMode == PlayerMode.NONE &&
+                val dialEnabled = playerMode == PlayerMode.NONE &&
                     selectedSection != MainSection.SETTINGS &&
                     !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker &&
                     !imeVisible &&
-                    tv.own.owntv.player.numberKeysTune(directTuneEnabled, playerRemoteOptions) &&
-                    e.key != Key.Back
-                ) {
-                    val typed = e.nativeKeyEvent.unicodeChar.toChar()
-                    if (typed in '0'..'9') {
-                        tuneDigits = (tuneDigits + typed).takeLast(4)
-                        tuneTimer?.cancel()
-                        tuneTimer = scope.launch {
-                            kotlinx.coroutines.delay(1200)
-                            val number = tuneDigits.toIntOrNull()
-                            tuneDigits = ""
-                            val eligible = playerMode == PlayerMode.NONE &&
-                                selectedSection != MainSection.SETTINGS &&
-                                !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker
-                            if (number != null && number > 0 && eligible) {
-                                val channel = runCatching { liveVm.channelByNumber(number) }.getOrNull()
-                                if (channel != null &&
-                                    liveVm.watchFullscreen(channel, emptyList()) &&
-                                    (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel)) &&
-                                    selectedSection != MainSection.SETTINGS
-                                ) {
-                                    openFullscreen(MainSection.LIVE_TV)
-                                }
-                            }
-                        }
-                        return@onPreviewKeyEvent true
-                    }
-                }
+                    tv.own.owntv.player.numberKeysTune(directTuneEnabled, playerRemoteOptions)
+                val dialFailureText: (Int) -> String = { n -> dialContext.getString(R.string.ost_dial_no_channel, n) }
+                if (dialKeys.handle(e, dialEnabled, onTune = { number ->
+                        val channel = runCatching { liveVm.channelByNumber(number) }.getOrNull()
+                        val started = channel != null &&
+                            liveVm.watchFullscreen(channel, emptyList()) &&
+                            (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel)) &&
+                            selectedSection != MainSection.SETTINGS
+                        if (started) openFullscreen(MainSection.LIVE_TV)
+                        started
+                    }, failureText = dialFailureText
+                )) return@onPreviewKeyEvent true
                 if (e.key != Key.Back) return@onPreviewKeyEvent false
                 when (e.type) {
                     KeyEventType.KeyDown -> {
@@ -2303,6 +2288,53 @@ fun OwnTVShell(
                     onBack = { runCatching { shellContentFocus.requestFocus() } },
                     modifier = Modifier.fillMaxSize().onFocusChanged { miniHasFocus = it.hasFocus },
                 )
+            }
+        }
+        // Digits being dialled, and a short "no channel" notice when the number does not resolve.
+        dialHud?.let { hud ->
+            if (playerMode == PlayerMode.NONE) {
+                // Channel-number OSD: anchored where the design puts it, above every section.
+                Column(
+                    Modifier.align(Alignment.TopStart)
+                        .padding(start = 48.dp, top = 42.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 32.dp, vertical = 20.dp),
+                ) {
+                    androidx.tv.material3.Text(
+                        stringResource(R.string.ost_dial_channel_label),
+                        style = tv.own.owntv.ui.theme.stageText(14, 700).copy(letterSpacing = 3.sp),
+                        color = Color.White.copy(alpha = 0.55f),
+                    )
+                    if (hud.error) {
+                        androidx.tv.material3.Text(
+                            hud.text,
+                            style = tv.own.owntv.ui.theme.stageText(30, 700),
+                            color = Color(0xFFFF8A7A),
+                        )
+                    } else {
+                        // Four fixed slots: channel numbers run past 999, and the box never resizes
+                        // while digits are typed.
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(4) { slot ->
+                                Box(
+                                    Modifier.size(width = 64.dp, height = 84.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    androidx.tv.material3.Text(
+                                        hud.text.getOrNull(slot)?.toString().orEmpty(),
+                                        style = tv.own.owntv.ui.theme.stageText(52, 800),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // Source-switch feedback must also be visible when no player is open.

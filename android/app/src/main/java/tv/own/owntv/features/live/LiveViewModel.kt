@@ -2315,6 +2315,7 @@ class LiveViewModel internal constructor(
         val rows = withContext(Dispatchers.IO) {
             channelDao.findByNumber(selection.sourceIds, number)
         }
+        android.util.Log.d("OSTVDial", "lookup n=$number sources=${selection.sourceIds} rows=${rows.size}")
         // A dialled number is explicit: the saved Jio account view filters browsing, but an imported
         // session's snapshot can lag the catalogue, and silently refusing a dial reads as a dead remote.
         val row = rows.firstOrNull { candidate ->

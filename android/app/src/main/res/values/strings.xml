@@ -157,4 +157,6 @@
     <string name="ost_player_quality_fhd">FHD</string>
     <string name="ost_player_quality_uhd">4K</string>
     <string name="ost_player_zap_next">Next</string>
+    <string name="ost_dial_no_channel">No channel %1$d</string>
+    <string name="ost_dial_channel_label">CHANNEL</string>
 </resources>
