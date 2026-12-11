@@ -14,7 +14,7 @@ export const links = {
   repo,
   docs,
   releases: `${repo}/releases/latest`,
-  android: `${repo}/releases/latest/download/openstream-tv-native-android-latest-arm.apk`,
+  android: `${repo}/releases/download/v1.8.0/openstream-tv-native-android-1.8.0-standard-arm.apk`,
   androidDocs: `${docs}installations-android-app/`,
   androidDownloader: 'https://aftv.news/8890844',
   discord: 'https://discord.gg/Xn3bUsBCZU',
@@ -117,7 +117,7 @@ export const steps = {
 export const android = {
   eyebrow: 'Android TV, Fire TV and phones',
   title: 'The TV app that needs no server',
-  sub: 'Sign in, browse Live and the guide, and watch inside the app. The native Android build replaces the old companion app and keeps working when the computer is off.',
+  sub: 'Sign in to a provider for Live and the guide, or link an IPTV playlist for movies, recordings and downloads. The native Android build replaces the old companion app and keeps working when the computer is off.',
   screenshot: 'android-tv.png',
   screenshotAlt: 'OpenStream TV Android TV provider screen',
   primary: { label: 'Download the APK', href: links.android },
@@ -125,7 +125,7 @@ export const android = {
   downloader: {
     label: 'Downloader code',
     code: '8890844',
-    note: 'Enter it in the Downloader app on Fire TV or Android TV. It always points at the newest stable ARM build.',
+    note: 'Enter it in the Downloader app on Fire TV or Android TV. It points at the latest release ARM APK when that release includes the app.',
     href: links.androidDownloader,
   },
   points: [
@@ -138,8 +138,8 @@ export const android = {
       body: 'Channel list, programme guide, reminders and catch-up where the provider keeps it.',
     },
     {
-      title: 'Record and download',
-      body: 'Record a live programme now or schedule it, and download movies and series for later.',
+      title: 'Playlist recordings and downloads',
+      body: 'Record live channels and download movies or series from an IPTV playlist you link. Provider sign-in channels stay live-only for now.',
     },
     {
       title: 'Updates in the app',
