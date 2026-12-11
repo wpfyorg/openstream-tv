@@ -14,6 +14,9 @@ export const links = {
   repo,
   docs,
   releases: `${repo}/releases/latest`,
+  android: `${repo}/releases/latest/download/openstream-tv-native-android-latest-arm.apk`,
+  androidDocs: `${docs}installations-android-app/`,
+  androidDownloader: 'https://aftv.news/8890844',
   discord: 'https://discord.gg/Xn3bUsBCZU',
 }
 
@@ -21,6 +24,7 @@ export const nav = {
   links: [
     { label: 'Features', href: '#features' },
     { label: 'Providers', href: '#providers' },
+    { label: 'Android TV', href: '#android' },
     { label: 'Install', href: '#install' },
     { label: 'FAQ', href: '#faq' },
   ],
@@ -31,7 +35,7 @@ export const nav = {
 export const hero = {
   headline: 'All your channels,',
   highlight: 'one server',
-  sub: 'OpenStream TV is a lightweight Rust server for live TV, catch-up and EPG, with a web player and an IPTV playlist for the clients you already own. Install it once and watch from anywhere on your network.',
+  sub: 'OpenStream TV is a lightweight Rust server for live TV, catch-up and EPG, with a web player, an IPTV playlist for the clients you already own, and a native Android TV app that needs no server at all.',
   cta: { label: 'Install OpenStream TV', href: '#install' },
   secondary: { label: 'Read the documentation', href: docs },
   discord: { label: 'Join the Discord', href: links.discord },
@@ -86,7 +90,7 @@ export const features = {
       icon: 'server',
       tone: 'teal',
       title: 'Runs anywhere',
-      body: 'Docker, OpenWrt, Android and Termux, a Raspberry Pi or the laptop in front of you.',
+      body: 'Docker, OpenWrt, Termux, a Raspberry Pi or the laptop in front of you — or the native Android TV app with no server at all.',
     },
   ],
 }
@@ -106,6 +110,40 @@ export const steps = {
     {
       title: 'Start watching',
       body: 'Open the built-in web player, or point an IPTV client at the playlist and guide URLs.',
+    },
+  ],
+}
+
+export const android = {
+  eyebrow: 'Android TV, Fire TV and phones',
+  title: 'The TV app that needs no server',
+  sub: 'Sign in, browse Live and the guide, and watch inside the app. The native Android build replaces the old companion app and keeps working when the computer is off.',
+  screenshot: 'android-tv.png',
+  screenshotAlt: 'OpenStream TV Android TV provider screen',
+  primary: { label: 'Download the APK', href: links.android },
+  secondary: { label: 'Read the setup guide', href: links.androidDocs },
+  downloader: {
+    label: 'Downloader code',
+    code: '8890844',
+    note: 'Enter it in the Downloader app on Fire TV or Android TV. It always points at the newest stable ARM build.',
+    href: links.androidDownloader,
+  },
+  points: [
+    {
+      title: 'No server or IPTV app',
+      body: 'The Rust server is not required. The app signs in to a provider and plays channels itself.',
+    },
+    {
+      title: 'Live, Guide and catch-up',
+      body: 'Channel list, programme guide, reminders and catch-up where the provider keeps it.',
+    },
+    {
+      title: 'Record and download',
+      body: 'Record a live programme now or schedule it, and download movies and series for later.',
+    },
+    {
+      title: 'Updates in the app',
+      body: 'Signed updates check GitHub releases and install in place, with Android still asking to confirm.',
     },
   ],
 }
@@ -181,19 +219,23 @@ export const faq = {
   items: [
     {
       q: 'Do I need my own provider account?',
-      a: 'Yes. OpenStream TV is a server for accounts you already hold: sign in to JioTV, JioTV+, Fastway or a supported beta provider from the web interface, the same way you would in the provider app.',
+      a: 'Yes. OpenStream TV works with accounts you already hold: sign in to JioTV, JioTV+, Fastway or a supported beta provider from the web interface or the Android app, the same way you would in the provider app.',
     },
     {
       q: 'Where are my credentials stored?',
-      a: 'In the OpenStream data directory — normally $HOME/.openstream-tv, or /etc/openstream on OpenWrt. Sessions and tokens stay on the machine running the server and are never sent anywhere else.',
+      a: 'In the OpenStream data directory — normally $HOME/.openstream-tv, or /etc/openstream on OpenWrt. Sessions and tokens stay on the machine running the server and are never sent anywhere else. The Android app keeps provider sessions in its own encrypted app storage.',
     },
     {
       q: 'Will my TV or IPTV app work with it?',
-      a: 'Yes. The server publishes an M3U playlist and an XMLTV guide, so VLC, Kodi, TiviMate and most IPTV clients on your network can use it. The built-in web player needs nothing installed.',
+      a: 'Yes. The server publishes an M3U playlist and an XMLTV guide, so VLC, Kodi, TiviMate and most IPTV clients on your network can use it. The built-in web player needs nothing installed, and the native Android TV app plays channels without a server.',
+    },
+    {
+      q: 'How do I install the Android TV app?',
+      a: 'Sideload the APK from the latest release, or enter Downloader code 8890844 in the Downloader app on Fire TV or Android TV. The standard ARM build covers 32-bit and 64-bit TV hardware; x86_64 is for emulators only.',
     },
     {
       q: 'What can I run it on?',
-      a: '64-bit Linux, macOS, Windows, OpenWrt and Android via Termux, plus Docker and docker-compose. A Raspberry Pi or a spare mini PC is plenty — the server is a single Rust binary.',
+      a: '64-bit Linux, macOS, Windows, OpenWrt and Android via Termux, plus Docker and docker-compose. The native Android app runs on Android TV, Fire TV, Google TV and phones. A Raspberry Pi or a spare mini PC is plenty — the server is a single Rust binary.',
     },
     {
       q: 'Is it free?',
@@ -218,6 +260,7 @@ export const footer = {
       links: [
         { label: 'Features', href: '#features' },
         { label: 'Providers', href: '#providers' },
+        { label: 'Android TV app', href: '#android' },
         { label: 'Install', href: '#install' },
         { label: 'FAQ', href: '#faq' },
       ],
@@ -226,6 +269,7 @@ export const footer = {
       title: 'Project',
       links: [
         { label: 'Documentation', href: docs },
+        { label: 'Android TV app', href: links.android },
         { label: 'GitHub', href: repo },
         { label: 'Releases', href: `${repo}/releases/latest` },
         { label: 'Discord', href: 'https://discord.gg/Xn3bUsBCZU' },

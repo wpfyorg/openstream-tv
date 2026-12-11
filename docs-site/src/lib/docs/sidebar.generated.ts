@@ -24,7 +24,7 @@ export const sidebarSections: { label: string; items: { label: string; href: str
       { label: 'Install on macOS', href: '/docs/installations-macos' },
       { label: 'Install on Windows', href: '/docs/installations-windows' },
       { label: 'Install on OpenWrt', href: '/docs/installations-openwrt' },
-      { label: 'Install the Android TV and phone app', href: '/docs/installations-android-app' },
+      { label: 'Android TV and phone app', href: '/docs/installations-android-app' },
       { label: 'Install on Raspberry Pi and SBCs', href: '/docs/installations-sbc' },
       { label: 'Install on Android with Termux', href: '/docs/installations-termux' },
       { label: 'Install with Docker', href: '/docs/installations-docker' },

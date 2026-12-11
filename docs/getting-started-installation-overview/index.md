@@ -7,7 +7,7 @@ keywords: [install, setup, Linux, Windows, macOS, OpenWrt, Termux, Docker, full,
 
 # Choose the Right Installation Method
 
-OpenStream TV is a **server**. One device runs it, and a browser or IPTV application opens its interface or playlist over the network. For example, you can run the server on a Raspberry Pi and watch from a laptop on the same home network.
+OpenStream TV is a **server**. One device runs it, and a browser or IPTV application opens its interface or playlist over the network. For example, you can run the server on a Raspberry Pi and watch from a laptop on the same home network. The native **Android TV and phone app** is the exception: it plays channels itself and needs no separate server.
 
 Choose your server device first:
 
@@ -17,6 +17,7 @@ Choose your server device first:
 | Mac desktop or laptop | [macOS](../installations-macos/index.md) |
 | Windows PC | [Windows](../installations-windows/index.md) |
 | OpenWrt router | [OpenWrt](../installations-openwrt/index.md) |
+| Android TV, Fire TV or Android phone | [Android TV and phone app](../installations-android-app/index.md) |
 | Raspberry Pi or Linux mini-computer | [Raspberry Pi and SBC](../installations-sbc/index.md) |
 | Android with a terminal app | [Termux](../installations-termux/index.md) |
 | Docker host | [Docker and Compose](../installations-docker/index.md) |
