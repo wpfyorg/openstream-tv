@@ -42,6 +42,7 @@ import tv.own.owntv.core.epg.displayLogoUrl
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import tv.own.owntv.R
+import tv.own.owntv.core.database.dao.ChannelWithWatchedAt
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.launcher.LauncherDeepLink
 import tv.own.owntv.core.nav.MainSection
@@ -77,6 +79,8 @@ import tv.own.owntv.player.MiniPlayer
 import tv.own.owntv.player.MpvVideoSurface
 import tv.own.owntv.player.OwnTVPlayer
 import tv.own.owntv.player.PlayerHud
+import tv.own.owntv.player.RECENT_LIVE_CAPACITY
+import tv.own.owntv.player.previousLiveHistory
 import tv.own.owntv.features.shell.components.AvatarPickerDialog
 import tv.own.owntv.features.shell.components.ExitDialog
 import tv.own.owntv.features.shell.components.IncompleteRestoreDialog
@@ -467,34 +471,36 @@ fun OwnTVShell(
     LaunchedEffect(showChannelList, showCategoryBrowser, peekChannels) {
         if (showChannelList && showCategoryBrowser && peekChannels.isNotEmpty()) liveVm.ensureNowPlaying(peekChannels)
     }
-    // Recently-watched channels for the right-hand history overlay — re-read each time it opens (and
-    // after a zap, since tuning writes a new history row) so the newest channel is always on top.
-    val historyEntries by produceState(emptyList<tv.own.owntv.core.database.dao.ChannelWithWatchedAt>(), showHistoryList, previewChannel?.id) {
-        if (!showHistoryList) { value = emptyList(); return@produceState }
-        value = runCatching { liveVm.historyChannels() }.getOrDefault(emptyList())
+    // One observed, profile/source-filtered history for both fullscreen shortcuts. A zap changes
+    // the excluded Room ID immediately, without waiting for a delayed watch-history write.
+    val historyActive = playerMode == PlayerMode.FULLSCREEN && zapSource == MainSection.LIVE_TV &&
+        activeProfileId != null && !catchupActive && addonHandoff == null
+    var eligibleHistory by remember(historyActive, activeProfileId, activePlaylistId) {
+        mutableStateOf(emptyList<ChannelWithWatchedAt>())
     }
-    val historyChannels = remember(historyEntries) { historyEntries.map { it.channel } }
-    val historyWatchedAt = remember(historyEntries) { historyEntries.associate { it.channel.id to it.watchedAt } }
-    // Fullscreen history is scoped to the active profile/source and rechecked against current parental
-    // and customization eligibility. The HUD gets channel identity/art only, never stream URLs.
-    var recentHudChannels by remember(playerMode, zapSource, activeProfileId, activePlaylistId) {
-        mutableStateOf(emptyList<tv.own.owntv.core.database.entity.ChannelEntity>())
-    }
-    LaunchedEffect(playerMode, zapSource, activeProfileId, activePlaylistId) {
-        if (playerMode != PlayerMode.FULLSCREEN || zapSource != MainSection.LIVE_TV || activeProfileId == null) {
-            recentHudChannels = emptyList()
-        } else {
-            liveVm.observeHistoryChannels(30).collect { entries ->
-                recentHudChannels = entries.map { it.channel }
-                    .filter { liveVm.isVisibleToActiveProfile(it) }
-                    .distinctBy { it.id }
-                    .take(10)
+    LaunchedEffect(historyActive, activeProfileId, activePlaylistId) {
+        if (historyActive) {
+            liveVm.observeHistoryChannels().collectLatest { entries ->
+                eligibleHistory = entries.filter { liveVm.isVisibleToActiveProfile(it.channel) }
             }
         }
     }
-    val selectRecentHudChannel: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit = { channel ->
+    val playingLiveId = if (historyActive) {
+        liveVm.playingChannelId.collectAsStateWithLifecycle(initialValue = liveVm.playingChannel?.id).value
+    } else null
+    val historyEntries = remember(eligibleHistory, playingLiveId) {
+        previousLiveHistory(eligibleHistory, playingLiveId)
+    }
+    val historyChannels = remember(historyEntries) { historyEntries.map { it.channel } }
+    val recentHudChannels = remember(historyChannels) { historyChannels.take(RECENT_LIVE_CAPACITY) }
+    val historyWatchedAt = remember(historyEntries) { historyEntries.associate { it.channel.id to it.watchedAt } }
+    val historyListVisible = showHistoryList && historyChannels.isNotEmpty()
+    LaunchedEffect(historyListVisible, showHistoryList) {
+        if (showHistoryList && !historyListVisible) showHistoryList = false
+    }
+    val selectRecentHudChannel: (ChannelEntity) -> Unit = { channel ->
         scope.launch {
-            if (liveVm.isVisibleToActiveProfile(channel)) {
+            if (liveVm.isVisibleToActiveProfile(channel) && channel.id != liveVm.playingChannel?.id) {
                 liveVm.ensurePlayingByIdAsync(channel.id, onExternalPlayback = {
                     // The VM calls this only after scheduling a fresh row's external handoff; changing
                     // shell presentation here leaves that independent launch untouched.
@@ -508,7 +514,9 @@ fun OwnTVShell(
         }
     }
     val historyNowPlaying = overlayNowPlaying // one shared map; the history rail adds to it below
-    LaunchedEffect(historyChannels) { liveVm.ensureNowPlaying(historyChannels) }
+    LaunchedEffect(historyListVisible, historyChannels) {
+        if (historyListVisible) liveVm.ensureNowPlaying(historyChannels)
+    }
     // The single most-recent resumable item, surfaced as a shared top-bar "Continue" chip.
     val continueTarget by homeVm.continueTarget.collectAsStateWithLifecycle()
 
@@ -1917,7 +1925,7 @@ fun OwnTVShell(
                     chromeSuppressed = addonHandoff != null,
                     // The channel-list overlay draws ABOVE the HUD; while it's open the HUD goes inert so
                     // its hide/error focus grabs can't yank D-pad focus off the overlay.
-                    inert = showChannelList || showHistoryList || showCategoryBrowser || showSubtitleSearch || showLocalSubPicker || showFolderSubs || showSubFolderPicker || showOtherChannels || archiveFor != null,
+                    inert = showChannelList || historyListVisible || showCategoryBrowser || showSubtitleSearch || showLocalSubPicker || showFolderSubs || showSubFolderPicker || showOtherChannels || archiveFor != null,
                     onChannelUp = zap?.let { z -> { z(-1) } },
                     onChannelDown = zap?.let { z -> { z(1) } },
                     onOpenChannelList = if (isTunedLive && liveCanZap) { { showChannelList = true } } else null,
@@ -1940,7 +1948,7 @@ fun OwnTVShell(
                         ?.takeIf { recordWatchingEnabled && isTunedLive && native == null }
                         ?.let { channel -> { liveVm.togglePlayerRecording(channel) } },
                     recordingThis = playerRecording != null,
-                    onOpenHistoryList = if (isTunedLive) { { showHistoryList = true } } else null,
+                    onOpenHistoryList = if (isTunedLive && historyChannels.isNotEmpty()) { { showHistoryList = true } } else null,
                     onRewindLive = if (isTunedLive && canRewindLive) liveVm::rewindLive else null,
                     onForwardLive = if (isTunedLive) liveVm::forwardLive else null,
                     onGoToLive = if (isTunedLive) liveVm::goToLive else null,
@@ -2047,7 +2055,6 @@ fun OwnTVShell(
                         tv.own.owntv.player.HudSources(load = { channelVersions.of(ch) }, playingId = ch.id, onPick = liveVm::ensurePlaying)
                     },
                     recentLiveChannels = recentHudChannels,
-                    currentLiveChannelId = previewChannel?.id,
                     onSelectRecentLiveChannel = selectRecentHudChannel,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -2215,10 +2222,10 @@ fun OwnTVShell(
                     }
                 }
                 // Right — recently watched, to hop straight back to the previous channel.
-                if (addonHandoff == null && showHistoryList && isLiveChannel && historyChannels.isNotEmpty()) {
+                if (addonHandoff == null && historyListVisible && isLiveChannel) {
                     tv.own.owntv.features.shell.components.ChannelListOverlay(
                         channels = historyChannels,
-                        currentId = previewChannel?.id,
+                        currentId = null,
                         nowPlaying = historyNowPlaying,
                         nowProgrammes = overlayProgrammes,
                         favoriteIds = overlayFavoriteIds,
@@ -2227,7 +2234,7 @@ fun OwnTVShell(
                         title = stringResource(R.string.content_category_recently_watched),
                         showNumbers = directTuneEnabled,
                         alignEnd = true,
-                        onSelect = { liveVm.ensurePlaying(it); showHistoryList = false },
+                        onSelect = { selectRecentHudChannel(it); showHistoryList = false },
                         onDismiss = { showHistoryList = false },
                         modifier = Modifier.fillMaxSize(),
                     )

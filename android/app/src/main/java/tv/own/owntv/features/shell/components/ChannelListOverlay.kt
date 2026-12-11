@@ -67,8 +67,8 @@ import tv.own.owntv.ui.theme.stageText
  * left), Right opens the profile's watch history (anchored right, [watchedAt] set). Rows are the Live TV
  * list's own [LiveStageRow]; the playing channel carries the accent bar. Browse with the D-pad, OK
  * switches channel, Back — or pushing outwards past the list edge — closes it, all without leaving
- * full-screen. The current channel is focused first; in the history list it is the newest row, so focus
- * starts on the row after it and OK there really changes channel.
+ * full-screen. The ordinary list focuses the current channel; history excludes it and starts on
+ * the most recently watched previous channel.
  * The remote's paging keys (CH+/CH−, rewind/fast-forward by default) page through it as in the Live list.
  */
 @Composable
@@ -90,13 +90,7 @@ fun ChannelListOverlay(
     onOpenCategories: (() -> Unit)? = null,
 ) {
     val history = watchedAt != null
-    val playingIndex = remember(channels, currentId) { channels.indexOfFirst { it.id == currentId } }
-    val currentIndex = remember(channels, playingIndex, history) {
-        when {
-            history && playingIndex == 0 && channels.size > 1 -> 1
-            else -> playingIndex.coerceAtLeast(0)
-        }
-    }
+    val currentIndex = remember(channels, currentId) { channels.indexOfFirst { it.id == currentId }.coerceAtLeast(0) }
     BackHandler { onDismiss() }
 
     val shade = tv.own.owntv.ui.theme.stageTone(Color(2, 5, 6), Color(244, 247, 245))

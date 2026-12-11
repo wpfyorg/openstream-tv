@@ -239,9 +239,8 @@ fun PlayerHud(
     onToastOk: (() -> Unit)? = null,
     // Live only: the Sources button and its list. Null hides the button.
     sources: HudSources? = null,
-    /** Profile/source-eligible recently played live channels, shown only in fullscreen live HUD. */
+    /** Previous eligible channels, most recently played first; never includes the fullscreen tune. */
     recentLiveChannels: List<tv.own.owntv.core.database.entity.ChannelEntity> = emptyList(),
-    currentLiveChannelId: Long? = null,
     onSelectRecentLiveChannel: ((tv.own.owntv.core.database.entity.ChannelEntity) -> Unit)? = null,
 ) {
     // Nothing that ticks is read in this root scope: with the controls hidden it used to recompose
@@ -826,7 +825,6 @@ fun PlayerHud(
                         guideHeader = liveEpgCard,
                         // Recents keep the exact live-only/visibility/dialog gating they had as a strip.
                         recentChannels = if (isLive && !inert && !showInfo && dialog == HudDialog.NONE) recentLiveChannels else emptyList(),
-                        currentLiveChannelId = currentLiveChannelId,
                         onSelectRecentChannel = onSelectRecentLiveChannel,
                         onBack = onBack,
                     )

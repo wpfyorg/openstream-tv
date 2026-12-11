@@ -12,7 +12,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -248,7 +246,6 @@ private fun LiveBadge(archive: Boolean) {
 @Composable
 internal fun RecentLiveChannelStrip(
     channels: List<ChannelEntity>,
-    currentLiveChannelId: Long?,
     onSelect: (ChannelEntity) -> Unit,
     firstFocus: FocusRequester,
     returnFocus: FocusRequester,
@@ -256,8 +253,8 @@ internal fun RecentLiveChannelStrip(
 ) {
     if (channels.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
-    val cardFocus = remember(firstFocus) { List(10) { if (it == 0) firstFocus else FocusRequester() } }
-    val visibleRows = channels.take(if (expanded) 10 else 5).chunked(5)
+    val cardFocus = remember(firstFocus) { List(RECENT_LIVE_CAPACITY) { if (it == 0) firstFocus else FocusRequester() } }
+    val visibleRows = remember(channels, expanded) { recentLiveRows(channels, expanded) }
     Column(
         modifier.fillMaxWidth()
             .onFocusChanged { expanded = it.hasFocus }
@@ -285,20 +282,19 @@ internal fun RecentLiveChannelStrip(
             visibleRows.forEachIndexed { rowIndex, row ->
                 Row(Modifier.fillMaxWidth().height(74.mpx).focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.mpx)) {
                     row.forEachIndexed { columnIndex, channel ->
-                        val index = rowIndex * 5 + columnIndex
-                        key(channel.id) {
-                            val selected = channel.id == currentLiveChannelId
+                        val index = rowIndex * RECENT_LIVE_COLUMNS + columnIndex
+                        // Keep focus on this shortcut slot when a tune removes its old occupant.
+                        key(index) {
                             tv.own.owntv.ui.stage.StageSurface(
                                 onClick = { onSelect(channel) },
                                 radius = 10.mpx,
                                 modifier = Modifier.weight(1f).height(74.mpx)
                                     .playerGlass(10.mpx, PlayerGlassKind.RECENT)
-                                    .then(if (selected) Modifier.border(2.mpx, hudAccent, RoundedCornerShape(10.mpx)) else Modifier)
                                     .focusRequester(cardFocus[index])
                                     .focusProperties {
-                                        up = if (rowIndex == 0) returnFocus else cardFocus[index - 5]
-                                        if (rowIndex == 0 && visibleRows.size > 1) {
-                                            down = cardFocus[5 + columnIndex.coerceAtMost(visibleRows[1].lastIndex)]
+                                        up = if (rowIndex == 0) returnFocus else cardFocus[index - RECENT_LIVE_COLUMNS]
+                                        if (rowIndex == 0) {
+                                            lowerRecentSlot(columnIndex, visibleRows.getOrNull(1)?.size ?: 0)?.let { down = cardFocus[it] }
                                         }
                                         if (columnIndex > 0) start = cardFocus[index - 1]
                                         if (columnIndex < row.lastIndex) end = cardFocus[index + 1]
@@ -314,18 +310,20 @@ internal fun RecentLiveChannelStrip(
                                     ChannelLogoTile(
                                         logoUrl = channel.displayLogoUrl,
                                         modifier = Modifier.size(48.mpx).clip(RoundedCornerShape(8.mpx))
-                                            .then(if (!expanded && !focused) Modifier.alpha(0.5f) else Modifier),
+                                            .then(if (!expanded && !focused) Modifier.drawWithContent {
+                                                drawContent()
+                                                drawRect(Color.Black.copy(alpha = 0.36f))
+                                            } else Modifier),
                                         fill = Color.White,
                                     ) {
                                         Text(channel.name.take(2).uppercase(), style = tv.own.owntv.ui.theme.stageText(16, 700), color = Color(0xFF17181A), fontWeight = FontWeight.Bold)
                                     }
                                     Text(channel.name, style = tv.own.owntv.ui.theme.stageText(19, 600), color = hudInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    if (selected) Box(Modifier.size(9.mpx).clip(CircleShape).background(hudAccent))
                                 }
                             }
                         }
                     }
-                    repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(RECENT_LIVE_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -585,7 +583,6 @@ internal fun BottomBar(
     guideHeader: (@Composable () -> Unit)? = null,
     /** Live only: profile/source-eligible recently played channels, drawn as the panel's card grid. */
     recentChannels: List<ChannelEntity> = emptyList(),
-    currentLiveChannelId: Long? = null,
     onSelectRecentChannel: ((ChannelEntity) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
@@ -827,7 +824,6 @@ internal fun BottomBar(
             Spacer(Modifier.height(18.mpx))
             RecentLiveChannelStrip(
                 channels = recentChannels,
-                currentLiveChannelId = currentLiveChannelId,
                 onSelect = onSelectRecentChannel,
                 firstFocus = recentsFocus,
                 returnFocus = volumeFocus,

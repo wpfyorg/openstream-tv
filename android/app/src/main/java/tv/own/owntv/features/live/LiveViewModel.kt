@@ -762,31 +762,34 @@ class LiveViewModel internal constructor(
      * CH+/-, Multiview and catch-up all read [_previewChannel] and must act on what is playing, not on
      * the row last highlighted. Null when no browse moved away from it.
      */
-    @Volatile private var miniPlaying: ChannelEntity? = null
+    private val miniPlaying = MutableStateFlow<ChannelEntity?>(null)
     @Volatile private var miniOpen = false
 
     /** The channel the player is on: during a mini-player browse, the one playing, not the one highlighted. */
-    val playingChannel: ChannelEntity? get() = miniPlaying ?: _previewChannel.value
+    val playingChannel: ChannelEntity? get() = miniPlaying.value ?: _previewChannel.value
+    val playingChannelId: Flow<Long?> = combine(miniPlaying, previewChannel) { held, highlighted ->
+        (held ?: highlighted)?.id
+    }.distinctUntilChanged()
 
     /** The shell's player mode: [mini] while the mini player is up, [open] while any player is. */
     fun onPlayerMode(mini: Boolean, open: Boolean) {
         miniOpen = mini
         if (mini) return
-        val playing = miniPlaying ?: return
-        miniPlaying = null
+        val playing = miniPlaying.value ?: return
         if (open && _previewChannel.value?.id != playing.id) _previewChannel.value = playing
+        miniPlaying.value = null
     }
 
     /** Focus moved [_previewChannel] to [channel]; keep what the mini player is playing first. */
     private fun browseTo(channel: ChannelEntity) {
-        if (miniOpen && miniPlaying == null) _previewChannel.value?.takeIf { it.id != channel.id }?.let { miniPlaying = it }
+        if (miniOpen && miniPlaying.value == null) _previewChannel.value?.takeIf { it.id != channel.id }?.let { miniPlaying.value = it }
         _previewChannel.value = channel
     }
 
     /** [channel] is being tuned: it is what plays now, wherever the player is. */
     private fun tuned(channel: ChannelEntity) {
-        miniPlaying = null
         _previewChannel.value = channel
+        miniPlaying.value = null
         _paneChannel.value = channel
     }
 
@@ -1538,7 +1541,7 @@ class LiveViewModel internal constructor(
         viewModelScope.launch {
             ctx.filter { it.sourceSwitchPending }.collect {
                 stopPreview()
-                miniPlaying = null
+                miniPlaying.value = null
             }
         }
         // Bring the remembered category back at startup and after each profile or playlist switch, as this
@@ -1578,7 +1581,7 @@ class LiveViewModel internal constructor(
         // above is a separate toggle ("Remember last category — Live TV").
         viewModelScope.launch {
             // A browse behind the mini player is not a channel watched: the playing one stays saved.
-            _previewChannel.drop(1).filterNotNull().filter { !isAddonRow(it) }.map { it.id }.debounce(800).filter { miniPlaying == null }.distinctUntilChanged()
+            _previewChannel.drop(1).filterNotNull().filter { !isAddonRow(it) }.map { it.id }.debounce(800).filter { miniPlaying.value == null }.distinctUntilChanged()
                 .collect { settings.setLastLiveChannelId(it) }
         }
         // Again after a profile switch, each profile has its own: the previous profile's channel is
@@ -1588,7 +1591,7 @@ class LiveViewModel internal constructor(
             var atLaunch = true
             ctx.filter { it.profileId >= 0 }.map { it.profileId }.distinctUntilChanged().collect { pid ->
                 val first = atLaunch.also { atLaunch = false }
-                if (!settings.rememberLastLive.first() || miniPlaying != null) return@collect
+                if (!settings.rememberLastLive.first() || miniPlaying.value != null) return@collect
                 if (first && _previewChannel.value != null) return@collect
                 val saved = settings.lastLiveChannelId.first().takeIf { it > 0 }
                     ?.let { channelDao.getById(it) }
