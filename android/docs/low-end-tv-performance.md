@@ -9,6 +9,12 @@ Use a 1080p, 2 GiB ARM32 set-top box as the first target. Android's low-RAM flag
 - **Controls:** render the focus ring immediately. On low-spec hardware the Stage controls skip decorative tile transforms and the solid backdrop stays still rather than pulsing the whole window. The navigation rail changes width once rather than remeasuring each row on every frame; sliding it on or off screen only updates its layer. Newly loaded images don't crossfade. A switch can still change smoothly: a single draw-phase value drives the colors and thumb, with no row remeasurement.
 - **Overlays:** animate the foreground only where it helps. Keep D-pad targets, scrims and dismissal live from the first frame. Text entry, PINs, login dialogs and video are not entry-animation targets. Respect Animations Off and platform animator scaling.
 
+## Provision the isolated QA build
+
+The regular Gradle flavors and public releases **do not** install as `org.wpfy.openstreamtv.nativeqa`. Use the APK from the maintainer's approved QA handoff for the exact signed revision, with its SHA-256 and QA signing-certificate digest. Maintainers generate it in a disposable archive of that revision: add only `applicationIdSuffix = ".nativeqa"` inside `android/app/build.gradle.kts`'s **debug** build type, then run `:app:assembleStandardDebug` from `android/` with the established QA debug signer. Do not edit release identity, use a production key, or distribute this build through the updater.
+
+Verify the APK hash, package/ABI with `aapt2 dump badging`, and signer with `apksigner verify --print-certs`. On the assigned device only, install the verified artifact in place with `adb install -r /path/to/verified-qa.apk`. Stop on a signer mismatch; never uninstall or clear data to get around it. Launch the QA app, not the production app. If no approved QA artifact or signing identity is available, skip the on-box comparison.
+
 ## A repeatable on-box comparison
 
 Use an approved, already-paired test device and only the isolated QA package. Match the device, refresh rate, app variant/signing configuration, catalogue, profile, theme, scale, animation settings and thermal conditions across builds. Note any difference. Debug and release frame distributions are not directly comparable.
@@ -28,7 +34,7 @@ Use an approved, already-paired test device and only the isolated QA package. Ma
      adb shell dumpsys gfxinfo "$pkg" | python3 android/tools/perf/summarize_hwui.py
    ```
 
-4. Repeat at least three times per workload/build. Record the build SHA, duration, key count, rendered frames, janky frames/rate, p50/p95/p99 frame duration and available slow-UI/bitmap counters **per window**. Report the spread across runs, not just the best sample. Use the actual refresh budget (16.7 ms at 60 Hz; 20 ms at 50 Hz). Vendor jank counters and percentiles are not input-to-photon measurements. An idle screen drawing fewer or no frames is expected: note the frame delta rather than treating an empty percentile as zero milliseconds. Keep cold-start samples separate.
+4. Repeat at least three times per workload/build. Record the build SHA, duration, key count, rendered frames, janky frames/rate, p50/p95/p99 frame duration and available slow-UI/bitmap counters **per window**. Report the spread across runs, not just the best sample. Use the actual refresh budget (16.7 ms at 60 Hz; 20 ms at 50 Hz). Vendor jank counters and percentiles are not input-to-photon measurements. An idle screen drawing fewer or no frames is expected: the summarizer emits just the two zero counts in that case, not a rate or percentiles. Keep cold-start samples separate.
 5. Repeat with the same preview/video enabled only as a separate workload. HWUI does **not** measure decoded video continuity, licence renewal, audio progression or network buffering. A clean UI window does not certify playback, and a slow stream does not establish sluggish D-pad handling.
 
 The summarizer reads stdin, emits only numeric fields and rejects missing or multiple processes. Do not attach raw dumps, traces, screenshots, UI text, transport addresses or streams. Signed release and on-device acceptance remain separate checks.

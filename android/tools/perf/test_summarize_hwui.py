@@ -26,8 +26,11 @@ class FrameSummaryTest(unittest.TestCase):
     def test_zero_jank_is_not_an_empty_window(self):
         self.assertEqual(summarize(report(janky=0))["janky_percent"], 0)
 
+    def test_idle_zero_frame_window_has_no_rate_or_percentiles(self):
+        self.assertEqual(summarize(report(0, 0)), {"rendered_frames": 0, "janky_frames": 0})
+
     def test_rejects_missing_ambiguous_or_invalid_samples(self):
-        for data in ("", report(0, 0), report(4, 5), report(package="another.app"),
+        for data in ("", report(0, 1), report(4, 5), report(package="another.app"),
                      report() + report(), report().replace("Janky frames:", "Missing:")):
             with self.subTest(), self.assertRaises(ValueError):
                 summarize(data)

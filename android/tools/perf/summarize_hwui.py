@@ -20,8 +20,10 @@ def summarize(report):
 
     frames = number(r"Total frames rendered:\s*(\d+)\b")
     janky = number(r"Janky frames:\s*(\d+)\b")
-    if not frames or janky is None or janky > frames:
-        raise ValueError("No comparable frame window: counters are missing, empty, or inconsistent.")
+    if frames is None or janky is None or janky > frames:
+        raise ValueError("No comparable frame window: counters are missing or inconsistent.")
+    if frames == 0:
+        return {"rendered_frames": 0, "janky_frames": 0}  # idle; no distribution or rate exists
     result = {
         "rendered_frames": frames, "janky_frames": janky,
         "janky_percent": round(100 * janky / frames, 2),
