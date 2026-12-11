@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from "svelte";
-  import { api, channelView, loadChannels } from "../lib/api.js";
+  import { api, channelView, invalidateChannels, loadChannels } from "../lib/api.js";
   import CopyField from "../lib/CopyField.svelte";
   import JioTVLogin from "../lib/JioTVLogin.svelte";
   import ExtrasLogin from "../lib/ExtrasLogin.svelte";
@@ -10,14 +10,51 @@
   import TataPlayLogin from "../lib/TataPlayLogin.svelte";
   import { plainHttpOrigin } from "../lib/origin.js";
   import { deriveTlsOnboarding } from "../lib/tlsOnboarding.js";
+  import {
+    TransferGeneration,
+    TransferUnknownError,
+    bytesToBase64,
+    passphraseProblem,
+    transferAllowed as isTransferAllowed,
+    transferImportOutcome,
+    transferProviderLabel,
+    transferResponseError,
+    transferTransportProblem,
+  } from "../lib/transfer.js";
+
+  let { importOutcome, beginProviderImport, finishProviderImport, clearProviderImport } = $props();
 
   let status = $state(null);
   let error = $state("");
+  let logoutWarning = $state(null);
   let pw = $state({ current: "", next: "", message: "", ok: false });
   let providerBusy = $state("");
   // Public HTTPS readiness from GET /tls/status. Null means we could not read
   // it, so the HTTPS card stays hidden rather than showing stale info.
   let tlsInfo = $state(null);
+  // Only a password-protected admin session may move provider credentials.
+  let authInfo = $state(null);
+  let authInfoFailed = $state(false);
+  // Fail closed until onMount confirms the browser's secure-context status.
+  let secureContext = $state(false);
+
+  // Provider-login transfer (separate from ordinary settings backups). The
+  // passphrase lives only in these component variables and is cleared whenever
+  // an operation finishes; nothing is written to storage or the URL.
+  let transferOpen = $state(false);
+  let transferMode = $state("export");
+  let transferProviders = $state({ jiotv: true, jiotv_plus: true });
+  let transferPassphrase = $state("");
+  let transferConfirm = $state("");
+  let transferError = $state("");
+  let transferMessage = $state("");
+  let localTransferBusy = $state(false);
+  const transferBusy = $derived(localTransferBusy || importOutcome === "pending");
+  let transferFileName = $state("");
+  let transferFileBytes = $state(null);
+  let transferPreview = $state(null);
+  let transferSelected = $state({});
+  const transferGeneration = new TransferGeneration();
 
   // Proxy- and tunnel-aware onboarding plan. Reuses the server's public origin
   // so an external HTTPS session never links to the internal TLS port.
@@ -33,11 +70,17 @@
   const viewQuery = $derived(activeProvider === "jiotv" && channelView.get() === "all" ? "?availability=all" : "");
 
   async function refresh() {
+    // AbortController works on the browsers this build targets; the newer one-shot timeout
+    // helper does not, so build the signal and the timer explicitly.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
     try {
-      status = await api("/api/status");
+      status = await api("/api/status", { signal: controller.signal });
       error = "";
     } catch (err) {
       error = err.message;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -51,9 +94,292 @@
     }
   }
 
+  async function loadAuthInfo() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      authInfo = await api("/api/auth/state", { signal: controller.signal });
+      authInfoFailed = false;
+    } catch {
+      authInfo = null;
+      authInfoFailed = true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const transferTransport = $derived(transferTransportProblem(location, secureContext));
+  const transferGate = $derived(
+    authInfo !== null && isTransferAllowed(authInfo) && transferTransport === "",
+  );
+  const transferAvailable = $derived(
+    status?.providerTransfer || {
+      jiotv: status?.jiotv?.loggedIn === true,
+      jiotv_plus: status?.extras?.connected === true,
+    },
+  );
+
+  function clearTransferSecrets() {
+    transferGeneration.invalidate();
+    transferPassphrase = "";
+    transferConfirm = "";
+    transferFileBytes = null;
+    transferFileName = "";
+    transferPreview = null;
+    transferSelected = {};
+  }
+
+  // Bounds both the fetch and the response body read. The server's KDF work is short, so a
+  // transfer that takes longer than this is stalled rather than merely slow.
+  const TRANSFER_TIMEOUT_MS = 20000;
+
+  function transferErrorText(err) {
+    return err instanceof Error && err.message ? err.message : "The request failed.";
+  }
+
+  function formatExpiry(ms) {
+    return ms ? new Date(ms).toLocaleString() : "No published expiry";
+  }
+
+  // The transfer endpoints require a same-origin custom header in addition to
+  // the HttpOnly admin cookie, which a cross-site form cannot send.
+  async function transferFetch(path, body, consume) {
+    if (!transferGate) {
+      throw new Error(
+        transferTransport || "A confirmed admin session is required for provider login transfer.",
+      );
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TRANSFER_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-OpenStream-CSRF": "1",
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch {
+      clearTimeout(timer);
+      throw new TransferUnknownError(
+        "The transfer request did not complete, so its outcome is unknown.",
+      );
+    }
+    try {
+      if (!res.ok) {
+        let text = "";
+        try {
+          text = await res.text();
+        } catch {
+          throw new TransferUnknownError(
+            "The transfer response ended before it could be read, so its outcome is unknown.",
+          );
+        }
+        throw transferResponseError(res.status, text, res.statusText);
+      }
+      try {
+        return await consume(res);
+      } catch (err) {
+        if (err?.name === "AbortError" || err instanceof TypeError) {
+          throw new TransferUnknownError(
+            "The transfer response did not finish, so its outcome is unknown.",
+          );
+        }
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function exportLogins() {
+    transferError = "";
+    transferMessage = "";
+    const problem =
+      passphraseProblem(transferPassphrase) ||
+      (transferPassphrase !== transferConfirm ? "The passphrases do not match." : "");
+    if (problem) {
+      transferError = problem;
+      return;
+    }
+    const providers = Object.keys(transferProviders).filter((id) => transferProviders[id] && transferAvailable[id]);
+    if (providers.length === 0) {
+      transferError = "Choose at least one provider.";
+      return;
+    }
+    localTransferBusy = true;
+    try {
+      const blob = await transferFetch(
+        "/api/provider-login-transfer/export",
+        {
+          passphrase: transferPassphrase,
+          providers,
+        },
+        (res) => res.blob(),
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "openstream-provider-login.ostv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      transferMessage =
+        "Encrypted login file downloaded. Keep it and its passphrase private.";
+      transferPassphrase = "";
+      transferConfirm = "";
+    } catch (err) {
+      transferError = transferErrorText(err);
+    } finally {
+      localTransferBusy = false;
+    }
+  }
+
+  async function chooseImportFile(event) {
+    if (transferBusy) return;
+    clearProviderImport();
+    transferGeneration.invalidate();
+    const token = transferGeneration.begin();
+    transferError = "";
+    transferMessage = "";
+    transferPreview = null;
+    transferSelected = {};
+    transferFileBytes = null;
+    transferFileName = "";
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      transferError = "That file is larger than a provider login transfer can be.";
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!transferGeneration.isCurrent(token)) return;
+      transferFileBytes = bytes;
+      transferFileName = file.name;
+    } catch (err) {
+      if (!transferGeneration.isCurrent(token)) return;
+      transferError = transferErrorText(err);
+    }
+  }
+
+  async function previewImport() {
+    if (transferBusy) return;
+    clearProviderImport();
+    transferError = "";
+    transferMessage = "";
+    const problem = passphraseProblem(transferPassphrase);
+    if (problem) {
+      transferError = problem;
+      return;
+    }
+    if (!transferFileBytes) {
+      transferError = "Choose the encrypted login file first.";
+      return;
+    }
+    const token = transferGeneration.begin();
+    localTransferBusy = true;
+    try {
+      const preview = await transferFetch(
+        "/api/provider-login-transfer/preview",
+        {
+          passphrase: transferPassphrase,
+          file: bytesToBase64(transferFileBytes),
+        },
+        (res) => res.json(),
+      );
+      if (!transferGeneration.isCurrent(token)) return;
+      transferPreview = preview;
+      transferSelected = {};
+      for (const session of transferPreview.sessions || []) {
+        if (!session.expired && !session.replacesExisting && !session.providerDisabled) {
+          transferSelected[session.provider] = true;
+        }
+      }
+    } catch (err) {
+      if (!transferGeneration.isCurrent(token)) return;
+      transferError = transferErrorText(err);
+      transferPreview = null;
+    } finally {
+      if (transferGeneration.isCurrent(token)) localTransferBusy = false;
+    }
+  }
+
+  async function confirmImport() {
+    if (transferBusy) return;
+    transferError = "";
+    transferMessage = "";
+    const providers = Object.keys(transferSelected).filter((id) => transferSelected[id]);
+    if (providers.length === 0) {
+      transferError = "Choose at least one provider to import.";
+      return;
+    }
+    const problem = passphraseProblem(transferPassphrase);
+    if (problem) {
+      transferError = problem;
+      return;
+    }
+    if (!transferFileBytes) {
+      transferError = "Choose the encrypted login file first.";
+      return;
+    }
+    if (!transferPreview) {
+      transferError = "Preview the current file before importing.";
+      return;
+    }
+    const token = transferGeneration.current();
+    const operation = beginProviderImport();
+    if (operation === null) return;
+    let outcome = "failed";
+    let failure = "";
+    try {
+      await transferFetch(
+        "/api/provider-login-transfer/import",
+        {
+          passphrase: transferPassphrase,
+          file: bytesToBase64(transferFileBytes),
+          providers,
+        },
+        async (res) => {
+          // A 2xx already proves this attempt committed; drain the small body under the same
+          // deadline without turning a truncated body into a false failure.
+          try {
+            await res.arrayBuffer();
+          } catch {
+            // The status line is the commit evidence.
+          }
+        },
+      );
+      outcome = "success";
+    } catch (err) {
+      outcome = transferImportOutcome(err);
+      if (outcome === "failed") failure = transferErrorText(err);
+    }
+    if (!finishProviderImport(operation, outcome)) return;
+    if (transferGeneration.isCurrent(token)) {
+      if (outcome === "success" || outcome === "committed") clearTransferSecrets();
+      else if (outcome === "failed") transferError = failure;
+      // Do not keep the outcome or credential clearing behind the status request.
+      void loginChanged();
+    } else {
+      // Settings was left; refresh the shell without touching the abandoned form.
+      invalidateChannels();
+      providerChanged();
+    }
+  }
+
   function providerChanged() {
     window.dispatchEvent(new CustomEvent("openstream:provider-changed"));
     window.dispatchEvent(new CustomEvent("openstream:extras-changed"));
+  }
+
+  function beforeUnload(event) {
+    if (!localTransferBusy) return;
+    event.preventDefault();
+    event.returnValue = "";
   }
 
   async function activate(provider) {
@@ -72,7 +398,12 @@
 
   async function loginChanged() {
     await refresh();
-    loadChannels(true);
+    // Not awaited: the provider change already succeeded and must be reported promptly. A
+    // channel-refresh failure is still surfaced instead of being silently swallowed.
+    void loadChannels(true).catch(() => {
+      error =
+        "The channel list could not be refreshed after the provider change. Reload the page to try again.";
+    });
     providerChanged();
   }
 
@@ -89,9 +420,16 @@
     if (!confirm(`Log out of ${labels[which] ?? which}?`)) return;
     try {
       await api(`/api/${which}/logout`, { method: "POST" });
+      if (logoutWarning?.provider === which) logoutWarning = null;
       await loginChanged();
     } catch (err) {
-      error = err.message;
+      // Status refreshes must not clear a warning about a logout that already committed.
+      if (err.committed) {
+        logoutWarning = { provider: which, message: err.message };
+        await loginChanged();
+      } else {
+        error = err.message;
+      }
     }
   }
 
@@ -99,7 +437,11 @@
   // dispatches this once it succeeds, so this section can appear without a
   // reload.
   window.addEventListener("openstream:extras-changed", refresh);
-  onDestroy(() => window.removeEventListener("openstream:extras-changed", refresh));
+  onDestroy(() => {
+    window.removeEventListener("openstream:extras-changed", refresh);
+    window.removeEventListener("beforeunload", beforeUnload);
+    clearTransferSecrets();
+  });
 
   async function rotateKey() {
     if (!confirm("Make a new access key? Every player using the current playlist URL will stop working until you give it the new one.")) return;
@@ -137,12 +479,16 @@
   let iptvOrigin = $derived(plainHttpOrigin(location, status));
 
   onMount(() => {
+    secureContext = window.isSecureContext;
+    window.addEventListener("beforeunload", beforeUnload);
     refresh();
     loadTls();
+    loadAuthInfo();
   });
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if logoutWarning}<p class="error" role="alert">{logoutWarning.message}</p>{/if}
 
 {#if status}
   <section class="group" aria-labelledby="group-providers">
@@ -166,6 +512,9 @@
       {:else}
         <p class="muted">Log in with a JioTV mobile number.</p>
         <JioTVLogin ondone={loginChanged} />
+        {#if status.jiotv.savedLogin && !status.logoutDisabled}
+          <button class="btn" onclick={() => logout("jiotv")}>Clear saved login</button>
+        {/if}
       {/if}
     </section>
 
@@ -184,6 +533,9 @@
           {:else}
             <p class="muted">Use the JioFiber or AirFiber mobile number.</p>
             <ExtrasLogin ondone={loginChanged} />
+            {#if status.extras.savedLogin && !status.logoutDisabled}
+              <button class="btn" onclick={() => logout("extras")}>Disconnect</button>
+            {/if}
           {/if}
         </section>
       {/if}
@@ -280,6 +632,177 @@
         </section>
       {/if}
 
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="group-transfer">
+    <header class="group-head">
+      <h2 id="group-transfer">Move provider login</h2>
+      <p class="muted">
+        Export a still-valid JioTV or JioTV+ login from this server and import it on another
+        OpenStream TV installation without another OTP, when the provider accepts the session.
+        This is separate from a settings backup.
+      </p>
+    </header>
+    <div class="cols">
+      <section class="card">
+        {#if transferGate}
+          <h2>Encrypted login file</h2>
+          <p class="muted">
+            The file is encrypted with a passphrase or six-digit PIN. Anyone with the file and
+            that secret can use the transferred logins until the provider expires or revokes
+            them. A six-digit PIN is easier to guess offline than a long passphrase, so keep the
+            export private.
+          </p>
+          <div class="card-actions">
+            <button
+              class="btn"
+              disabled={transferBusy}
+              class:active={transferOpen && transferMode === "export"}
+              onclick={() => {
+                transferMode = "export";
+                clearProviderImport();
+                transferError = "";
+                transferMessage = "";
+                clearTransferSecrets();
+                transferProviders = {
+                  jiotv: transferAvailable.jiotv === true,
+                  jiotv_plus: transferAvailable.jiotv_plus === true,
+                };
+                transferOpen = true;
+              }}>Export login</button>
+            <button
+              class="btn"
+              disabled={transferBusy}
+              class:active={transferOpen && transferMode === "import"}
+              onclick={() => {
+                transferMode = "import";
+                clearProviderImport();
+                transferError = "";
+                transferMessage = "";
+                clearTransferSecrets();
+                transferOpen = true;
+              }}>Import login</button>
+          </div>
+
+          {#if transferOpen && transferMode === "export"}
+            <div class="transfer-form">
+              <p class="muted">Choose which signed-in provider to include.</p>
+              <label class="check">
+                <input type="checkbox" bind:checked={transferProviders.jiotv} disabled={!transferAvailable.jiotv} />
+                JioTV {#if !transferAvailable.jiotv}<span class="muted">(no saved login)</span>{/if}
+              </label>
+              <label class="check">
+                <input type="checkbox" bind:checked={transferProviders.jiotv_plus} disabled={!transferAvailable.jiotv_plus} />
+                JioTV+ {#if !transferAvailable.jiotv_plus}<span class="muted">(no saved login)</span>{/if}
+              </label>
+              <input
+                class="input"
+                type="password"
+                autocomplete="new-password"
+                placeholder="6-digit PIN or passphrase (12+ characters)"
+                bind:value={transferPassphrase}
+              />
+              <input
+                class="input"
+                type="password"
+                autocomplete="new-password"
+                placeholder="Repeat PIN or passphrase"
+                bind:value={transferConfirm}
+              />
+              <button class="btn" disabled={transferBusy} onclick={exportLogins}>
+                {transferBusy ? "Encrypting…" : "Download encrypted file"}
+              </button>
+            </div>
+          {/if}
+
+          {#if transferOpen && transferMode === "import"}
+            <div class="transfer-form">
+              <p class="muted">
+                Pick a file exported by OpenStream TV. Nothing is saved until you review the
+                preview and confirm.
+              </p>
+              <input class="input" type="file" accept=".ostv,application/octet-stream" onchange={chooseImportFile} disabled={transferBusy} />
+              {#if transferFileName}<p class="muted small">Selected: {transferFileName}</p>{/if}
+              <input
+                class="input"
+                type="password"
+                autocomplete="new-password"
+                placeholder="PIN or passphrase for this file"
+                bind:value={transferPassphrase}
+              />
+              <button class="btn" disabled={transferBusy || !transferFileBytes} onclick={previewImport}>
+                {transferBusy ? "Checking…" : "Preview import"}
+              </button>
+
+              {#if transferPreview}
+                <div class="preview">
+                  {#each transferPreview.sessions || [] as session (session.provider)}
+                    <label class="check">
+                      <input
+                        type="checkbox"
+                        bind:checked={transferSelected[session.provider]}
+                        disabled={session.expired || session.replacesExisting || session.providerDisabled}
+                      />
+                      <span>
+                        <strong>{transferProviderLabel(session.provider)}</strong>
+                        <span class="muted">
+                          · Expires: {formatExpiry(session.expiresAtEpochMillis)}
+                          {#if session.expired} · Expired; sign in again{/if}
+                          {#if session.replacesExisting} · An existing saved login will not be overwritten; sign out first{/if}
+                          {#if session.providerDisabled} · This provider is disabled on this server{/if}
+                          {#if session.deviceBound} · Issued on another installation; the provider may require sign-in again{/if}
+                        </span>
+                      </span>
+                    </label>
+                  {/each}
+                  {#each transferPreview.warnings || [] as warning}
+                    <p class="muted small">{warning}</p>
+                  {/each}
+                  <button class="btn" disabled={transferBusy} onclick={confirmImport}>
+                    {transferBusy ? "Importing…" : "Confirm import"}
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if transferError}<p class="error" role="alert">{transferError}</p>{/if}
+          {#if transferMessage}<p class="ok" role="status">{transferMessage}</p>{/if}
+          {#if importOutcome === "pending"}
+            <p class="muted" role="status">Importing provider login…</p>
+          {:else if importOutcome === "success"}
+            <p class="ok" role="status">Provider login imported. If the provider rejects it, sign in again.</p>
+          {:else if importOutcome === "committed"}
+            <p class="error" role="alert">The server saved this provider login but could not confirm the write was durable. Check the connection before relying on it after a restart.</p>
+          {:else if importOutcome === "unknown"}
+            <p class="error" role="alert">The import request did not complete, so the result is unknown. Check the provider status before trying again.</p>
+          {:else if importOutcome === "failed" && !transferError}
+            <p class="error" role="alert">The server refused the import. Check the provider status before retrying.</p>
+          {/if}
+        {:else if transferTransport}
+          <h2>Provider login transfer unavailable</h2>
+          <p class="muted">{transferTransport}</p>
+        {:else if authInfoFailed}
+          <h2>Could not check the admin session</h2>
+          <p class="muted">
+            The admin session check failed, so provider login transfer stays unavailable.
+          </p>
+          <button class="btn" onclick={loadAuthInfo}>Retry</button>
+        {:else if authInfo === null}
+          <h2>Checking the admin session…</h2>
+          <p class="muted">
+            Provider login transfer stays unavailable until this page confirms a
+            password-protected admin session.
+          </p>
+        {:else}
+          <h2>Provider login transfer unavailable</h2>
+          <p class="muted">
+            {transferTransport ||
+              "A confirmed password-protected admin session is required. A playlist key or an open-access server cannot move provider logins."}
+          </p>
+        {/if}
+      </section>
     </div>
   </section>
 
@@ -439,5 +962,10 @@
   form { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: flex-start; }
   .small { font-size: 13px; margin-top: 16px; }
   .note { font-size: 13px; }
+  .transfer-form { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: flex-start; }
+  .preview { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.45; }
+  .check input { margin-top: 3px; }
+  .btn.active { outline: 2px solid var(--accent); outline-offset: 1px; }
   code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 </style>

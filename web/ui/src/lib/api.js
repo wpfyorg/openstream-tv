@@ -3,18 +3,20 @@ import { channelVisibility } from "./channelAvailability.js";
 import { signsOutOn401 } from "./authPolicy.js";
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, committed = false) {
     super(message);
     this.status = status;
+    this.committed = committed;
   }
 }
 
 // The /k/<key>/ prefix when the page was opened through a key link.
 export const keyBase = location.pathname.match(/^\/k\/[0-9a-f]{32}\//)?.[0] ?? null;
 
-export async function api(path, { method = "GET", body } = {}) {
+export async function api(path, { method = "GET", body, signal } = {}) {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -30,7 +32,7 @@ export async function api(path, { method = "GET", body } = {}) {
     if (res.status === 401 && signsOutOn401(path, data?.message)) {
       window.dispatchEvent(new CustomEvent("openstream:signed-out"));
     }
-    throw new ApiError(res.status, data?.message || res.statusText);
+    throw new ApiError(res.status, data?.message || res.statusText, data?.committed === true);
   }
   return data;
 }

@@ -38,7 +38,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
-aes = "0.8"
+aes = { version = "0.8", features = ["zeroize"] }
+aes-gcm = { version = "0.10", features = ["zeroize"] }
 ctr = "0.9"
 sha2 = "0.10"
 sha1 = "0.10"
@@ -46,6 +47,7 @@ hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 subtle = "2"
 rand = "0.8"
+zeroize = "1"
 hex = "0.4"
 base64 = "0.22"
 lexopt = "0.3"
@@ -79,3 +81,14 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The transfer fixture tests run the fixed 600,000-round PBKDF2 in debug builds. Optimising only
+# the KDF primitives keeps those tests fast without changing what production builds do.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3

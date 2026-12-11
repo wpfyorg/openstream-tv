@@ -121,6 +121,26 @@ fn content_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .with_state(state)
 }
 
+/// Provider-login transfer routes. They are merged into the admin API but keep a smaller request
+/// limit than the global default so a hostile body cannot make the server allocate a large base64
+/// string before the format's own bound is checked.
+fn provider_transfer_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route(
+            "/api/provider-login-transfer/export",
+            post(crate::api_transfer::export),
+        )
+        .route(
+            "/api/provider-login-transfer/preview",
+            post(crate::api_transfer::preview),
+        )
+        .route(
+            "/api/provider-login-transfer/import",
+            post(crate::api_transfer::import),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(450_000))
+}
+
 fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let router = Router::new()
         .route("/api/auth/state", get(crate::api::auth_state))
@@ -140,6 +160,7 @@ fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/account/password", post(crate::api::account_password))
         .route("/api/key/rotate", post(crate::api::rotate_key))
         .route("/api/jiotv/logout", post(crate::api::jiotv_logout))
+        .merge(provider_transfer_routes())
         .route("/login/sendOTP", post(crate::api::jiotv_send_otp))
         .route("/login/verifyOTP", post(crate::api::jiotv_verify_otp))
         .route("/extras/login/sendOTP", post(crate::api::extras_send_otp))
@@ -319,7 +340,22 @@ impl Service<Request> for GatedService {
     fn call(&mut self, req: Request) -> Self::Future {
         let mut router = self.router.clone();
         let state = self.state.clone();
-        Box::pin(async move { Ok(route_request(state, &mut router, req).await) })
+        Box::pin(async move {
+            let path = req.uri().path();
+            let transfer = path.starts_with("/api/provider-login-transfer/")
+                || path
+                    .strip_prefix(crate::access::KEY_PREFIX)
+                    .and_then(|rest| rest.split_once('/'))
+                    .is_some_and(|(_, route)| route.starts_with("api/provider-login-transfer/"));
+            let mut response = route_request(state, &mut router, req).await;
+            if transfer {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                );
+            }
+            Ok(response)
+        })
     }
 }
 
@@ -422,7 +458,7 @@ fn is_browser_navigation(req: &Request) -> bool {
 }
 
 /// Strip a port from a `Host` header value, keeping IPv6 brackets.
-fn host_without_port(host: &str) -> &str {
+pub(crate) fn host_without_port(host: &str) -> &str {
     let host = host.trim();
     if let Some(rest) = host.strip_prefix('[') {
         return match rest.find(']') {
@@ -439,7 +475,7 @@ fn host_without_port(host: &str) -> &str {
 /// True for names that resolve to this machine. These keep the plain-HTTP
 /// listener: `http://localhost` is already a secure context, and avoiding TLS
 /// avoids the self-signed warning entirely.
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let h = host.trim();
     let h = h.strip_prefix('[').unwrap_or(h);
     let h = h.strip_suffix(']').unwrap_or(h);
@@ -798,6 +834,119 @@ mod tests {
                 name: "Test".into(),
                 ..Default::default()
             }]);
+    }
+
+    /// The transfer routes are admin-only: a playlist key, an open server, a missing CSRF header
+    /// and a cleartext non-loopback request are all refused before a credential is read.
+    #[tokio::test]
+    async fn provider_transfer_routes_reach_the_admin_handler_only() {
+        use axum::http::header::CONTENT_TYPE;
+        use base64::Engine;
+        use tower::ServiceExt;
+
+        let state = test_state();
+        state.access.set_password("long enough password").unwrap();
+        state.store.set("ssoToken", "synthetic-sso").unwrap();
+        state.store.set("crm", "1000000001").unwrap();
+        state.store.set("uniqueId", "synthetic-unique").unwrap();
+        state.store.set("accessToken", "synthetic-access").unwrap();
+        state
+            .store
+            .set("refreshToken", "synthetic-refresh")
+            .unwrap();
+        let session = state
+            .access
+            .new_session(std::time::SystemTime::now())
+            .unwrap();
+        let body = serde_json::json!({
+            "passphrase": "correct horse battery staple 2026",
+            "providers": ["jiotv"],
+        })
+        .to_string();
+
+        async fn post(
+            state: Arc<AppState>,
+            uri: &str,
+            body: String,
+            session: Option<&str>,
+            csrf: bool,
+        ) -> Response {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::HOST, "localhost:5001")
+                .header(CONTENT_TYPE, "application/json");
+            if let Some(session) = session {
+                builder = builder.header(
+                    header::COOKIE,
+                    format!("{}={session}", crate::access::SESSION_COOKIE),
+                );
+            }
+            if csrf {
+                builder = builder.header("x-openstream-csrf", "1");
+            }
+            let mut req = builder.body(Body::from(body)).unwrap();
+            req.extensions_mut().insert(axum::extract::ConnectInfo(
+                "127.0.0.1:5001".parse::<std::net::SocketAddr>().unwrap(),
+            ));
+            let mut svc = GatedService::new(state);
+            svc.ready().await.unwrap();
+            svc.call(req).await.unwrap()
+        }
+
+        let path = "/api/provider-login-transfer/export";
+        let unauthorized = post(state.clone(), path, body.clone(), None, true).await;
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(unauthorized.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            post(state.clone(), path, body.clone(), Some(&session), false)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let key = state.access.key().unwrap();
+        let keyed = format!("/k/{key}{path}");
+        assert_eq!(
+            post(state.clone(), &keyed, body.clone(), Some(&session), true)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN,
+            "a playlist key must never export provider logins"
+        );
+
+        let mut open = test_state();
+        Arc::get_mut(&mut open).unwrap().config.disable_auth = true;
+        assert_eq!(
+            post(open, path, body.clone(), None, true).await.status(),
+            StatusCode::FORBIDDEN,
+            "an open server must never export provider logins"
+        );
+
+        let exported = post(state.clone(), path, body, Some(&session), true).await;
+        assert_eq!(exported.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(exported.into_body(), 512 * 1024)
+            .await
+            .unwrap();
+        assert!(bytes.starts_with(b"OSTVXFER"));
+
+        let preview_body = serde_json::json!({
+            "passphrase": "correct horse battery staple 2026",
+            "file": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+        .to_string();
+        let preview = post(
+            state.clone(),
+            "/api/provider-login-transfer/preview",
+            preview_body,
+            Some(&session),
+            true,
+        )
+        .await;
+        assert_eq!(preview.status(), StatusCode::OK);
+        let text = body_text(preview).await;
+        assert!(text.contains("\"provider\":\"jiotv\""));
+        assert!(!text.contains("synthetic-access"));
     }
 
     /// Exercise the same keyed requests an IPTV client makes after fetching

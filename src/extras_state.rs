@@ -24,6 +24,7 @@ struct PendingLogin {
     number: String,
     connections: Vec<crate::extras::Connection>,
     identifier: String,
+    nonce: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,10 @@ pub struct ExtrasState {
     live: RwLock<HashMap<String, (LiveUrlOutput, Instant)>>,
     dash: RwLock<HashMap<String, bool>>,
     pending: Mutex<PendingLogin>,
+    pending_nonce: std::sync::atomic::AtomicU64,
+    /// Serialize bounded JioTV+ OTP verification work without blocking provider transitions.
+    otp_attempts: tokio::sync::Semaphore,
+    transition_revision: std::sync::atomic::AtomicU64,
     locks: KeyedLocks,
     /// Bumped, under `commit`, every time the account-scoped caches are
     /// cleared. A fetch captures it first and commits its result only if it is
@@ -93,6 +98,9 @@ impl ExtrasState {
             live: RwLock::new(HashMap::new()),
             dash: RwLock::new(HashMap::new()),
             pending: Mutex::new(PendingLogin::default()),
+            pending_nonce: std::sync::atomic::AtomicU64::new(0),
+            otp_attempts: tokio::sync::Semaphore::new(1),
+            transition_revision: std::sync::atomic::AtomicU64::new(0),
             locks: KeyedLocks::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
             commit: Mutex::new(()),
@@ -160,18 +168,32 @@ impl ExtrasState {
     }
 
     /// Identifies the credentials currently installed on the client, so a
-    /// caller can tell whether an operation replaced them, even partway (an OTP
-    /// that verifies but fails its token exchange has already swapped the
-    /// account while leaving it without an auth token).
+    /// caller can tell whether an operation replaced them.
     pub fn credentials_marker(&self) -> Option<(String, String, String)> {
         self.client()?
             .credentials()
             .map(|c| (c.number, c.sso_token, c.auth_token))
     }
 
+    fn account_context(
+        credentials: &Option<Credentials>,
+    ) -> Option<(String, String, String, String, String)> {
+        credentials.as_ref().map(|c| {
+            (
+                c.number.clone(),
+                c.sso_token.clone(),
+                c.subscriber_id.clone(),
+                c.unique.clone(),
+                c.user_id.clone(),
+            )
+        })
+    }
+
     /// Loads (or creates) the device and any saved login from the store.
     /// Safe to call again after login/logout, mirroring `InitExtras`.
     pub fn init(&self, http: &reqwest::Client, store: &crate::store::Store) {
+        self.transition_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if !self.gate_enabled() {
             *self.client.write().unwrap() = None;
             self.clear_catalogue_state();
@@ -217,6 +239,16 @@ impl ExtrasState {
 
     fn client(&self) -> Option<Arc<Client>> {
         self.client.read().unwrap().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_exchange_gate_for_test(
+        &self,
+        gate: Option<Arc<crate::extras::ExchangeGate>>,
+    ) {
+        if let Some(client) = self.client() {
+            *client.exchange_gate.write().unwrap() = gate;
+        }
     }
 
     /// The client, only if extras is enabled and logged in with a working
@@ -558,17 +590,51 @@ impl ExtrasState {
             return Ok(());
         }
         let _guard = self.locks.lock("refresh").await;
-        // Re-check: another caller may have just refreshed it.
-        let cr = client
-            .credentials()
-            .ok_or_else(|| anyhow::anyhow!("extras is not connected"))?;
-        if !force && !cr.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD) {
+        // Capture under the writer lock, then release it before the provider request so a
+        // stalled refresh cannot block transfer, logout or provider selection.
+        let (before, revision) = {
+            let _provider_guard = crate::provider_lock::acquire().await;
+            let current = self
+                .client()
+                .filter(|current| Arc::ptr_eq(current, &client))
+                .ok_or_else(|| anyhow::anyhow!("extras account changed before renewal"))?;
+            let before = current
+                .credentials()
+                .ok_or_else(|| anyhow::anyhow!("extras is not connected"))?;
+            let due = before.needs_refresh(std::time::SystemTime::now(), TOKEN_LEAD);
+            if !due && (!force || before != cr) {
+                return Ok(());
+            }
+            (
+                before,
+                self.transition_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            )
+        };
+        let refreshed = client.refresh_credentials(before.clone()).await;
+        let _provider_guard = crate::provider_lock::acquire().await;
+        if !self
+            .client()
+            .is_some_and(|current| Arc::ptr_eq(&current, &client))
+            || self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != revision
+            || client.credentials().as_ref() != Some(&before)
+        {
             return Ok(());
         }
-        client.refresh().await?;
-        if let Some(cr) = client.credentials() {
-            cr.save(store)?;
+        let credentials = refreshed?;
+        match credentials.save(store) {
+            Ok(()) => {}
+            // The store rename already published the rotated token; adopt it even if the
+            // directory durability check failed.
+            Err(error) if error.committed() => {
+                tracing::warn!("extras: refreshed login was saved but not made durable: {error}");
+            }
+            Err(error) => return Err(error.into()),
         }
+        client.set_credentials(Some(credentials));
         Ok(())
     }
 
@@ -600,7 +666,11 @@ impl ExtrasState {
         if let Some(had) = self.dash.read().unwrap().get(content_id) {
             return Some(*had);
         }
-        if is_ex_id { Some(true) } else { None }
+        if is_ex_id {
+            Some(true)
+        } else {
+            None
+        }
     }
 
     /// `/live/:channelID`'s HLS path, used as the fallback redirect for a
@@ -631,15 +701,23 @@ impl ExtrasState {
             .to_string();
 
         if let Some(i) = connection_index {
-            let (pending_number, conns) = {
+            let (pending_number, conns, ticket_nonce) = {
                 let p = self.pending.lock().unwrap();
-                (p.number.clone(), p.connections.clone())
+                (p.number.clone(), p.connections.clone(), p.nonce)
             };
             if pending_number != number || i >= conns.len() {
                 anyhow::bail!("Unknown connection, start again");
             }
             let resp = client.send_otp(&number, &conns[i].identifier).await?;
-            self.pending.lock().unwrap().identifier = resp.identifier.clone();
+            let mut pending = self.pending.lock().unwrap();
+            if pending.number != pending_number || pending.nonce != ticket_nonce {
+                anyhow::bail!("the OTP request changed while sending; start again");
+            }
+            pending.identifier = resp.identifier.clone();
+            pending.nonce = self
+                .pending_nonce
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
             return Ok(SendOtpOutcome {
                 sent: !resp.identifier.is_empty(),
                 connections: Vec::new(),
@@ -653,6 +731,10 @@ impl ExtrasState {
             p.number = number;
             p.connections = conns.clone();
             p.identifier = resp.identifier.clone();
+            p.nonce = self
+                .pending_nonce
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
         }
         Ok(SendOtpOutcome {
             sent: !resp.identifier.is_empty(),
@@ -660,59 +742,96 @@ impl ExtrasState {
         })
     }
 
-    /// `on_installed` is forwarded to the client and runs as soon as the
-    /// verified credentials are installed (see `Client::verify_otp`).
+    /// Installs only a complete login after validating the still-current OTP ticket.
+    /// `on_installed` runs under the provider writer lock.
     pub async fn verify_otp(
         &self,
         number: &str,
         otp: &str,
         store: &crate::store::Store,
-        on_installed: impl FnOnce(),
+        on_installed: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
-        let client = self
-            .client()
-            .ok_or_else(|| anyhow::anyhow!("extras is not enabled"))?;
+        let _attempt = self.otp_attempts.try_acquire().map_err(|_| {
+            anyhow::anyhow!("another JioTV+ OTP verification is already in progress")
+        })?;
         let number = number
             .trim()
             .strip_prefix("+91")
             .unwrap_or(number.trim())
             .to_string();
-        let identifier = {
+        let (client, original_credentials, revision, identifier, nonce) = {
+            let _provider_guard = crate::provider_lock::acquire().await;
+            let client = self
+                .client()
+                .ok_or_else(|| anyhow::anyhow!("extras is not enabled"))?;
             let p = self.pending.lock().unwrap();
             if p.number != number || p.identifier.is_empty() {
                 anyhow::bail!("Send the OTP first");
             }
-            p.identifier.clone()
+            let original_credentials = Self::account_context(&client.credentials());
+            let revision = self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst);
+            (
+                client,
+                original_credentials,
+                revision,
+                p.identifier.clone(),
+                p.nonce,
+            )
         };
-        let before = self.credentials_marker();
-        let result = client
-            .verify_otp(&number, &identifier, otp, on_installed)
-            .await;
-        // Save even on a failed exchange: the SSO token is valid and the
-        // exchange can be retried without another OTP.
-        if let Some(cr) = client.credentials() {
-            let _ = cr.save(store);
-        }
-        match result {
-            Ok(_) => {
-                // A different TV+ connection/account can have a different
-                // catalogue and subscription map. Drop every account-scoped
-                // cache before reloading the newly persisted credentials so
-                // a failed refresh cannot fall back to the previous account.
-                self.clear_catalogue_state();
-                self.init(&reqwest::Client::new(), store);
-                Ok(true)
-            }
-            Err(_) => {
-                // The OTP can verify and the token exchange still fail, which
-                // has already replaced the account's credentials; the previous
-                // account's caches must not outlive that.
-                if self.credentials_marker() != before {
-                    self.clear_catalogue_state();
+
+        // Both upstream requests (verify OTP and exchange token) happen without the process-wide
+        // provider writer lock. A single permit bounds simultaneous credential-bearing attempts.
+        let (candidate, exchanged) =
+            match client.verify_otp_candidate(&number, &identifier, otp).await {
+                Ok(candidate) => candidate,
+                Err(crate::extras::ExtrasError::OtpRejected) => return Ok(false),
+                Err(crate::extras::ExtrasError::Transport(operation)) => {
+                    anyhow::bail!("JioTV+ {operation} transport failed; retry")
                 }
-                Ok(false)
-            }
+                Err(_) => anyhow::bail!("JioTV+ could not verify the OTP; retry"),
+            };
+        let _provider_guard = crate::provider_lock::acquire().await;
+        let mut pending = self.pending.lock().unwrap();
+        if pending.number != number
+            || pending.identifier != identifier
+            || pending.nonce != nonce
+            || !self
+                .client()
+                .is_some_and(|current| Arc::ptr_eq(&current, &client))
+            || self
+                .transition_revision
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != revision
+            || Self::account_context(&client.credentials()) != original_credentials
+        {
+            anyhow::bail!(
+                "JioTV+ session changed while OTP verification was in progress; try again"
+            );
         }
+
+        // The service has accepted this OTP; do not reuse it even if token exchange or save fails.
+        *pending = PendingLogin::default();
+        if !exchanged {
+            anyhow::bail!("JioTV+ accepted the code but could not finish signing in. Request a new code and try again.");
+        }
+
+        // The snapshot is still current. Persist and adopt while holding the provider lock so a
+        // logout/import/new login cannot be overwritten between validation and commit.
+        match candidate.save(store) {
+            Ok(()) => {}
+            Err(error) if error.committed() => {
+                tracing::warn!("extras: verified login was saved but not made durable: {error}")
+            }
+            Err(error) => anyhow::bail!("the verified JioTV+ login could not be saved: {error}"),
+        }
+        drop(pending);
+        client.set_credentials(Some(candidate));
+        self.clear_catalogue_state();
+        self.init(&reqwest::Client::new(), store);
+        on_installed(exchanged);
+        Ok(exchanged)
     }
 
     /// extras channels and their next two days' programmes, for
@@ -748,13 +867,22 @@ impl ExtrasState {
         Ok((xml_channels, programmes))
     }
 
-    pub fn logout(&self, store: &crate::store::Store) -> anyhow::Result<()> {
-        crate::extras::delete_credentials(store)?;
-        if let Some(client) = self.client() {
-            client.set_credentials(None);
+    pub fn logout(&self, store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+        self.transition_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let result = crate::extras::delete_credentials(store);
+        // On success, or when the rename already removed the login but only durability could not
+        // be confirmed, the store no longer holds the account. Drop the runtime copy to match it.
+        if result
+            .as_ref()
+            .map_or_else(|error| error.committed(), |_| true)
+        {
+            if let Some(client) = self.client() {
+                client.set_credentials(None);
+            }
+            self.clear_catalogue_state();
         }
-        self.clear_catalogue_state();
-        Ok(())
+        result
     }
 }
 
@@ -872,6 +1000,283 @@ mod tests {
             None
         );
         assert_eq!(s.commit_if_current(s.generation(), || 1), Some(1));
+    }
+
+    fn unexpired_token() -> String {
+        use base64::Engine as _;
+        let payload =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"exp":4102444800}"#);
+        format!("eyJhbGciOiJub25lIn0.{payload}.sig")
+    }
+
+    fn refreshable_credentials() -> Credentials {
+        Credentials {
+            number: "9876543210".into(),
+            sso_token: "redacted-sso".into(),
+            subscriber_id: "redacted-sub".into(),
+            unique: "redacted-unique".into(),
+            user_id: "redacted-user".into(),
+            auth_token: "old-token".into(),
+            refresh_token: "old-refresh".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn token_refresh_rechecks_credentials_after_waiting_for_the_provider_lock() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refreshtoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "unexpected-refresh"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            token: server.uri(),
+            ..Default::default()
+        });
+        s.client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+
+        let guard = crate::provider_lock::acquire().await;
+        let task = {
+            let s = s.clone();
+            tokio::spawn(async move { s.ensure_token(false, &store).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Another writer replaces the account while this refresh waits for the provider lock.
+        let mut fresh = refreshable_credentials();
+        fresh.auth_token = unexpired_token();
+        s.client().unwrap().set_credentials(Some(fresh));
+        drop(guard);
+
+        assert!(task.await.unwrap().is_ok());
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            0,
+            "a refresh that became unnecessary must not reach the provider"
+        );
+        assert_eq!(
+            s.client().unwrap().credentials().unwrap().auth_token,
+            unexpired_token()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slow_token_refresh_does_not_hold_the_writer_lock_or_replace_a_new_login() {
+        use tokio::sync::Notify;
+
+        let entered = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let app = axum::Router::new().route(
+            "/refreshtoken",
+            axum::routing::post({
+                let entered = entered.clone();
+                let finish = finish.clone();
+                move || {
+                    let entered = entered.clone();
+                    let finish = finish.clone();
+                    async move {
+                        entered.notify_one();
+                        finish.notified().await;
+                        axum::Json(serde_json::json!({"authToken":"stale-rotation"}))
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::store::Store::open(dir.path().to_str().unwrap()).unwrap());
+        let state = Arc::new(ExtrasState::new(true, None));
+        state.init(&reqwest::Client::new(), &store);
+        state.set_endpoints_for_test(crate::extras::Endpoints {
+            token: endpoint,
+            ..Default::default()
+        });
+        state
+            .client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+        let refresh = tokio::spawn({
+            let state = state.clone();
+            let store = store.clone();
+            async move { state.ensure_token(false, &store).await.unwrap() }
+        });
+        tokio::time::timeout(Duration::from_secs(4), entered.notified())
+            .await
+            .unwrap();
+        let guard = tokio::time::timeout(Duration::from_secs(4), crate::provider_lock::acquire())
+            .await
+            .unwrap();
+        let new_login = Credentials {
+            auth_token: "new-login".into(),
+            ..refreshable_credentials()
+        };
+        new_login.save(&store).unwrap();
+        state
+            .client()
+            .unwrap()
+            .set_credentials(Some(new_login.clone()));
+        drop(guard);
+        finish.notify_one();
+        tokio::time::timeout(Duration::from_secs(4), refresh)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state.client().unwrap().credentials(),
+            Some(new_login.clone())
+        );
+        assert_eq!(Credentials::load(&store), Some(new_login));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_committed_refresh_save_keeps_the_new_credentials_in_memory() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refreshtoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "new-token",
+                "refreshToken": "new-refresh"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            token: server.uri(),
+            ..Default::default()
+        });
+        s.client()
+            .unwrap()
+            .set_credentials(Some(refreshable_credentials()));
+        store.fail_dir_sync_for_test();
+
+        // A committed-but-not-durable write is still the account the store holds; rolling the
+        // client back would make memory disagree with disk and a restart.
+        s.ensure_token(false, &store).await.unwrap();
+        assert_eq!(
+            s.client().unwrap().credentials().unwrap().auth_token,
+            "new-token"
+        );
+        assert_eq!(Credentials::load(&store).unwrap().auth_token, "new-token");
+    }
+
+    #[tokio::test]
+    async fn verifying_the_same_account_persists_a_refresh_token_only_change() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/verifyotp"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ssoToken": "same-sso",
+                "sessionAttributes": {
+                    "user": {
+                        "subscriberId": "same-sub",
+                        "unique": "same-unique"
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/loginotp/exchangetoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "authToken": "same-auth",
+                "refreshToken": "new-refresh",
+                "userId": "same-user",
+                "subscriberId": "same-sub"
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        let old = Credentials {
+            number: "9876543210".into(),
+            sso_token: "same-sso".into(),
+            subscriber_id: "same-sub".into(),
+            unique: "same-unique".into(),
+            user_id: "same-user".into(),
+            auth_token: "same-auth".into(),
+            refresh_token: "old-refresh".into(),
+        };
+        old.save(&store).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.set_endpoints_for_test(crate::extras::Endpoints {
+            auth: server.uri(),
+            verify_otp: "verifyotp".into(),
+            user_service: server.uri(),
+            ..Default::default()
+        });
+        s.client().unwrap().set_credentials(Some(old.clone()));
+        *s.pending.lock().unwrap() = PendingLogin {
+            number: old.number.clone(),
+            connections: Vec::new(),
+            identifier: "test-identifier".into(),
+            nonce: 1,
+        };
+        let marker_before = s.credentials_marker();
+
+        assert!(s
+            .verify_otp(&old.number, "1234", &store, |_| {})
+            .await
+            .unwrap());
+
+        // The account marker is deliberately narrower than the credential record; a new refresh
+        // token must still be persisted even though number/SSO/auth are unchanged.
+        assert_eq!(s.credentials_marker(), marker_before);
+        assert_eq!(
+            Credentials::load(&store).unwrap().refresh_token,
+            "new-refresh"
+        );
+    }
+
+    #[test]
+    fn a_committed_logout_clears_runtime_state_even_when_not_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(dir.path().to_str().unwrap()).unwrap();
+        refreshable_credentials().save(&store).unwrap();
+        let s = Arc::new(ExtrasState::new(true, None));
+        s.init(&reqwest::Client::new(), &store);
+        s.prime_for_test(
+            refreshable_credentials(),
+            vec![crate::extras::LiveChannel {
+                content_id: "old-account".into(),
+                name: "Old account channel".into(),
+                playback_type: "live".into(),
+                ..Default::default()
+            }],
+            None,
+        );
+        store.fail_dir_sync_for_test();
+
+        let error = s.logout(&store).unwrap_err();
+        assert!(error.committed());
+        assert!(s.client().unwrap().credentials().is_none());
+        assert!(s.catalogue_channels().is_empty());
+        assert!(Credentials::load(&store).is_none());
     }
 
     #[test]

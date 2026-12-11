@@ -80,7 +80,7 @@ impl Device {
 
 /// Tokens from a completed login. JSON field names match the Go struct's
 /// tags exactly (store compatibility).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Credentials {
     pub number: String,
     #[serde(rename = "ssoToken", default)]
@@ -95,6 +95,22 @@ pub struct Credentials {
     pub auth_token: String,
     #[serde(rename = "refreshToken", default)]
     pub refresh_token: String,
+}
+
+/// Why saving a JioTV+ login failed. The encode case never touched the store; the store case
+/// distinguishes a write that never landed from one whose rename already committed.
+#[derive(Debug, thiserror::Error)]
+pub enum CredentialsSaveError {
+    #[error("could not encode the JioTV+ login: {0}")]
+    Encode(#[from] serde_json::Error),
+    #[error(transparent)]
+    Store(#[from] crate::store::StoreError),
+}
+
+impl CredentialsSaveError {
+    pub fn committed(&self) -> bool {
+        matches!(self, CredentialsSaveError::Store(error) if error.committed())
+    }
 }
 
 impl Credentials {
@@ -113,41 +129,61 @@ impl Credentials {
             .ok()?;
         let claims: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
         let exp = claims.get("exp")?.as_u64()?;
-        Some(UNIX_EPOCH + Duration::from_secs(exp))
+        UNIX_EPOCH.checked_add(Duration::from_secs(exp))
     }
 
     pub fn needs_refresh(&self, now: SystemTime, margin: Duration) -> bool {
         match self.auth_token_expiry() {
-            Some(exp) => now + margin >= exp,
+            Some(exp) => now.checked_add(margin).is_none_or(|due| due >= exp),
             None => true,
         }
     }
 
+    fn decode(json: &str) -> Option<Credentials> {
+        let cr: Credentials = serde_json::from_str(json).ok()?;
+        if cr.sso_token.is_empty() {
+            return None;
+        }
+        Some(cr)
+    }
+
+    /// Loads a saved login and migrates a legacy `tvplus_credentials` record when it is still the
+    /// record this caller read. The migration is compare-and-swap under the store lock, so a
+    /// concurrent logout that removes both keys cannot be undone by an older read.
     pub fn load(store: &crate::store::Store) -> Option<Credentials> {
         let (json, from_old) = match store.get_opt(STORE_KEY_CREDENTIALS) {
             Some(j) => (j, false),
             None => (store.get_opt(STORE_KEY_CREDENTIALS_OLD)?, true),
         };
-        let cr: Credentials = serde_json::from_str(&json).ok()?;
-        if cr.sso_token.is_empty() {
-            return None;
-        }
+        let cr = Self::decode(&json)?;
         if from_old {
-            let _ = store.set(STORE_KEY_CREDENTIALS, &json);
+            let _ = store.migrate_legacy_key(
+                STORE_KEY_CREDENTIALS_OLD,
+                &json,
+                STORE_KEY_CREDENTIALS,
+                &json,
+            );
         }
         Some(cr)
     }
 
-    pub fn save(&self, store: &crate::store::Store) -> anyhow::Result<()> {
+    /// Reads either the current or legacy record without writing anything. Transfer discovery,
+    /// status, preview and export use this so a read cannot resurrect a just-logged-out session.
+    pub fn load_read_only(store: &crate::store::Store) -> Option<Credentials> {
+        let json = store
+            .get_opt(STORE_KEY_CREDENTIALS)
+            .or_else(|| store.get_opt(STORE_KEY_CREDENTIALS_OLD))?;
+        Self::decode(&json)
+    }
+
+    pub fn save(&self, store: &crate::store::Store) -> Result<(), CredentialsSaveError> {
         store.set(STORE_KEY_CREDENTIALS, &serde_json::to_string(self)?)?;
         Ok(())
     }
 }
 
-pub fn delete_credentials(store: &crate::store::Store) -> anyhow::Result<()> {
-    let _ = store.delete(STORE_KEY_CREDENTIALS);
-    let _ = store.delete(STORE_KEY_CREDENTIALS_OLD);
-    Ok(())
+pub fn delete_credentials(store: &crate::store::Store) -> Result<(), crate::store::StoreError> {
+    store.clear_many(&[STORE_KEY_CREDENTIALS, STORE_KEY_CREDENTIALS_OLD])
 }
 
 /// Maps an extra-source channel ID (`ex_<contentId>`) to its content ID, or
@@ -203,6 +239,10 @@ pub enum ExtrasError {
     NotSubscribed,
     #[error("extras: {0} returned HTTP {1}")]
     Api(String, u16),
+    #[error("extras: {0} transport failed")]
+    Transport(&'static str),
+    #[error("extras: OTP was rejected")]
+    OtpRejected,
     #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
@@ -296,6 +336,30 @@ pub struct Client {
     pub device: Device,
     endpoints: RwLock<Endpoints>,
     creds: RwLock<Option<Credentials>>,
+    #[cfg(test)]
+    pub(crate) exchange_gate: RwLock<Option<std::sync::Arc<ExchangeGate>>>,
+}
+
+#[cfg(test)]
+pub(crate) struct ExchangeGate {
+    entered: tokio::sync::Notify,
+    released: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+impl ExchangeGate {
+    pub(crate) fn new() -> Self {
+        Self {
+            entered: tokio::sync::Notify::new(),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+    pub(crate) async fn wait_entered(&self) {
+        self.entered.notified().await;
+    }
+    pub(crate) fn release(&self) {
+        self.released.notify_one();
+    }
 }
 
 impl Client {
@@ -305,6 +369,8 @@ impl Client {
             device,
             endpoints: RwLock::new(Endpoints::default()),
             creds: RwLock::new(None),
+            #[cfg(test)]
+            exchange_gate: RwLock::new(None),
         }
     }
 
@@ -377,21 +443,22 @@ impl Client {
             .header("number", n)
             .header("identifierid", identifier_id)
             .body("");
-        let resp = req.send().await?;
+        let resp = req
+            .timeout(crate::http_client::METADATA_TIMEOUT)
+            .send()
+            .await?;
         check_status(&resp, "sendotp")?;
         Ok(resp.json().await?)
     }
 
-    /// `on_installed` runs right after the verified credentials replace the
-    /// client's current ones, before the token exchange's network round trip.
-    /// It is not called when the OTP is rejected, because nothing was installed.
-    pub async fn verify_otp(
+    /// Performs OTP verification and token exchange without mutating the live client session.
+    /// The caller validates its captured transition before persisting and adopting credentials.
+    pub async fn verify_otp_candidate(
         &self,
         number: &str,
         identifier: &str,
         otp: &str,
-        on_installed: impl FnOnce(),
-    ) -> Result<Credentials, ExtrasError> {
+    ) -> Result<(Credentials, bool), ExtrasError> {
         let n = normalize_number(number)?;
         #[derive(Serialize)]
         struct PlatformInfo {
@@ -466,7 +533,15 @@ impl Client {
         for (k, v) in self.login_headers() {
             req = req.header(&k, v);
         }
-        let resp = req.json(&body).send().await?;
+        let resp = req
+            .json(&body)
+            .timeout(crate::http_client::METADATA_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| ExtrasError::Transport("verifyotp"))?;
+        if matches!(resp.status().as_u16(), 400 | 401 | 403) {
+            return Err(ExtrasError::OtpRejected);
+        }
         check_status(&resp, "verifyotp")?;
         let v: VerifyOtpResponse = resp.json().await?;
         if v.sso_token.is_empty() {
@@ -482,23 +557,45 @@ impl Client {
             unique: v.session_attributes.user.unique,
             ..Default::default()
         };
-        self.set_credentials(Some(cr.clone()));
-        on_installed();
-        match self.exchange_token().await {
-            Ok(()) => {
-                cr = self.credentials().unwrap();
+        let exchanged = match self.exchange_credentials(&cr).await {
+            Ok(updated) => {
+                cr = updated;
+                true
             }
-            Err(e) => {
-                // The SSO token is still valid even if the exchange failed;
-                // the caller saves it so the OTP isn't wasted.
-                return Err(e);
-            }
-        }
-        Ok(cr)
+            // The OTP has been accepted. Exchange failure is represented as an incomplete
+            // candidate, without exposing provider response bodies or credential-bearing errors.
+            Err(_) => false,
+        };
+        Ok((cr, exchanged))
     }
 
-    pub async fn exchange_token(&self) -> Result<(), ExtrasError> {
-        let mut cr = self.credentials().ok_or(ExtrasError::NotLoggedIn)?;
+    /// Historical immediate-install helper retained for unit-level callers.
+    pub async fn verify_otp(
+        &self,
+        number: &str,
+        identifier: &str,
+        otp: &str,
+        on_installed: impl FnOnce(),
+    ) -> Result<Credentials, ExtrasError> {
+        let (credentials, exchanged) = self.verify_otp_candidate(number, identifier, otp).await?;
+        self.set_credentials(Some(credentials.clone()));
+        on_installed();
+        if !exchanged {
+            return Err(ExtrasError::Api("exchangetoken failed".into(), 500));
+        }
+        Ok(credentials)
+    }
+
+    async fn exchange_credentials(&self, cr: &Credentials) -> Result<Credentials, ExtrasError> {
+        #[cfg(test)]
+        {
+            let gate = self.exchange_gate.read().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.entered.notify_one();
+                gate.released.notified().await;
+            }
+        }
+        let mut cr = cr.clone();
         if cr.sso_token.is_empty() {
             return Err(ExtrasError::NotLoggedIn);
         }
@@ -533,6 +630,7 @@ impl Client {
             .header("persistentRefreshToken", "true")
             .header("x-platform", PLATFORM)
             .json(&Body { number: number_b64 })
+            .timeout(crate::http_client::METADATA_TIMEOUT)
             .send()
             .await?;
         check_status(&resp, "exchangetoken")?;
@@ -549,12 +647,15 @@ impl Client {
         if !x.subscriber_id.is_empty() {
             cr.subscriber_id = x.subscriber_id;
         }
-        self.set_credentials(Some(cr));
-        Ok(())
+        Ok(cr)
     }
 
-    pub async fn refresh(&self) -> Result<(), ExtrasError> {
-        let mut cr = self.credentials().ok_or(ExtrasError::NotLoggedIn)?;
+    /// Renew the exact captured session without publishing it. The state owner compares and
+    /// commits the result under the credential mutation lock.
+    pub async fn refresh_credentials(
+        &self,
+        mut cr: Credentials,
+    ) -> Result<Credentials, ExtrasError> {
         if cr.refresh_token.is_empty() {
             return Err(ExtrasError::NotLoggedIn);
         }
@@ -587,6 +688,7 @@ impl Client {
                 app_name: APP_NAME.to_string(),
                 device_id: self.device.android_id.clone(),
             })
+            .timeout(crate::http_client::METADATA_TIMEOUT)
             .send()
             .await?;
         check_status(&resp, "refreshtoken")?;
@@ -601,8 +703,7 @@ impl Client {
         if !out.refresh_token.is_empty() {
             cr.refresh_token = out.refresh_token;
         }
-        self.set_credentials(Some(cr));
-        Ok(())
+        Ok(cr)
     }
 
     pub async fn channels(&self) -> Result<Vec<LiveChannel>, ExtrasError> {
@@ -1556,6 +1657,19 @@ mod tests {
         ] {
             assert!(json.contains(key), "missing {key} in {json}");
         }
+    }
+
+    #[test]
+    fn credentials_treat_an_unrepresentable_expiry_as_unknown() {
+        use base64::Engine;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"exp":{}}}"#, u64::MAX));
+        let cr = Credentials {
+            auth_token: format!("header.{payload}.signature"),
+            ..Default::default()
+        };
+        assert!(cr.auth_token_expiry().is_none());
+        assert!(cr.needs_refresh(SystemTime::now(), Duration::from_secs(3600)));
     }
 
     #[test]
