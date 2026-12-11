@@ -640,12 +640,16 @@ class LiveViewModel internal constructor(
 
     /** Shell CH+/− and the channel overlay use LiveZapList. The decoder needs only the chosen row. */
     private fun playNative(channel: ChannelEntity, provider: tv.own.owntv.providers.ProviderId) {
-        // Nothing on the playlist engines may keep a connection open against the provider session.
-        live.cancelTune()
-        live.releaseForArchive()
-        runCatching { previewEngine.stop() }
-        runCatching { player.stop() }
+        // Already inside live.launch: the previous job has been cancelled, not the current pick.
+        releasePlaylistPlaybackForNative()
         nativeHost.open(provider, channel.nativeTuneChannel())
+    }
+
+    private fun releasePlaylistPlaybackForNative() {
+        // Core's releaseForArchive also stops the shared preview ExoPlayer and evicts its HTTP pool.
+        // Stopping previewEngine a second time starts another eviction thread on every native tune.
+        live.releaseForArchive()
+        runCatching { player.stop() }
     }
 
     /** Stops the open provider tune and releases its player. Idempotent. */
@@ -2587,9 +2591,7 @@ class LiveViewModel internal constructor(
                 val row = checkNotNull(candidateRow)
                 historyJob?.cancel()
                 nativePreviewHost.stop()
-                live.releaseForArchive()
-                runCatching { previewEngine.stop() }
-                runCatching { player.stop() }
+                releasePlaylistPlaybackForNative()
                 tuned(channel)
                 clearTimeshift()
                 _catchupActive.value = false
