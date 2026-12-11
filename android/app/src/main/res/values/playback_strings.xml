@@ -42,7 +42,7 @@
     <string name="player_stats_device_value">%1$s %2$s</string>
     <string name="player_stats_android_value">%1$s (%2$s)</string>
     <string name="player_stats_app_value">%1$s (%2$d)</string>
-    <string name="player_stats_separator"> · </string>
+    <string name="player_stats_separator">" · "</string>
     <string name="player_stats_fps">Frame rate</string>
     <string name="player_stats_dynamic_range">Dynamic range</string>
     <string name="player_stats_bitrate">Bitrate</string>

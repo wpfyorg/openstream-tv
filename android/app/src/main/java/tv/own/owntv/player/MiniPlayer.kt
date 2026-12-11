@@ -128,7 +128,8 @@ fun MiniPlayer(
         Row(
             modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().alpha(controlsAlpha)
                 .background(Brush.verticalGradient(listOf(hudShade(0.6f), Color.Transparent)))
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                // The always-visible exit pair owns the top-right corner; keep the title clear of it.
+                .padding(start = 12.dp, end = 84.dp, top = 8.dp, bottom = 8.dp),
         ) {
             Text(
                 meta.title ?: "",

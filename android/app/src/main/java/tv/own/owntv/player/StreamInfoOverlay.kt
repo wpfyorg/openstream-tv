@@ -7,6 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -22,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -42,7 +47,7 @@ import tv.own.owntv.R
  * modal window so it is drawn above the video surface on every device, and dismissible with Back.
  */
 @Composable
-fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit) {
+fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit, onReport: (() -> Unit)? = null) {
     var engineRows by remember { mutableStateOf(emptyList<StreamInfoRow>()) }
     LaunchedEffect(player) {
         PlayerHeartbeat.beat.collect { engineRows = player.streamInfo() }
@@ -142,6 +147,15 @@ fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.width(2.dp))
+                val rowsFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { rowsFocus.requestFocus() } }
+                Column(
+                    Modifier
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState())
+                        .focusRequester(rowsFocus)
+                        .focusable(),
+                ) {
                 if (engineRows.isEmpty()) {
                     fallback.filter { it.second.orEmpty().isNotBlank() }.forEach { (label, value) ->
                         Row(modifier = Modifier.fillMaxWidth().padding(top = 7.dp)) {
@@ -185,6 +199,14 @@ fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                }
+                onReport?.let { report ->
+                    tv.own.owntv.ui.stage.StageButton(
+                        text = stringResource(R.string.player_tool_report),
+                        onClick = report,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
                 }
                 Text(
                     stringResource(R.string.player_stream_info_dismiss),

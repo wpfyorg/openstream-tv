@@ -690,11 +690,33 @@ fun PlayerHud(
         // the top strip carry the contrast the chrome needs; dimming the whole frame made a playing
         // channel look dark and washed out.
 
+        val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
+        val reportSavedMessage = stringResource(R.string.player_report_saved)
+        val reportAction: () -> Unit = {
+            val meta = player.currentMeta.value
+            val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
+            hudScope.launch {
+                val snapshot = buildString {
+                    appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
+                    appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
+                }
+                PlaybackErrorLog.report(
+                    context = reportContext,
+                    engine = engineChip ?: "?",
+                    live = isLive,
+                    title = meta.title,
+                    snapshot = snapshot,
+                )
+            }
+            engineMsg = reportSavedMessage
+            engineFlash++
+        }
+
         // Stream technical info from the bottom bar's info button. A modality, not a corner overlay:
         // on hardware that composites the video behind the app's surface an in-composition panel can
         // render underneath the picture, so this opens in its own dialog window.
         if (showInfo) {
-            StreamInfoDialog(player, onDismiss = { showInfo = false })
+            StreamInfoDialog(player, onDismiss = { showInfo = false }, onReport = reportAction)
         }
 
         // Top-left OSD stack: the channel card (briefly on a zap, or the freshly tuned channel) plus the
@@ -773,8 +795,6 @@ fun PlayerHud(
         // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
         // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
         if (error == null) {
-                val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
-                val reportSavedMessage = stringResource(R.string.player_report_saved)
 
                 PlayerHudControlLayout(
                     transport = {
@@ -815,29 +835,7 @@ fun PlayerHud(
                         compatMode = compatMode, onToggleCompatMode = toggleCompat,
                         vodOnExo = vodOnExo, onToggleVodEngine = toggleVod,
                         onInfo = { showInfo = !showInfo }, infoOn = showInfo,
-                        onReport = {
-                            val meta = player.currentMeta.value
-                            // The readout is gathered on the player's own thread now, so the report is
-                            // written from a coroutine. The confirmation still flashes immediately — the user
-                            // pressed a button and must see it acknowledged.
-                            // Read at the press, not per tick.
-                            val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
-                            hudScope.launch {
-                                val snapshot = buildString {
-                                    appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
-                                    appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
-                                }
-                                PlaybackErrorLog.report(
-                                    context = reportContext,
-                                    engine = engineChip ?: "?",
-                                    live = isLive,
-                                    title = meta.title,
-                                    snapshot = snapshot,
-                                )
-                            }
-                            engineMsg = reportSavedMessage
-                            engineFlash++
-                        },
+                        onReport = reportAction,
                         favorite = favorite, onToggleFavorite = onToggleFavorite,
                         onOpenDialog = { requested ->
                             if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
