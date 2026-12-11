@@ -62,7 +62,8 @@ class GuidePreviewContractTest {
         assertFalse(standaloneCall.contains("liveMode = true"))
         // The tile's provider row is previewed through this pane's decision: the channel the pane was
         // asked to play, only while the preview is on and no full/mini player owns the surface.
-        assertTrue(epgScreen.contains("native = guideNative,"))
+        assertTrue(epgScreen.contains("native = guideNative?.tune,"))
+        assertTrue(epgScreen.contains("nativeStarting = guideNative?.starting == true,"))
         assertTrue(epgScreen.contains("isProviderChannel = liveVm::isProviderChannel"))
         assertTrue(epgScreen.contains("paneChannelId = paneChannel?.id"))
         assertTrue(epgScreen.contains("showVideo = effectivePreview && (!previewOnOk || paneChannel != null)"))
@@ -72,11 +73,13 @@ class GuidePreviewContractTest {
 
     @Test
     fun `only one surface is drawn and the logo stays behind it until the first frame`() {
-        assertTrue(guideStage.contains("val playing = native == null && showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&"))
+        assertTrue(guideStage.contains("val playing = native == null && !nativeStarting && showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&"))
         assertTrue(guideStage.contains("if (native != null) key(native.sink) {"))
         assertTrue(guideStage.contains("NativeVideoSurface(native.sink, false, aspectRatio, Modifier.fillMaxSize())"))
         assertTrue(guideStage.contains("if (buffering) OwnTVSpinner(sizeDp = 24)"))
-        assertTrue(guideStage.contains("if (native == null && showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING) OwnTVSpinner(sizeDp = 24)"))
+        assertTrue(guideStage.contains("if (nativeStarting || (native == null && showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING)) OwnTVSpinner(sizeDp = 24)"))
+        assertTrue(liveStage.contains("if (loading || nativePreview?.starting == true) OwnTVSpinner(sizeDp = 28)"))
+        assertTrue(liveStage.contains("val native = nativePreview?.tune"))
     }
 
     @Test
@@ -84,7 +87,10 @@ class GuidePreviewContractTest {
         // Foreground only: the tune is cancelled and released when the composition stops or leaves.
         assertTrue(panePreview.contains("lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)"))
         assertTrue(panePreview.contains("vm.runNativePreview(channel, muted = !audio)"))
-        assertTrue(panePreview.contains("key(vm, channel.id)"))
+        assertTrue(panePreview.contains("key(vm, channel.id, audio, lifecycle)"))
+        assertTrue(panePreview.contains("NativePanePreview(starting = true)"))
+        assertTrue(panePreview.contains("withFrameNanos { }"))
+        assertTrue(panePreview.indexOf("withFrameNanos { }") < panePreview.indexOf("vm.runNativePreview(channel, muted = !audio)"))
         // Live TV's stage decides through the same function instead of its own copy.
         assertTrue(liveStage.contains("nativePaneChannel(channel, vm::isProviderChannel, requestedChannelId, showVideo)"))
         assertFalse(liveStage.contains("runNativePreview("))

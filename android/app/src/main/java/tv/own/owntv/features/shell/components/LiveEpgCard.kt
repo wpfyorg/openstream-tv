@@ -1,6 +1,7 @@
 package tv.own.owntv.features.shell.components
 
 import tv.own.owntv.ui.theme.hudInk
+import tv.own.owntv.player.NOW_PLAYING_DETAIL_ALPHA
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,10 @@ import tv.own.owntv.core.live.EpgNowNext
 /** Which pair of slots a [LiveEpgCard] is describing: what is on air now, or what was on air
  *  at the moment being replayed out of the archive. */
 enum class EpgCardVariant { LIVE, ARCHIVE }
+
+/** Replay guide intervals are half-open: the stop instant belongs to the following programme. */
+internal fun replayProgrammeCoversInstant(startMs: Long, stopMs: Long, atMs: Long): Boolean =
+    startMs <= atMs && atMs < stopMs
 
 /**
  * Now / Next for the PLAYING live channel, laid out horizontally so it can live in the player's top
@@ -177,43 +182,61 @@ fun LiveEpgCard(
  */
 @Composable
 fun ZapGuideLines(epg: EpgNowNext?, modifier: Modifier = Modifier) {
-    if (epg == null || (epg.now == null && epg.next == null)) return
-    val formatTime = rememberSystemTimeFormatter()
-    // The banner is up for a few seconds, so the moment it opened is precise enough.
-    val nowMs = remember(epg) { System.currentTimeMillis() }
-    Column(modifier.padding(top = 8.dp)) {
+    if (epg == null) return
+    val now = remember(epg) { System.currentTimeMillis() }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.mpx)) {
         epg.now?.let { entry ->
-            SlotLabel(stringResource(R.string.content_live_now), tv.own.owntv.ui.theme.stageAccent.accent)
-            Text(entry.title, style = tv.own.owntv.ui.theme.stageText(25, 400), color = hudInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val remaining = ((entry.stopMs - nowMs) / 60_000L).toInt()
-            Text(
-                if (remaining in 1..600) stringResource(R.string.content_live_time_remaining, stringResource(R.string.content_live_time_range, formatTime(entry.startMs), formatTime(entry.stopMs)), remaining)
-                else stringResource(R.string.content_live_time_range, formatTime(entry.startMs), formatTime(entry.stopMs)),
-                style = tv.own.owntv.ui.theme.stageText(20, 500),
-                color = hudInk.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val span = (entry.stopMs - entry.startMs).toFloat()
-            if (span > 0f) {
-                val progress = ((nowMs - entry.startMs) / span).coerceIn(0f, 1f)
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(hudInk.copy(alpha = 0.18f))) {
-                    Box(Modifier.fillMaxWidth(progress).height(2.dp).clip(RoundedCornerShape(1.dp)).background(tv.own.owntv.ui.theme.stageAccent.accent))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.mpx),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    entry.title,
+                    style = tv.own.owntv.ui.theme.stageText(12, 500),
+                    color = hudInk,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val remaining = (entry.stopMs - now).takeIf { it > 0 }
+                if (remaining != null) {
+                    Text(
+                        tv.own.owntv.features.home.timeLeftText((remaining + 59_999L) / 60_000L),
+                        style = tv.own.owntv.ui.theme.stageText(12, 500),
+                        color = hudInk.copy(alpha = 0.78f),
+                        maxLines = 1,
+                    )
+                }
+            }
+            val span = entry.stopMs - entry.startMs
+            if (span > 0) {
+                val progress = ((now - entry.startMs) / span.toFloat()).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(3.mpx).clip(RoundedCornerShape(2.mpx)).background(hudInk.copy(alpha = 0.22f))) {
+                    Box(Modifier.fillMaxWidth(progress).height(3.mpx).background(tv.own.owntv.ui.theme.stageAccent.accent))
                 }
             }
         }
         epg.next?.let { entry ->
-            Spacer(Modifier.height(8.dp))
-            SlotLabel(stringResource(R.string.content_live_next), hudInk.copy(alpha = 0.45f))
-            Text(entry.title, style = tv.own.owntv.ui.theme.stageText(22, 700), color = hudInk.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                stringResource(R.string.content_live_time_range, formatTime(entry.startMs), formatTime(entry.stopMs)),
-                style = tv.own.owntv.ui.theme.stageText(20, 500),
-                color = hudInk.copy(alpha = 0.4f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.mpx),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.ost_player_zap_next),
+                    style = tv.own.owntv.ui.theme.stageText(12, 700),
+                    color = hudInk.copy(alpha = 0.78f),
+                    maxLines = 1,
+                )
+                Text(
+                    entry.title,
+                    style = tv.own.owntv.ui.theme.stageText(12, 500),
+                    color = hudInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -248,15 +271,24 @@ fun LiveNowPlayingHeader(
     /** False when the panel draws a scrubbable timeline below this header; avoids two bars. */
     showProgress: Boolean = true,
 ) {
-    val primary = archive?.now ?: epg?.now
-    val next = if (archive == null) epg?.next else null
-    val liveNow = if (archive != null) epg?.now else null
+    // A replay's clock can arrive before its guide lookup. Never label it with a live show.
+    val replaying = atMs != null
+    val primary = if (replaying) {
+        atMs?.let { replayAt ->
+            archive?.now?.takeIf { entry -> replayProgrammeCoversInstant(entry.startMs, entry.stopMs, replayAt) }
+        }
+    } else {
+        epg?.now
+    }
+    val next = if (replaying) null else epg?.next
+    val liveNow = if (replaying && primary != null) epg?.now else null
     // Minute precision only; a 20 s tick keeps "12 min left" honest without a per-frame wake.
     var wallNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(20_000); wallNow = System.currentTimeMillis() } }
-    val nowMs = if (archive != null) (atMs ?: wallNow) else wallNow
+    val nowMs = atMs ?: wallNow
     val formatTime = rememberSystemTimeFormatter()
     val accent = tv.own.owntv.ui.theme.stageAccent.accent
+    val detailInk = hudInk.copy(alpha = NOW_PLAYING_DETAIL_ALPHA)
 
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -286,7 +318,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         detail,
                         style = tv.own.owntv.ui.theme.stageText(22, 400),
-                        color = hudInk.copy(alpha = 0.72f),
+                        color = detailInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.mpx),
@@ -302,7 +334,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         if (next != null) stringResource(R.string.content_live_next) else stringResource(R.string.content_live_now),
                         style = tv.own.owntv.ui.theme.stageText(13, 700).copy(letterSpacing = 1.4.sp),
-                        color = if (next != null) hudInk.copy(alpha = 0.55f) else accent,
+                        color = detailInk,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -322,7 +354,7 @@ fun LiveNowPlayingHeader(
                             formatTime(side.stopMs),
                         ),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.60f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                 }
@@ -339,7 +371,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         formatTime(entry.startMs),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.62f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                     Box(
@@ -357,7 +389,7 @@ fun LiveNowPlayingHeader(
                     Text(
                         formatTime(entry.stopMs),
                         style = tv.own.owntv.ui.theme.stageText(20, 400),
-                        color = hudInk.copy(alpha = 0.62f),
+                        color = detailInk,
                         maxLines = 1,
                     )
                 }
@@ -366,7 +398,7 @@ fun LiveNowPlayingHeader(
                 Text(
                     synopsis,
                     style = tv.own.owntv.ui.theme.stageText(22, 400),
-                    color = hudInk.copy(alpha = 0.78f),
+                    color = detailInk,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 12.mpx),

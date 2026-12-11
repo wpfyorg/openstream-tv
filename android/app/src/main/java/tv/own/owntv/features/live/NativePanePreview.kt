@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,6 +35,8 @@ internal fun nativePaneChannel(
     ?.takeIf(isProviderChannel)
     ?.takeIf { showVideo && it.id == paneChannelId }
 
+internal data class NativePanePreview(val tune: NativeTuneUi? = null, val starting: Boolean = false)
+
 /**
  * Runs the authenticated native preview for [channel] while this composition is STARTED, and stops
  * and releases it as soon as the composition leaves (another channel, preview disabled, the Guide or
@@ -44,15 +47,22 @@ internal fun nativePaneChannel(
  * viewer opted into preview audio; changing that choice re-opens the tune audibly or silently.
  */
 @Composable
-internal fun rememberNativePanePreview(vm: LiveViewModel, channel: ChannelEntity): NativeTuneUi? {
+internal fun rememberNativePanePreview(vm: LiveViewModel, channel: ChannelEntity): NativePanePreview {
     val audio by vm.livePreviewAudio.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return key(vm, channel.id) {
-        val tune by produceState<NativeTuneUi?>(null, audio, lifecycle) {
+    return key(vm, channel.id, audio, lifecycle) {
+        val preview by produceState(NativePanePreview(starting = true)) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                vm.runNativePreview(channel, muted = !audio) { value = it }
+                value = NativePanePreview(starting = true)
+                try {
+                    // Give the newly selected pane a frame before creating or releasing a decoder.
+                    withFrameNanos { }
+                    vm.runNativePreview(channel, muted = !audio) { value = NativePanePreview(tune = it) }
+                } finally {
+                    value = NativePanePreview()
+                }
             }
         }
-        tune
+        preview
     }
 }

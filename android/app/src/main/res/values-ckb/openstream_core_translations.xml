@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <plurals name="settings_help_language">
+        <item quantity="one">زمانی هەموو پێڕست و پەیامەکانی OpenStream TV. <xliff:g id="count">%1$d</xliff:g> زمان بەردەستە. تا زمانێک هەڵنەبژێریت، هەمان زمانی تەلەفزیۆنەکە بەکار دەهێنێت.</item>
+        <item quantity="other">زمانی هەموو پێڕست و پەیامەکانی OpenStream TV. <xliff:g id="count">%1$d</xliff:g> زمان بەردەستە. تا زمانێک هەڵنەبژێریت، هەمان زمانی تەلەفزیۆنەکە بەکار دەهێنێت.</item>
+    </plurals>
+</resources>

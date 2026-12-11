@@ -307,7 +307,9 @@ class ScaffoldContractTest {
         val live = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
         assertTrue(live.contains("isProviderPlaybackAllowed("))
         assertTrue(live.contains("fun ensurePlaying(channel: ChannelEntity): Boolean"))
-        assertTrue(live.contains("suspend fun ensurePlayingByIdAsync(channelId: Long"))
+        val byId = live.substringAfter("suspend fun ensurePlayingByIdAsync(").substringBefore("private var historyJob")
+        assertTrue(byId.contains("channelDao.getById(channelId)"))
+        assertTrue(byId.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         // Both the synchronous entry point and the coroutine that actually tunes check again.
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return"))
@@ -333,7 +335,7 @@ class ScaffoldContractTest {
         val sealed = read("src/main/java/tv/own/owntv/features/shell/SealedPlaybackEffect.kt")
         assertTrue(sealed.contains("liveVm.nativeTune.value != null"))
         assertTrue(sealed.contains("liveVm.stopNativeTune()"))
-        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground() }"))
+        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground(foregroundEpoch) }"))
         // A channel change keeps the viewer's provider-player volume and mute.
         val engine = read("src/main/java/tv/own/owntv/features/playback/Media3NativePlayerEngine.kt")
         assertTrue(engine.contains("initialVolume: Int = 100"))

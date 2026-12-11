@@ -127,6 +127,19 @@ private const val ARCHIVE_ROW_VISIBLE_MS = 600L
 /** Cursor passed to rows that are not focused, so a cursor move does not recompose them. */
 internal const val NO_CURSOR = -1L
 
+/** Only the most negative and the largest positive number can have the longest label.
+ * Format those two, not up to 20k strings. The sign counts; never negate Int.MIN_VALUE.
+ */
+internal fun guideNumberWidthMpx(channels: List<ChannelEntity>): Int {
+    var lowest = 0
+    var highest = 0
+    for (channel in channels) {
+        val n = channel.number ?: continue
+        if (n < lowest) lowest = n else if (n > highest) highest = n
+    }
+    return maxOf(38, 11 * maxOf(lowest.toString().length, highest.toString().length))
+}
+
 internal data class GuideRowFocusArgs(val selectedRow: Boolean, val cursorTime: Long, val cellMode: Boolean)
 
 internal fun guideRowFocusArgs(
@@ -565,7 +578,8 @@ fun EpgScreen(
             nowTitle = videoChannel?.let { ch -> programmeAt(vm.cachedProgrammes(ch), liveNow)?.takeIf { liveNow < it.stopMs }?.title },
             previewEngine = liveVm.previewEngine,
             showVideo = effectivePreview && previewArmed,
-            native = guideNative,
+            native = guideNative?.tune,
+            nativeStarting = guideNative?.starting == true,
             modifier = Modifier.width(640.mpx),
         )
         // … and the programme under the cursor, with what it can do.
@@ -699,8 +713,8 @@ fun EpgScreen(
                 state.channels.isEmpty() -> GuideEmpty(title = state.message?.let { epgMessageText(it) } ?: stringResource(R.string.content_epg_no_guide))
                 else -> {
                     val gx = fx(48) + labelW
-                    // The number column fits the longest channel number (38 = three digits).
-                    val numberWidth = maxOf(38f, (state.channels.maxOfOrNull { it.number?.toString()?.length ?: 0 } ?: 0) * 11f).mpx
+                    // Cursor/focus changes reuse the same immutable channel list. Do not scan it per key press.
+                    val numberWidth = remember(state.channels) { guideNumberWidthMpx(state.channels) }.mpx
                     GuideRuler(
                         windowStart = state.windowStart, windowEnd = state.windowEnd, now = liveNow, scrollPx = readScrollPx,
                         modifier = Modifier.padding(start = gx).width(timelineW).height(40.mpx),

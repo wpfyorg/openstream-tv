@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_help_language">
+        <item quantity="one">Az OpenStream TV összes menüjének és üzenetének nyelve. <xliff:g id="count">%1$d</xliff:g> nyelv; amíg nem választ, a tévé saját nyelvét követi.</item>
+        <item quantity="other">Az OpenStream TV összes menüjének és üzenetének nyelve. <xliff:g id="count">%1$d</xliff:g> nyelv; amíg nem választ, a tévé saját nyelvét követi.</item>
+    </plurals>
+    <string name="app_icon_restart_message">Új ikont és logót választott. Az OpenStream TV újraindítása után lépnek életbe.</string>
+    <string name="app_icon_restart_title">Újraindítja az OpenStream TV-t?</string>
+    <string name="auto_start_notification_text">Az OpenStream TV megnyílik, amikor a tévé felébred</string>
+    <string name="common_own_tv_user">OpenStream TV-felhasználó</string>
+    <string name="companion_add_page_title">OpenStream TV — Forrás hozzáadása</string>
+    <string name="companion_backup_description">Válassz egy OpenStream TV-mentésfájlt (.own, vagy egy régebbi .json fájlt), és nyomd meg a Küldés gombot. Átkerül a TV-re — vedd kézbe a távirányítót, és ott válaszd ki, mit állítson vissza.</string>
+    <string name="companion_backup_page_title">OpenStream TV — Mentés visszaállítása</string>
+    <string name="companion_download_description">A TV-d elkészített egy OpenStream TV-mentésfájlt. Koppints a gombra, hogy elmentsd erre az eszközre (owntv-backup.own). Tartsd biztonságos helyen — később visszaállíthatod belőle az adataidat.</string>
+    <string name="companion_download_page_title">OpenStream TV — Mentés letöltése</string>
+    <string name="companion_edit_page_title">OpenStream TV — Forrás szerkesztése</string>
+    <string name="companion_image_page_title">OpenStream TV — Háttérkép</string>
+    <string name="companion_pin_page_title">OpenStream TV — PIN-kód megadása</string>
+    <string name="companion_saved_page_title">OpenStream TV — Elküldve</string>
+    <string name="content_epg_own_player">OpenStream TV-lejátszó</string>
+    <string name="content_exit_owntv">Kilépsz az OpenStream TV-ből?</string>
+    <string name="content_storage_folder_fallback">A letöltési mappa most nem érhető el, ezért a letöltések az OpenStream TV saját mappájába kerülnek, amíg vissza nem tér.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g> magától szeretne szinkronizálni ezzel az eszközzel, amikor az OpenStream TV mindkettőn nyitva van. Csak az jön be, amit ezen az eszközön engedélyezel, és bármelyikük kikapcsolhatja.</string>
+    <string name="local_auto_sync_listen_description">Be: a párosított eszközök szinkronizálhatnak ezzel, amikor az OpenStream TV itt nyitva van. Ki: csak bekapcsolt szinkronizálási módban.</string>
+    <string name="local_sync_browser_body">Ez a cím a másik eszközén futó OpenStream TV alkalmazásnak szól. Nyissa meg ott a Helyi szinkronizálást, és válassza ki ezt az eszközt a listából.</string>
+    <string name="local_sync_browser_title">OpenStream TV helyi szinkronizálás</string>
+    <string name="local_sync_error_unreachable">Ez az eszköz nem érhető el. Nyissa meg rajta az OpenStream TV → Továbbiak → Helyi szinkronizálás menüpontot, és kapcsolja be a Szinkronizálási módot. Mindkét eszköznek ugyanazon a Wi-Fi-n kell lennie.</string>
+    <string name="player_trailer_blocked_title">Ez az előzetes nem játszható le az OpenStream TV-ben</string>
+    <string name="recording_failed_drm">Ez a csatorna DRM-védett, ezért megnézhető, de nem rögzíthető. A védelmet a szolgáltatója alkalmazza, nem az OpenStream TV.</string>
+    <string name="recovery_title">Az OpenStream TV nem tudta megnyitni az adatbázisát</string>
+    <string name="settings_app_icon_sheet_mobile">Így jelenik meg az OpenStream TV a kezdőképernyődön. Az alkalmazás egyszer újraindul.</string>
+    <string name="settings_app_icon_summary">Az OpenStream TV ikonjának és logójának színe</string>
+    <string name="settings_app_startup_description">Mit nyit meg az OpenStream TV induláskor</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description">Ezen az eszközön Android <xliff:g id="android_version">%1$s</xliff:g> fut. Android 12 alatt a TV nem tudja megmondani az OpenStream TV-nek, mely frissítési frekvenciákra tud zökkenőmentesen váltani, ezért a frekvenciaváltás egy-két másodpercre elsötétítheti a képet — néha egy műsor alatt többször is.\n\nAzt javasoljuk, hagyd itt kikapcsolva az automatikus képkockasebességet. Ha a TV-d tisztán vált, kapcsold be, és próbáld ki: bármikor visszaállíthatod.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_auto_frame_rate_warning_description_mobile">Ezen az eszközön Android <xliff:g id="android_version">%1$s</xliff:g> fut. Android 12 alatt az eszköz nem tudja megmondani az OpenStream TV-nek, mely frissítési frekvenciákra tud zökkenőmentesen váltani, ezért a frekvenciaváltás egy-két másodpercre elsötétítheti a képet — néha egy műsor alatt többször is.\n\nAzt javasoljuk, hagyd itt kikapcsolva az automatikus képkockasebességet. Ha a kijelződ tisztán vált, kapcsold be, és próbáld ki: bármikor visszaállíthatod.</string>
+    <string name="settings_auto_start_boot_description">Az OpenStream TV megnyitása a tévé bekapcsolásakor</string>
+    <string name="settings_auto_start_wake_description">Az OpenStream TV megnyitása, amikor a tévé felébred alvó módból</string>
+    <string name="settings_catchup_player_internal">OpenStream TV lejátszó</string>
+    <string name="settings_dns_toggle_description">Az OpenStream TV összes domainfeloldása egyéni DNS-kiszolgálón keresztül történjen.</string>
+    <string name="settings_ffmpeg_audio_description">Be: az ExoPlayer olyan hangot is dekódolhat, amelyhez az eszköznek nincs dekódere, például DTS, TrueHD vagy MP2. Az eszköz saját dekóderei továbbra is elsőbbséget élveznek. Ki: az ExoPlayer csak az eszköz dekódereit használja. Az mpv mindig FFmpeggel dekódol. A módosítás újraindítja az OpenStream TV-t.</string>
+    <string name="settings_ffmpeg_audio_restart_message">A hangdekóder az OpenStream TV újraindítása után vált.</string>
+    <string name="settings_help_app_icon">Az OpenStream TV ikonja a tévé kezdőképernyőjén. Az indítónak eltarthat egy pillanatig, mire megjeleníti a változást.</string>
+    <string name="settings_help_auto_start_boot">Magától megnyitja az OpenStream TV-t, amint a tévé elindult, az Alkalmazás indulása beállításban választott képernyőn. Az Android csak akkor engedi, hogy egy alkalmazás magától megnyíljon, ha megjelenhet más alkalmazások felett, ezért bekapcsoláskor megnyílik ennek az engedélynek a képernyője. Egyes tévék nem kínálják, és ott az automatikus indítás nem működhet.</string>
+    <string name="settings_help_auto_start_wake">Megnyitja az OpenStream TV-t minden alkalommal, amikor a tévé felébred alvó módból, akkor is, ha egy másik alkalmazás miatt ébresztetted fel. Ha az Alkalmazás indulása egy csatornát nyit meg, minden ébredés elindítja azt az adást. Amíg ez be van kapcsolva, az OpenStream TV egy kis háttérszolgáltatást futtat néma értesítéssel. Ahogy a bekapcsoláskori indításnak, ennek is engedély kell a más alkalmazások feletti megjelenítéshez.</string>
+    <string name="settings_help_bg_background">A Stage az OpenStream TV saját lágy színeit mutatja. A Kép a saját képedet mutatja minden képernyő mögött. Az Egyszerű sima sötét kitöltés.</string>
+    <string name="settings_help_brand_accent">Az OpenStream TV logó a menüben, a Névjegyben és a beállításban a kiemelőszínedben mutatja a lejátszás-háromszöget. A kezdőképernyő ikonja megtartja a saját színeit.</string>
+    <string name="settings_help_check_updates">Most megkeresi a GitHubon az OpenStream TV újabb verzióját, és felajánlja a telepítését. A lejátszási listák, kedvencek és beállítások változatlanok maradnak.</string>
+    <string name="settings_help_fonts">Az OpenStream TV-ben mindenhol használt betűtípus és a szöveg mérete. Az ablakok is ugyanezt a betűtípust használják.</string>
+    <string name="settings_help_pip">Nyomd meg a Kezdőlap gombot, vagy nyiss meg egy másik alkalmazást, miközben egy videó teljes képernyőn vagy a mini lejátszóban fut, és egy kis ablakban folytatódik a tévé többi része fölött. Nyisd meg újra az OpenStream TV-t, hogy visszakerüljön teljes képernyőre; zárd be az ablakot a lejátszás leállításához. A Többnézet az OpenStream TV-ben marad.</string>
+    <string name="settings_help_startup">Amit az OpenStream TV induláskor mutat: a kezdőlap, a legutóbb nézett csatorna, a kedvencek vagy egy választott csatorna.</string>
+    <string name="settings_help_theme">Az OpenStream TV sötét témára készült. A Rendszer a tévé saját beállítását követi, ha van ilyen; a Világos világos szobába való.</string>
+    <string name="settings_help_update_startup">Az OpenStream TV minden indításakor új verziót keres, és szól, ha van. Kérdezés nélkül semmi sem települ.</string>
+    <string name="settings_language_contribution_description">Olvasd be a QR-kódot vagy nyisd meg a hivatkozást, hogy bármelyik elérhető nyelvet válaszd, és mind a hat OpenStream TV-fordítási komponenshez hozzájárulj.</string>
+    <string name="settings_language_contribution_qr_description">QR-kód az OpenStream TV-fordítási projekt áttekintéséhez</string>
+    <string name="settings_language_help_translate">Segíts lefordítani az OpenStream TV-t a nyelvedre</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help"><xliff:g id="language">%1$s</xliff:g> használata az OpenStream TV-ben, a tévé nyelvétől függetlenül.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">Az OpenStream TV a tévé nyelvét használja (most: <xliff:g id="language">%1$s</xliff:g>). Válassz lent egy nyelvet, ha csak az OpenStream TV-ben szeretnéd használni.</string>
+    <string name="settings_live_tune_timeout_description">Ha egy élő csatorna eddig sem mutatott képet, az OpenStream TV abbahagyja a próbálkozást és szól, ahelyett hogy fekete képernyőt hagyna, miközben végigmegy az összes lejátszóján. A Soha tovább próbálkozik, ami jóval egy percnél is tovább tarthat egy olyan csatornánál, amit a szolgáltatód eltávolított. A szolgáltatód által kért várakozások nem számítanak bele.</string>
+    <string name="settings_metadata_clear_advanced_message">A TMDB API-kulcsod és a saját üzemeltetésű kiszolgálód címe törlődik erről az eszközről, és az OpenStream TV visszatér a beépített közös szolgáltatáshoz és annak napi keretéhez.</string>
+    <string name="settings_metadata_fair_share">A beépített szolgáltatáson mindenki osztozik, aki OpenStream TV-t használ. Ha bármelyik perces, órás vagy napi keret elfogy, a TMDB-részletek szünetelnek, amíg az adott időszak vissza nem áll; a lejátszási lista adatai továbbra is működnek. A saját kulcsod vagy Workered megszünteti ezt a korlátot.</string>
+    <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · nincs teendő</string>
+    <string name="settings_open_subtitles_access_priority">Hagyd mindkettőt üresen az OpenStream TV közös Workeréhez. Az egyéni Worker URL elsőbbséget élvez a közvetlen API-kulccsal szemben. A fiókmenetek profilonként külön maradnak.</string>
+    <string name="settings_proxy_description">Az OpenStream TV teljes forgalmát és lejátszását HTTP-proxyn keresztül küldi.</string>
+    <string name="settings_recording_timers_inexact">Ez az eszköz nem engedi az OpenStream TV-nek a pontos ébresztők beállítását, ezért egy felvétel néhány perccel később indulhat. A felvételek emiatt korábban kezdődnek.</string>
+    <string name="settings_restore_remote_description">Bármelyik böngészős eszközön ugyanazon a Wi-Fin – telefonon, számítógépen vagy egy másik tévén – olvasd be a QR-kódot (vagy nyisd meg az URL-t), add meg ezt a PIN-t, válaszd ki az OpenStream TV mentésfájlodat, és küldd el. Azt, hogy mit állíts vissza, itt választod ki.</string>
+    <string name="settings_sources_probe_unknown">Az OpenStream TV nem tudta megállapítani, hány csatornát enged ez a szolgáltató.</string>
+    <string name="settings_sources_probe_warning">Sok szolgáltató soha nem árulja el, hány csatornát nézhet egyszerre, ezért az OpenStream TV úgy deríti ki, hogy megnyit néhányat, és megnézi, melyik marad életben. Minden, ami most szól, le fog állni, és ez akár két percig is eltarthat.</string>
+    <string name="settings_surround_forced_description">Térhangzás — Dolby/DTS küldése valódi 5.1/7.1 erősítőnek. Ha elnémul vagy akadozik, az OpenStream TV akkor is sztereóra vált, és szól róla.</string>
+    <string name="setup_byo_source_description">Az OpenStream TV egy lejátszó — hozd a saját Xtream-, M3U- vagy Stalker-forrásodat.</string>
+    <string name="setup_disclaimer">Az OpenStream TV kizárólag médialejátszó. Nem tartalmaz csatornákat, lejátszási listákat vagy tartalmat. A saját, legálisan elérhető Xtream-, M3U- vagy Stalker-forrásaid hozzáadása a te felelősséged.</string>
+    <string name="setup_line_app_icon">Így jelenik meg az OpenStream TV a tévé kezdőképernyőjén</string>
+    <string name="setup_line_app_icon_mobile">Így jelenik meg az OpenStream TV a kezdőképernyődön</string>
+    <string name="setup_set_up_owntv">Az OpenStream TV beállítása</string>
+    <string name="setup_sync_device_description">Másolj át mindent a másik OpenStream TV-eszközödről Wi-Fin keresztül</string>
+    <string name="setup_welcome_title">Üdvözöl az OpenStream TV</string>
+    <string name="sports_alerts_footnote">Bezárt OpenStream TV mellett az értesítések általában egy percen belül megérkeznek. Ha a telefon sokáig mozdulatlanul, kikapcsolt képernyővel fekszik, az Android akár kb. 15 percig is visszatarthatja őket. Az élő eredménykártyát nem tartja vissza.</string>
+    <string name="sports_alerts_when_closed">Értesítések bezárt OpenStream TV mellett</string>
+    <string name="sports_no_playlist_body">Az eredmények, tabellák és értesítések enélkül is működnek. Lejátszási listával az OpenStream TV minden csatornát megtalál, amely ezt a meccset adja.</string>
+    <string name="sports_sport_buttons_description">Saját sportágaim: csak amit kiválasztottál. Minden sportág: minden bajnokság, amit az OpenStream TV ismer – ez lassabban töltődik be.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">Az OpenStream TV v<xliff:g id="available">%1$s</xliff:g> készen áll (jelenleg a v<xliff:g id="current">%2$s</xliff:g> fut).</string>
+</resources>

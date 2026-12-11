@@ -1,6 +1,7 @@
 package tv.own.owntv.player
 
 import tv.own.owntv.ui.theme.hudAccent
+import tv.own.owntv.ui.theme.hudOnAccent
 import tv.own.owntv.ui.theme.hudShade
 import tv.own.owntv.ui.theme.hudInk
 import androidx.compose.animation.core.Animatable
@@ -24,31 +25,44 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tv.own.owntv.ui.theme.mpx
+import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.epg.displayLogoUrl
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.R
 import tv.own.owntv.core.player.PlayerControl
 import tv.own.owntv.core.player.ControlCluster
@@ -68,13 +82,12 @@ import tv.own.owntv.ui.theme.animationsOn
 internal fun TopBar(
     player: PlaybackEngine, isLive: Boolean, chips: List<String>, duration: Long,
     onBack: () -> Unit, modifier: Modifier = Modifier,
-    // Live only: the Now/Next guide, rendered at the far end of the same strip.
-    trailing: (@Composable () -> Unit)? = null,
-    // The clock. Rendered between two equal-weight halves so it lands on the true centre of the screen
-    // whatever the channel name and guide card happen to be doing on either side of it.
-    centre: (@Composable () -> Unit)? = null,
     // Live: one more line under the channel name (a Sports match's score).
     below: (@Composable () -> Unit)? = null,
+    // Non-null while an archive is on screen: the clock card then carries both clocks.
+    watchingMs: Long? = null,
+    // Hidden behind an error overlay along with the rest of the chrome.
+    showClock: Boolean = true,
 ) {
     // Reactive meta so the title row updates instantly on a channel zap (the plain vars aren't observed).
     val meta by player.currentMeta.collectAsStateWithLifecycle()
@@ -82,15 +95,15 @@ internal fun TopBar(
         ?: meta.episodeNumber?.let { stringResource(R.string.player_episode_number, it) }
         ?: ""
     val localizedSubtitle = meta.localizedSubtitle()
+    val channelHeader = isLive || watchingMs != null
     // Films and series: the title art in place of the name, once it has arrived and loaded.
-    val titleArt = meta.titleLogoUrl.takeUnless { isLive }
+    val titleArt = meta.titleLogoUrl.takeUnless { channelHeader }
     var titleArtFailed by remember(titleArt) { mutableStateOf(false) }
     val showTitleArt = titleArt != null && !titleArtFailed
     // An episode carries its show's name as the subtitle; a film's name is the title.
     val episode = meta.seasonNumber != null || meta.episodeNumber != null
     val res by player.videoRes.collectAsStateWithLifecycle()
-    val ultraHdBadge = !isLive && isUltraHd(res)
-    val vodSubtitle = if (isLive) {
+    val vodSubtitle = if (channelHeader) {
         meta.subtitle
     } else {
         buildList {
@@ -98,112 +111,241 @@ internal fun TopBar(
             meta.seasonNumber?.let { add(stringResource(R.string.player_season_number, it)) }
         }.joinToString(stringResource(R.string.content_metadata_separator)).ifBlank { null }
     }
-    Row(modifier = modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.Top) {
-      // Left half. Equal weight to the right half, so [centre] sits on the real midpoint of the screen
-      // rather than the midpoint of whatever space the title happened to leave over.
-      Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-        CircleButton(OwnTVIcon.BACK, size = 40, onClick = onBack)
-        Spacer(Modifier.width(14.dp))
-        // Live: the channel logo sits with the channel NAME (identity), not with the programme — so the
-        // whole "which channel am I on" group reads as one unit however wide the TV is.
-        if (isLive) {
-            ChannelLogo(meta.logoUrl, displayTitle, size = 46)
-            Spacer(Modifier.width(14.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            val chipRow: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (ultraHdBadge) res?.let { UltraHdBadge(it) }
-                    val durMin = (duration / 60000)
-                    val parts = buildList {
-                        meta.year?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        if (!isLive && durMin > 0) add(stringResource(R.string.player_duration_minutes, durMin))
-                        // aspect · resolution · fps · audio — 4K already stands in its badge
-                        addAll(if (ultraHdBadge) chips.filterNot { it == res } else chips)
-                    }
-                    parts.forEachIndexed { i, label ->
-                        if (i > 0) Box(Modifier.size(3.dp).clip(CircleShape).background(hudInk.copy(alpha = 0.3f)))
-                        Text(label, style = tv.own.owntv.ui.theme.stageText(22, 700), color = hudInk.copy(alpha = 0.5f))
-                    }
-                    // The LIVE badge has left the top bar: live status belongs beside the timeline that
-                    // describes it, so it is now the stateful badge at the right end of the dock's band A.
-                }
+    Row(
+        modifier.fillMaxWidth().padding(start = 57.mpx, end = 57.mpx, top = 44.mpx, bottom = 10.mpx),
+        verticalAlignment = Alignment.Top,
+    ) {
+        // Identity: back, channel logo, channel/programme name and the live state. The clock is the
+        // only thing on the right, exactly as the Final Player draws it.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            CircleButton(
+                OwnTVIcon.BACK,
+                size = 68.mpx,
+                contentDescription = stringResource(R.string.common_back),
+                onClick = onBack,
+            )
+            Spacer(Modifier.width(18.mpx))
+            if (channelHeader) {
+                ChannelLogo(meta.logoUrl, displayTitle, size = 82)
+                Spacer(Modifier.width(18.mpx))
             }
-            // Live stacks the technical chips ABOVE the channel name; VOD keeps title-then-chips.
-            if (isLive) {
-                chipRow()
-                Spacer(Modifier.height(2.dp))
-                // Channel number ahead of the name — this is where you look to learn the number of a
-                // channel you arrived at by zapping. meta.subtitle carries it ("#123") only while the
-                // "Channel numbers" setting is on, so an off setting leaves the name alone.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    meta.subtitle?.takeIf { it.isNotBlank() }?.let {
+            Column(Modifier.weight(1f)) {
+                val chipRow: @Composable () -> Unit = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.mpx)) {
+                        // Films and episodes carry the tier badge here; live TV carries it in the status
+                        // row under the channel name (design node R0fNp). Either way the badge IS the
+                        // resolution, so the raw "1080p" chip is dropped rather than printed twice.
+                        if (!channelHeader) PlayerQualityBadge(videoRes = res)
+                        val durMin = (duration / 60000)
+                        val parts = buildList {
+                            meta.year?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            if (!channelHeader && durMin > 0) add(stringResource(R.string.player_duration_minutes, durMin))
+                            // aspect · fps · audio (the resolution is the badge)
+                            addAll(chips.filterNot { it == res })
+                        }
+                        parts.forEachIndexed { i, label ->
+                            if (i > 0) Box(Modifier.size(3.mpx).clip(CircleShape).background(hudInk.copy(alpha = 0.3f)))
+                            Text(label, style = tv.own.owntv.ui.theme.stageText(18, 700), color = hudInk.copy(alpha = 0.55f))
+                        }
+                    }
+                }
+                if (channelHeader) {
+                    chipRow()
+                    Spacer(Modifier.height(4.mpx))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        meta.subtitle?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                it,
+                                modifier = Modifier.widthIn(max = 240.mpx),
+                                style = tv.own.owntv.ui.theme.stageText(32, 600),
+                                color = hudInk.copy(alpha = 0.45f),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.width(10.mpx))
+                        }
                         Text(
-                            it,
-                            style = tv.own.owntv.ui.theme.stageText(32, 600),
-                            color = hudInk.copy(alpha = 0.45f),
-                            fontWeight = FontWeight.SemiBold,
+                            displayTitle,
+                            style = tv.own.owntv.ui.theme.stageText(40, 700),
+                            color = hudInk,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(10.dp))
                     }
-                    Text(displayTitle, style = tv.own.owntv.ui.theme.stageText(32, 600), color = hudInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(7.mpx))
+                    // The design's Status Row: the live state, then the tier of the picture being
+                    // decoded right now (SD · HD · FHD · 4K), which follows the engine's own resolution
+                    // label — a quality pick or an adaptive switch moves it with no extra polling.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.mpx),
+                    ) {
+                        LiveBadge(archive = watchingMs != null)
+                        PlayerQualityBadge(videoRes = res)
+                    }
+                    below?.invoke()
+                } else {
+                    val art = titleArt
+                    if (showTitleArt && art != null) {
+                        tv.own.owntv.ui.stage.StageTitleArt(
+                            url = art,
+                            contentDescription = if (episode) meta.subtitle else displayTitle,
+                            onFailed = { titleArtFailed = true },
+                            modifier = Modifier.padding(bottom = 4.mpx).widthIn(max = 420.mpx).fillMaxWidth().height(72.dp),
+                        )
+                    }
+                    vodSubtitle?.let {
+                        Text(it, style = tv.own.owntv.ui.theme.stageText(22, 700), color = hudInk.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    // A film's art is its name; an episode keeps its own name under the show's art.
+                    if (!showTitleArt || episode) {
+                        Text(displayTitle, style = tv.own.owntv.ui.theme.stageText(40, 700), color = hudInk, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(4.mpx))
+                    chipRow()
                 }
-                below?.invoke()
-            } else {
-                if (showTitleArt && titleArt != null) {
-                    tv.own.owntv.ui.stage.StageTitleArt(
-                        url = titleArt,
-                        contentDescription = if (episode) meta.subtitle else displayTitle,
-                        onFailed = { titleArtFailed = true },
-                        modifier = Modifier.padding(bottom = 4.dp).widthIn(max = 420.dp).fillMaxWidth().height(72.dp),
-                    )
-                }
-                vodSubtitle?.let {
-                    Text(it, style = tv.own.owntv.ui.theme.stageText(22, 700), color = hudInk.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                // A film's art is its name; an episode keeps its own name under the show's art.
-                if (!showTitleArt || episode) {
-                    Text(displayTitle, style = tv.own.owntv.ui.theme.stageText(32, 600), color = hudInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(2.dp))
-                chipRow()
             }
         }
-      } // end left half
-      if (centre != null) {
-          Spacer(Modifier.width(20.dp))
-          centre()
-          Spacer(Modifier.width(20.dp))
-      }
-      // Right half, pushed to the far edge. Same weight as the left, hence the true centring above.
-      Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
-          if (trailing != null) trailing()
-      }
+        if (showClock) {
+            Spacer(Modifier.width(24.mpx))
+            PlayerClock(watchingMs = watchingMs)
+        }
     }
 }
 
-/** The 4K badge of a film or episode: the engine's own resolution label, on gold. */
+internal const val PLAYER_HUD_BADGE_HEIGHT = 30
+internal val PLAYER_HUD_ARCHIVE_INK = Color(0xFF382000)
+
+internal fun playerHudBadgeForeground(archive: Boolean): Color =
+    if (archive) PLAYER_HUD_ARCHIVE_INK else Color.White
+
+/** The red LIVE badge, or amber ARCHIVE while a replayed picture is on screen. */
 @Composable
-private fun UltraHdBadge(label: String) {
-    Text(
-        label,
-        style = tv.own.owntv.ui.theme.stageText(18, 800),
-        color = Color(0xFF1A1300),
-        modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFE2B23C)).padding(horizontal = 8.dp, vertical = 1.dp),
-    )
+private fun LiveBadge(archive: Boolean) {
+    val tint = if (archive) Color(0xFFE8A33D) else Color(0xFFD8392F)
+    val foreground = playerHudBadgeForeground(archive)
+    Row(
+        Modifier.height(PLAYER_HUD_BADGE_HEIGHT.mpx).clip(CircleShape).background(tint).padding(horizontal = 12.mpx),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.mpx),
+    ) {
+        Box(Modifier.size(9.mpx).clip(CircleShape).background(Color.White))
+        Text(
+            stringResource(if (archive) R.string.content_channel_archive else R.string.player_live),
+            style = tv.own.owntv.ui.theme.stageText(14, 700).copy(letterSpacing = 1.2.sp),
+            color = foreground,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
+
+@Composable
+internal fun RecentLiveChannelStrip(
+    channels: List<ChannelEntity>,
+    onSelect: (ChannelEntity) -> Unit,
+    firstFocus: FocusRequester,
+    returnFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    if (channels.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    val cardFocus = remember(firstFocus) { List(RECENT_LIVE_CAPACITY) { if (it == 0) firstFocus else FocusRequester() } }
+    val visibleRows = remember(channels, expanded) { recentLiveRows(channels, expanded) }
+    Column(
+        modifier.fillMaxWidth()
+            .onFocusChanged { expanded = it.hasFocus }
+            .focusGroup(),
+    ) {
+        Text(
+            stringResource(R.string.content_category_recently_watched),
+            style = tv.own.owntv.ui.theme.stageText(15, 600).copy(letterSpacing = 2.4.sp),
+            color = hudInk,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(8.mpx))
+        // The resting HUD offers a deliberate peek, not an accidental crop. Down focuses the first
+        // card and expands the grid; it contracts again as soon as focus returns to the toolbar.
+        Column(
+            Modifier.fillMaxWidth()
+                .height(if (expanded) (if (visibleRows.size > 1) 156 else 74).mpx else 37.mpx)
+                .clipToBounds()
+                // Measure complete cards inside the peek; clip instead of squeezing the logos/text.
+                .wrapContentHeight(Alignment.Top, unbounded = true),
+            verticalArrangement = Arrangement.spacedBy(8.mpx),
+        ) {
+            visibleRows.forEachIndexed { rowIndex, row ->
+                Row(Modifier.fillMaxWidth().height(74.mpx).focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.mpx)) {
+                    row.forEachIndexed { columnIndex, channel ->
+                        val index = rowIndex * RECENT_LIVE_COLUMNS + columnIndex
+                        // Keep focus on this shortcut slot when a tune removes its old occupant.
+                        key(index) {
+                            tv.own.owntv.ui.stage.StageSurface(
+                                onClick = { onSelect(channel) },
+                                radius = 10.mpx,
+                                modifier = Modifier.weight(1f).height(74.mpx)
+                                    .playerGlass(10.mpx, PlayerGlassKind.RECENT)
+                                    .focusRequester(cardFocus[index])
+                                    .focusProperties {
+                                        up = if (rowIndex == 0) returnFocus else cardFocus[index - RECENT_LIVE_COLUMNS]
+                                        if (rowIndex == 0) {
+                                            lowerRecentSlot(columnIndex, visibleRows.getOrNull(1)?.size ?: 0)?.let { down = cardFocus[it] }
+                                        }
+                                        if (columnIndex > 0) start = cardFocus[index - 1]
+                                        if (columnIndex < row.lastIndex) end = cardFocus[index + 1]
+                                    },
+                                focusStyle = tv.own.owntv.ui.stage.StageFocus.FX,
+                                accent = hudFocus(ring = hudAccent),
+                            ) { focused ->
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.mpx),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.mpx),
+                                ) {
+                                    ChannelLogoTile(
+                                        logoUrl = channel.displayLogoUrl,
+                                        modifier = Modifier.size(48.mpx).clip(RoundedCornerShape(8.mpx))
+                                            .then(if (!expanded && !focused) Modifier.drawWithContent {
+                                                drawContent()
+                                                drawRect(Color.Black.copy(alpha = 0.36f))
+                                            } else Modifier),
+                                        fill = Color.White,
+                                    ) {
+                                        Text(channel.name.take(2).uppercase(), style = tv.own.owntv.ui.theme.stageText(16, 700), color = Color(0xFF17181A), fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(channel.name, style = tv.own.owntv.ui.theme.stageText(19, 600), color = hudInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    repeat(RECENT_LIVE_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
 
 /** The channel logo tile, falling back to the first letters of the channel name. */
 @Composable
-private fun ChannelLogo(logoUrl: String?, title: String?, size: Int, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF004F46)),
-        contentAlignment = Alignment.Center,
+private fun ChannelLogo(logoUrl: String?, title: String?, size: Number, modifier: Modifier = Modifier) {
+    ChannelLogoTile(
+        logoUrl = logoUrl,
+        modifier = modifier.size(size.mpx).clip(RoundedCornerShape(16.mpx)),
+        fill = Color.White,
     ) {
-        if (!logoUrl.isNullOrBlank()) AsyncImage(model = logoUrl, contentDescription = null, modifier = Modifier.fillMaxSize())
-        else Text((title ?: "?").take(3).uppercase(), style = tv.own.owntv.ui.theme.stageText(22, 700), color = Color(0xFF6FF8E4), fontWeight = FontWeight.Bold)
+        Text(
+            (title ?: "?").take(3).uppercase(),
+            style = tv.own.owntv.ui.theme.stageText(22, 700),
+            color = Color(0xFF17181A),
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
@@ -211,27 +353,27 @@ private fun ChannelLogo(logoUrl: String?, title: String?, size: Int, modifier: M
 @Composable
 internal fun ChannelOsdCard(
     title: String?,
-    subtitle: String?,
     logoUrl: String?,
     modifier: Modifier = Modifier,
     /** Now/next under the name on a zap; null (or a channel with no guide) keeps it name-only. */
     guide: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier.widthIn(max = if (guide != null) 420.dp else 340.dp).clip(RoundedCornerShape(14.dp)).background(hudShade(0.55f)).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
+        modifier = modifier.width(300.mpx).playerGlass(14.mpx, PlayerGlassKind.CONTROL).padding(12.mpx),
+        verticalArrangement = Arrangement.spacedBy(8.mpx),
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF004F46)), contentAlignment = Alignment.Center) {
-            if (!logoUrl.isNullOrBlank()) AsyncImage(model = logoUrl, contentDescription = null, modifier = Modifier.fillMaxSize())
-            else Text((title ?: "?").take(3).uppercase(), style = tv.own.owntv.ui.theme.stageText(22, 700), color = Color(0xFF6FF8E4), fontWeight = FontWeight.Bold)
-        }
-        Column {
-            Text(title ?: "", style = tv.own.owntv.ui.theme.stageText(25, 500), color = hudInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = tv.own.owntv.ui.theme.stageText(20, 500), color = hudInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.mpx)) {
+            ChannelLogoTile(
+                logoUrl = logoUrl,
+                modifier = Modifier.size(28.mpx).clip(RoundedCornerShape(7.mpx)),
+                fill = Color(0xFF004F46),
+            ) {
+                Text((title ?: "?").take(2).uppercase(), style = tv.own.owntv.ui.theme.stageText(12, 700), color = Color(0xFF6FF8E4), fontWeight = FontWeight.Bold)
             }
-            guide?.invoke()
+            Text(title ?: "", style = tv.own.owntv.ui.theme.stageText(15, 600), color = hudInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            LiveBadge(archive = false)
         }
+        guide?.invoke()
     }
 }
 
@@ -242,7 +384,7 @@ internal fun ChannelCard(player: PlaybackEngine, modifier: Modifier = Modifier, 
     val displayTitle = meta.title?.takeIf { it.isNotBlank() }
         ?: meta.episodeNumber?.let { stringResource(R.string.player_episode_number, it) }
         ?: ""
-    ChannelOsdCard(title = displayTitle, subtitle = meta.localizedSubtitle(), logoUrl = meta.logoUrl, modifier = modifier, guide = guide)
+    ChannelOsdCard(title = displayTitle, logoUrl = meta.logoUrl, modifier = modifier, guide = guide)
 }
 
 /** Direct-tune entry OSD: the number as it's typed, on the same surface (position, radius, scrim) the
@@ -271,7 +413,7 @@ internal fun ChannelNumberCard(digits: String, modifier: Modifier = Modifier, er
     }
     val track = hudInk.copy(alpha = 0.08f)
     Column(
-        modifier.widthIn(min = 148.dp, max = 340.dp).clip(RoundedCornerShape(14.dp)).background(hudShade(0.55f))
+        modifier.widthIn(min = 148.dp, max = 340.dp).playerGlass(14.mpx, PlayerGlassKind.CONTROL)
             // Painted, not laid out: a real bar would fillMaxWidth and stretch the card to its max width.
             .drawWithContent {
                 drawContent()
@@ -310,17 +452,46 @@ internal fun ChannelNumberCard(digits: String, modifier: Modifier = Modifier, er
 
 // ---------------- Center transport ----------------
 
+/** Keep the transport centered unless the measured Now Playing dock would cover it. */
+@Composable
+internal fun PlayerHudControlLayout(transport: @Composable () -> Unit, dock: @Composable () -> Unit) {
+    val clearance = 16.mpx
+    Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            Box { transport() }
+            Box { dock() }
+        },
+    ) { (transportSlot, dockSlot), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val controls = transportSlot.measure(loose)
+        val gap = clearance.roundToPx().coerceAtMost(height - controls.height)
+        val panel = dockSlot.measure(loose.copy(maxHeight = height - controls.height - gap))
+        val panelTop = height - panel.height
+        layout(width, height) {
+            controls.placeRelative((width - controls.width) / 2, playerHudTransportTop(height, controls.height, panelTop, gap))
+            panel.placeRelative(0, panelTop)
+        }
+    }
+}
+
+internal fun playerHudTransportTop(height: Int, transportHeight: Int, panelTop: Int, gap: Int): Int =
+    minOf((height - transportHeight) / 2, panelTop - gap - transportHeight).coerceAtLeast(0)
+
 @Composable
 internal fun CenterControls(
     player: PlaybackEngine, nav: NavState, isPlaying: Boolean, isLive: Boolean,
     onRewindLive: (() -> Unit)?, onForwardLive: (() -> Unit)?, timeshiftOffset: () -> Int?,
-    playFocus: FocusRequester, modifier: Modifier = Modifier,
+    playFocus: FocusRequester, volumeFocus: FocusRequester, modifier: Modifier = Modifier,
 ) {
     val seekStep by player.seekStepMs.collectAsStateWithLifecycle() // Settings -> Seek step
     val rewindMode = onRewindLive != null // this is a catch-up-capable Live channel
     // Read here, not in the HUD root: it ticks every second while rewound.
     val timeshiftOffsetSec = timeshiftOffset()
     val timeshifting = timeshiftOffsetSec != null
+    val pauseLabel = stringResource(if (isPlaying) R.string.home_trending_pause else R.string.content_play)
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (timeshifting) {
             // Counts down as the archive catches up to the live edge; grows if you pause.
@@ -329,22 +500,55 @@ internal fun CenterControls(
                 style = tv.own.owntv.ui.theme.stageText(25, 600),
                 color = hudAccent,
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.mpx))
         }
-        TransportCapsule {
-            if (nav.hasPrev) CircleButton(OwnTVIcon.SKIP_PREVIOUS, size = 44) { player.previous() }
-            when {
-                rewindMode -> CircleButton(OwnTVIcon.REWIND, size = 44) { onRewindLive() } // step back into the archive
-                !isLive -> CircleButton(OwnTVIcon.REWIND, size = 44) { player.seekBy(-seekStep) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.mpx),
+        ) {
+            if (nav.hasPrev) {
+                CircleButton(OwnTVIcon.SKIP_PREVIOUS, size = 64.mpx, contentDescription = stringResource(R.string.player_previous_channel)) { player.previous() }
             }
-            CircleButton(if (isPlaying) OwnTVIcon.PAUSE else OwnTVIcon.PLAY, size = 64, primary = true, modifier = Modifier.focusRequester(playFocus)) { player.togglePlayPause() }
             when {
-                rewindMode && timeshifting -> CircleButton(OwnTVIcon.FORWARD, size = 44) { onForwardLive?.invoke() } // toward live
-                !isLive && !rewindMode -> CircleButton(OwnTVIcon.FORWARD, size = 44) { player.seekBy(seekStep) }
+                rewindMode -> CircleButton(OwnTVIcon.REWIND, size = 64.mpx, contentDescription = stringResource(R.string.settings_remote_button_rewind)) { onRewindLive() } // step back into the archive
+                !isLive -> CircleButton(OwnTVIcon.REWIND, size = 64.mpx, contentDescription = stringResource(R.string.settings_remote_button_rewind)) { player.seekBy(-seekStep) }
+            }
+            // The Final Player's pause/play core inside its Liquid Glass halo. The halo is decorative;
+            // the accent core is the focusable primary control, so D-pad focus still lands where it did.
+            Box(
+                Modifier.size(176.mpx).playerGlass(88.mpx, PlayerGlassKind.CONTROL),
+                contentAlignment = Alignment.Center,
+            ) {
+                tv.own.owntv.ui.stage.StageSurface(
+                    onClick = { player.togglePlayPause() },
+                    radius = 56.mpx,
+                    modifier = Modifier
+                        .size(112.mpx)
+                        .focusRequester(playFocus)
+                        .focusProperties { down = volumeFocus }
+                        .semantics { contentDescription = pauseLabel },
+                    focusStyle = tv.own.owntv.ui.stage.StageFocus.FILLED,
+                    idle = Modifier.background(hudAccent, CircleShape),
+                    accent = hudFocus(ring = hudInk),
+                    contentAlignment = Alignment.Center,
+                ) { focused ->
+                    OwnTVIcon(
+                        if (isPlaying) OwnTVIcon.PAUSE else OwnTVIcon.PLAY,
+                        tint = hudOnAccent,
+                        filled = true,
+                        modifier = Modifier.size(48.mpx),
+                    )
+                }
+            }
+            when {
+                rewindMode && timeshifting -> CircleButton(OwnTVIcon.FORWARD, size = 64.mpx, contentDescription = stringResource(R.string.player_skip_forward)) { onForwardLive?.invoke() } // toward live
+                !isLive && !rewindMode -> CircleButton(OwnTVIcon.FORWARD, size = 64.mpx, contentDescription = stringResource(R.string.player_skip_forward)) { player.seekBy(seekStep) }
             }
             // "Go to live" is no longer a transport button: it is the Go Live pill at the head of the
             // dock's left cluster, beside the timeline it acts on.
-            if (nav.hasNext) CircleButton(OwnTVIcon.SKIP_NEXT, size = 44) { player.next() }
+            if (nav.hasNext) {
+                CircleButton(OwnTVIcon.SKIP_NEXT, size = 64.mpx, contentDescription = stringResource(R.string.player_next_channel_in_list)) { player.next() }
+            }
         }
     }
 }
@@ -373,15 +577,47 @@ internal fun BottomBar(
     onMultiview: (() -> Unit)? = null, onRecordThis: (() -> Unit)? = null, recordingThis: Boolean = false,
     /** Given to whichever timeline is drawn, so Left/Right with the controls hidden can land on it. */
     seekFocus: FocusRequester? = null,
+    playFocus: FocusRequester,
+    volumeFocus: FocusRequester,
+    recentsFocus: FocusRequester,
+    /** Live only: the Final Player's programme header from the guide, already laid out by the shell. */
+    guideHeader: (@Composable () -> Unit)? = null,
+    /** Live only: profile/source-eligible recently played channels, drawn as the panel's card grid. */
+    recentChannels: List<ChannelEntity> = emptyList(),
+    onSelectRecentChannel: ((ChannelEntity) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     // Changes only while rewound into the archive. The film position is read lower still, by
     // [VodTimeline], so the tool buttons do not redraw every second.
     val timeshiftOffsetSec = timeshiftOffset()
+    val hasRecents = recentChannels.isNotEmpty() && onSelectRecentChannel != null
     // Only whether one runs: the countdown itself ticks every second, and this bar must not.
     val sleepLeft = org.koin.compose.koinInject<SleepTimer>().remainingMs.collectAsStateWithLifecycle()
     val sleepRunning by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { sleepLeft.value != null } }
-    Dock(modifier = modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 20.dp)) {
+    // The Final Player's Now Playing panel: Liquid Glass rising from the bottom edge, with the
+    // programme header, the instrument, the tools and the recent channels in one surface. The panel
+    // glass reacts to Settings › Glass/Blur in composition; nothing here restarts playback.
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .playerGlass(18.mpx, PlayerGlassKind.PANEL, topOnly = true)
+            .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = 24.mpx),
+    ) {
+        if (guideHeader != null) {
+            // Only the programme header gets a small contrast wash. The panel material,
+            // transport and video stay unchanged, even with Blur Strength set to zero.
+            val wash = hudShade(NOW_PLAYING_HEADER_WASH_ALPHA)
+            Box(Modifier.fillMaxWidth().drawBehind {
+                val inset = 6.mpx.toPx()
+                drawRoundRect(
+                    color = wash,
+                    topLeft = Offset(-inset, -inset),
+                    size = Size(size.width + 2 * inset, size.height + 2 * inset),
+                    cornerRadius = CornerRadius(inset),
+                )
+            }) { guideHeader() }
+            Spacer(Modifier.height(16.mpx))
+        }
         // Band A — the instrument. The times are the bar's own end caps now; the separate time row is
         // gone, and on live the right cap is the state badge instead of a clock.
         when {
@@ -399,8 +635,10 @@ internal fun BottomBar(
                             gaps = liveGaps,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    LiveStateBadge(timeshiftOffsetSec)
+                    if (timeshiftOffsetSec != null && timeshiftOffsetSec > 1) {
+                        Spacer(Modifier.width(12.dp))
+                        BehindLiveBadge(timeshiftOffsetSec)
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -408,13 +646,9 @@ internal fun BottomBar(
                 VodTimeline(player, position, duration, seekFocus)
                 Spacer(Modifier.height(10.dp))
             }
-            // A live channel with no archive has no timeline to scrub, but it still has a state to
-            // report — and the badge no longer lives in the top bar.
-            isLive -> {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LiveStateBadge(timeshiftOffsetSec) }
-                Spacer(Modifier.height(10.dp))
-            }
         }
+        Box(Modifier.fillMaxWidth().height(1.mpx).background(hudInk.copy(alpha = 0.14f)))
+        Spacer(Modifier.height(12.mpx))
         // Band B — the tools. Each cluster hugs its own screen edge and the gap between them is the
         // slack a focused button expands into, so growth is always toward the centre: the left cluster
         // pushes only the buttons to its right, the right cluster only those to its left. Walk either
@@ -439,7 +673,14 @@ internal fun BottomBar(
                             GoLivePill(enabled = (timeshiftOffsetSec ?: 0) > 1) { onGoToLive() }
                         }
                         PlayerControl.VOLUME ->
-                            CtrlButton(volumeIcon(volume), label = stringResource(R.string.player_tool_volume)) { onOpenDialog(HudDialog.VOLUME) }
+                            CtrlButton(
+                                volumeIcon(volume),
+                                label = stringResource(R.string.player_tool_volume),
+                                modifier = Modifier.focusRequester(volumeFocus).focusProperties {
+                                    up = playFocus
+                                    if (hasRecents) down = recentsFocus
+                                },
+                            ) { onOpenDialog(HudDialog.VOLUME) }
                         PlayerControl.SPEED ->
                             SpeedButton(label = speedLabel, active = speedLabel != stringResource(R.string.player_speed_normal_short), toolLabel = stringResource(R.string.player_tool_speed)) { onOpenDialog(HudDialog.SPEED) }
                         PlayerControl.SUBTITLES ->
@@ -579,6 +820,16 @@ internal fun BottomBar(
                     }
                 }
             }
+        }
+        if (hasRecents && onSelectRecentChannel != null) {
+            Spacer(Modifier.height(18.mpx))
+            RecentLiveChannelStrip(
+                channels = recentChannels,
+                onSelect = onSelectRecentChannel,
+                firstFocus = recentsFocus,
+                returnFocus = volumeFocus,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

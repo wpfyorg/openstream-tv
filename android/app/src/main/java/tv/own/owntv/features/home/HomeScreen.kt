@@ -56,6 +56,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -343,6 +347,41 @@ fun HomeScreen(
     }
 
     val hero = state.heroItems.getOrNull(state.activeHeroIndex)
+    val firstLiveCard = (state.heroItems.firstOrNull() as? HeroItem.LiveHero)?.channel
+        ?.takeIf { renderRows.firstOrNull() == HomeRow.HERO }
+    var focusedHomeChannelId by remember(firstLiveCard?.id) { mutableStateOf<Long?>(null) }
+    val liveSpotlight = firstLiveCard?.let { first ->
+        listOfNotNull((hero as? HeroItem.LiveHero)?.channel)
+            .plus(state.recentLive).plus(state.favoriteLive)
+            .firstOrNull { it.id == focusedHomeChannelId } ?: first
+    }
+    var homeClock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(liveSpotlight != null) {
+        if (liveSpotlight == null) return@LaunchedEffect
+        while (true) {
+            homeClock = System.currentTimeMillis()
+            kotlinx.coroutines.delay(60_000L - homeClock % 60_000L)
+        }
+    }
+    val spotlightEntries = liveSpotlight?.let { channel ->
+        state.recentGuide.programmes[channel.id].orEmpty().ifEmpty { state.favoriteGuide.programmes[channel.id].orEmpty() }
+    }.orEmpty()
+    // A guide correction can replace the title without changing the interval. Drop that cached
+    // lookup immediately; retain it across ordinary clock ticks while its interval is still valid.
+    var resolvedSpotlight by remember(liveSpotlight?.id, spotlightEntries) {
+        mutableStateOf<Pair<Long, HomeSpotlightProgramme>?>(null)
+    }
+    LaunchedEffect(liveSpotlight?.id, spotlightEntries, homeClock) {
+        val channel = liveSpotlight ?: return@LaunchedEffect
+        // Fast D-pad moves only update the still; pause before asking the local guide.
+        kotlinx.coroutines.delay(180)
+        resolvedSpotlight = channel.id to vm.spotlightProgramme(channel, homeClock)
+    }
+    val spotlightProgramme = liveSpotlight?.let { channel ->
+        resolvedSpotlight
+            ?.takeIf { it.first == channel.id && hasUsableSpotlightProgramme(it.second, homeClock) }
+            ?.second ?: homeSpotlightProgramme(spotlightEntries, homeClock)
+    }
     // Scroll only as far as the focused row needs to be fully on screen (focus on Favourite
     // channels leaves Keep watching and the folded title where they are). The TV default instead pins
     // the focused item a third of the way down, which slid the whole page up on every ▼. The hero
@@ -528,10 +567,16 @@ fun HomeScreen(
                             }
 
                             HomeRow.HERO -> if (state.heroItems.isNotEmpty()) {
+                                if (liveSpotlight != null && spotlightProgramme != null) {
+                                    HomeChannelSpotlight(liveSpotlight, spotlightProgramme, homeClock, contentStart)
+                                }
                                 KeepWatchingRow(
                                     title = row.displayTitle(),
                                     items = state.heroItems,
                                     big = fullBleed && !inRows,
+                                    spotlightStyle = liveSpotlight != null,
+                                    guide = state.recentGuide.programmes,
+                                    now = homeClock,
                                     start = contentStart,
                                     metadata = state.heroMetadata,
                                     previewIndex = previewIndex,
@@ -546,6 +591,7 @@ fun HomeScreen(
                                             }
                                             inRows = true
                                             focusedHeroIndex = index
+                                            focusedHomeChannelId = (state.heroItems.getOrNull(index) as? HeroItem.LiveHero)?.channel?.id
                                             vm.onHeroUserNavigate(index)
                                             vm.setHeroFocused(true)
                                             onChildFocused()
@@ -589,6 +635,8 @@ fun HomeScreen(
                                 guide = state.recentGuide,
                                 onChannelClick = onPlayChannel,
                                 onFocus = onNonHeroFocused,
+                                spotlightStyle = liveSpotlight != null,
+                                onChannelFocused = { focusedHomeChannelId = it.id },
                                 firstItemFocusRequester = firstItemFocusRequester,
                                 start = contentStart,
                                 track = track,
@@ -602,6 +650,8 @@ fun HomeScreen(
                                 guide = state.favoriteGuide,
                                 onChannelClick = onPlayChannel,
                                 onFocus = onNonHeroFocused,
+                                spotlightStyle = liveSpotlight != null,
+                                onChannelFocused = { focusedHomeChannelId = it.id },
                                 firstItemFocusRequester = firstItemFocusRequester,
                                 start = contentStart,
                                 track = track,
@@ -1086,7 +1136,7 @@ private fun TrendingHero(
             TrendingPager(
                 count = items.size,
                 activeIndex = activeIndex,
-                progress = progress,
+                progress = { progress },
                 onNavigate = ::navigate,
                 modifier = Modifier.tracked(track = track),
             )
@@ -1119,7 +1169,7 @@ private fun FoldedHeroLine(item: TrendingHomeItem, start: Dp, height: Dp = Compa
  * [trendingPagerTarget].
  */
 @Composable
-private fun TrendingPager(count: Int, activeIndex: Int, progress: Float, onNavigate: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun TrendingPager(count: Int, activeIndex: Int, progress: () -> Float, onNavigate: (Int) -> Unit, modifier: Modifier = Modifier) {
     val a = stageAccent
     StageSurface(
         onClick = {},
@@ -1139,22 +1189,23 @@ private fun TrendingPager(count: Int, activeIndex: Int, progress: Float, onNavig
     ) { focused ->
         Row(Modifier.padding(horizontal = 14.mpx, vertical = 12.mpx), horizontalArrangement = Arrangement.spacedBy(8.mpx)) {
             repeat(count) { i ->
-                val fill = when {
-                    i < activeIndex -> 1f
-                    i == activeIndex -> progress
-                    else -> 0f
-                }
-                Box(
+                val active = i == activeIndex
+                val ink = if (focused && active) a.focus else a.accent
+                Spacer(
                     Modifier
-                        .size(if (i == activeIndex) 70.mpx else 34.mpx, 5.mpx)
+                        .size(if (active) 70.mpx else 34.mpx, 5.mpx)
                         .clip(RoundedCornerShape(3.mpx))
-                        .background(StageColors.Ink.copy(alpha = if (focused) 0.28f else 0.18f)),
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth(fill).height(5.mpx)
-                            .background(if (focused && i == activeIndex) a.focus else a.accent),
-                    )
-                }
+                        .background(StageColors.Ink.copy(alpha = if (focused) 0.28f else 0.18f))
+                        .drawBehind {
+                            // Only this active segment reads the clock, in draw (not composition or layout).
+                            val fraction = when { active -> progress(); i < activeIndex -> 1f; else -> 0f }
+                            if (fraction > 0f) {
+                                val w = size.width * fraction.coerceAtMost(1f)
+                                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - w else 0f
+                                drawRect(ink, topLeft = Offset(x, 0f), size = Size(w, size.height))
+                            }
+                        },
+                )
             }
         }
     }
@@ -1169,6 +1220,9 @@ private fun KeepWatchingRow(
     title: String,
     items: List<HeroItem>,
     big: Boolean,
+    spotlightStyle: Boolean,
+    guide: Map<Long, List<tv.own.owntv.core.database.entity.EpgProgrammeEntity>>,
+    now: Long,
     start: Dp,
     metadata: Map<String, HomeHeroMetadata>,
     previewIndex: Int,
@@ -1199,7 +1253,7 @@ private fun KeepWatchingRow(
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy((if (big) 24 else 20).mpx),
-            contentPadding = PaddingValues(start = start, end = 64.mpx),
+            contentPadding = PaddingValues(start = start, end = 64.mpx, top = if (spotlightStyle) 8.mpx else 0.dp),
             modifier = Modifier.onFocusChanged { rowHasFocus = it.hasFocus }.focusRestorer().focusGroup(),
         ) {
             itemsIndexed(items, key = { _, item -> item.heroKey() }) { index, item ->
@@ -1209,19 +1263,23 @@ private fun KeepWatchingRow(
                     is HeroItem.SeriesHero -> homeStill(meta?.backdropUrl, item.series.backdropUrl, item.series.posterUrl, null)
                     is HeroItem.LiveHero -> homeStill(null, null, null, item.channel.logoUrl)
                 }
+                val featuredLive = (item as? HeroItem.LiveHero)?.takeIf { spotlightStyle }
+                val current = featuredLive?.let { live -> homeSpotlightProgramme(guide[live.channel.id].orEmpty(), now).current }
                 StageStill(
                     title = when (item) {
                         is HeroItem.MovieHero -> item.item.title
                         is HeroItem.SeriesHero -> item.series.name
                         is HeroItem.LiveHero -> item.channel.name
                     },
-                    line = keepWatchingLine(item),
+                    line = current?.title ?: keepWatchingLine(item),
                     onClick = { onPlay(item) },
-                    width = w.mpx,
-                    height = h.mpx,
+                    width = if (spotlightStyle) 250.mpx else w.mpx,
+                    height = if (spotlightStyle) 141.mpx else h.mpx,
+                    channelTile = featuredLive != null,
                     titleSize = if (big) 20 else 19,
                     lineSize = if (big) 16 else 15,
-                    progress = item.durationMs.takeIf { it > 0 }?.let { item.positionMs.toFloat() / it },
+                    progress = current?.let { ((now - it.startMs).toDouble() / (it.stopMs - it.startMs)).toFloat() }
+                        ?: item.durationMs.takeIf { it > 0 }?.let { item.positionMs.toFloat() / it },
                     modifier = Modifier
                         .then(if (index == 0) Modifier.focusRequester(firstFocusRequester) else Modifier)
                         .tracked(track = track)
@@ -1230,7 +1288,9 @@ private fun KeepWatchingRow(
                     // The video sits under the still, which lifts off once frames arrive. (A TextureView
                     // hidden at alpha 0 is never drawn, so it never gets the surface the engine needs.)
                     if (index == previewIndex) PreviewTexture(engine, Modifier.fillMaxSize())
-                    if (index != previewIndex || engineState != HeroPreviewEngine.State.PLAYING) StillArtwork(still)
+                    if (index != previewIndex || engineState != HeroPreviewEngine.State.PLAYING) {
+                        if (featuredLive != null) HomeChannelLogoStill(featuredLive.channel) else StillArtwork(still)
+                    }
                 }
             }
         }

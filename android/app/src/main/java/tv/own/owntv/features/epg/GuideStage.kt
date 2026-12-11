@@ -120,11 +120,12 @@ internal fun GuideVideo(
     previewEngine: tv.own.owntv.player.LivePreviewEngine,
     showVideo: Boolean,
     native: NativeTuneUi? = null,
+    nativeStarting: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val previewState by previewEngine.state.collectAsStateWithLifecycle()
     // One surface: a provider row's picture is the native tune's, never the playlist engine's.
-    val playing = native == null && showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
+    val playing = native == null && !nativeStarting && showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
         previewState != tv.own.owntv.player.LivePreviewEngine.State.IDLE
     val r = 28.mpx
     val videoShadow = tv.own.owntv.ui.theme.stageShadow(0.55f)
@@ -156,7 +157,7 @@ internal fun GuideVideo(
             if (error == null) NativeVideoSurface(native.sink, false, aspectRatio, Modifier.fillMaxSize())
             if (buffering) OwnTVSpinner(sizeDp = 24)
         }
-        if (native == null && showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING) OwnTVSpinner(sizeDp = 24)
+        if (nativeStarting || (native == null && showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING)) OwnTVSpinner(sizeDp = 24)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
         Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), r.toPx()) })
         if (channel != null) {
