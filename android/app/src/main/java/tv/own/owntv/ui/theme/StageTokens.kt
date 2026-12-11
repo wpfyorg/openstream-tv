@@ -101,7 +101,9 @@ data class StagePalette(
             navText = Color(0xFFC4CFCA),
             fxText = Color.White,
             fxLine = Color(0xFFD9E6E1),
-            scrim = Color(2, 5, 6).copy(alpha = 0.55f),
+            // Popups float their own panels. Dimming the screen behind them darkened the whole
+            // interface — and with it any channel still playing — so the wash is transparent.
+            scrim = Color.Transparent,
             wash = Color(5, 8, 10),
             shadowTint = Color.Black,
             shadowScale = 1f,
@@ -131,7 +133,7 @@ data class StagePalette(
             navText = Color(0xFF55635D),
             fxText = Color(0xFF0F1A16),
             fxLine = Color(0xFF2D3A35),
-            scrim = Color(20, 32, 28).copy(alpha = 0.30f),
+            scrim = Color.Transparent,
             wash = Color(244, 247, 245),
             // 0 24 60 rgb(20,40,32) 16% where dark has black 45%.
             shadowTint = Color(20, 40, 32),

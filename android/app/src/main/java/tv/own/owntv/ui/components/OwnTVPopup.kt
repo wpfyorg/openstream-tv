@@ -78,6 +78,9 @@ fun OwnTVPopup(
             dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
             dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            // A popup floats its own panel; it does not darken what is behind it. Without this the
+            // dialog window applies its default dim, which used to darken a playing channel too.
+            dialogWindow?.setDimAmount(0f)
             dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             onDispose {
                 if (previousMode != null) dialogWindow.setSoftInputMode(previousMode)
@@ -86,6 +89,7 @@ fun OwnTVPopup(
         SideEffect {
             // Compose/OEM code can update dialog attributes after initial attachment.
             dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            dialogWindow?.setDimAmount(0f)
             dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         }
 
