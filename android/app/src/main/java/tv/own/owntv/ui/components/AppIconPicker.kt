@@ -86,7 +86,10 @@ fun AppIconPicker(
 @Composable
 fun AppIconSettingsDialog(chosen: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val applied = remember(context) { AppIconSwitcher.applied(context) }
+    val applied = remember(context) {
+        val current = AppIconSwitcher.applied(context)
+        if (current == tv.own.owntv.core.brand.AppIcon.EGGSHELL) tv.own.owntv.core.brand.AppIcon.PIXEL else current
+    }
     var picked by remember { mutableStateOf<AppIcon?>(null) }
     val tileFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { tileFocus.requestFocus() } }

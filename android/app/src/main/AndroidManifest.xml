@@ -226,7 +226,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:banner="@drawable/owntv_banner_eggshell"
+            android:banner="@drawable/owntv_banner_pixel"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/owntv_icon_pixel"
@@ -234,7 +234,7 @@
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
             android:roundIcon="@mipmap/owntv_icon_pixel"
-            android:theme="@style/Theme.OwnTV.Starting.Eggshell"
+            android:theme="@style/Theme.OwnTV.Starting.Pixel"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

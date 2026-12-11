@@ -185,6 +185,8 @@ fun MiniPlayer(
                     if (showAudioMode) MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
                     MiniBtn(OwnTVIcon.ZOOM, onClick = onCycleSize)
                     MiniBtn(OwnTVIcon.PIP, onClick = onCyclePosition)
+                    MiniBtn(OwnTVIcon.EXPAND, onClick = onExpand)
+                    MiniBtn(OwnTVIcon.CLOSE, onClick = onClose)
                     MiniBtn(OwnTVIcon.MORE, active = true) { windowCluster = false }
                 }
                 else -> {
