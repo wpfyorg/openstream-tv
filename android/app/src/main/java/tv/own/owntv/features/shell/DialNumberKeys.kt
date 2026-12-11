@@ -13,29 +13,29 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** The channel-number card's state, matching the three concept variants. */
+internal sealed interface DialHud {
+    data class Typing(val digits: String) : DialHud
+    data class Resolved(val digits: String, val name: String) : DialHud
+    data class NoMatch(val digits: String, val number: Int) : DialHud
+}
+
 /**
- * Channel-number entry outside the player: digits accumulate and the number tunes after a pause.
- * Kept out of the shell composable so the root key handler stays small (its method size hit the
- * R8 verifier once the dial logic lived inline).
+ * Channel-number entry outside the player: digits accumulate, the number tunes after a pause, and
+ * the card shows four fixed slots so numbers past 999 fit. Kept out of the shell composable so the
+ * root key handler stays small (the R8 verifier rejected the class once this lived inline).
  */
 internal class DialNumberKeys(private val scope: CoroutineScope) {
-    /** What the on-screen number card shows: the digits being dialled, or a short failure line. */
-    data class Hud(val text: String, val error: Boolean)
-
-    val hud: MutableState<Hud?> = mutableStateOf(null)
+    val hud: MutableState<DialHud?> = mutableStateOf(null)
     private var buffer = ""
     private var timer: Job? = null
     private var lastDigitAt = 0L
 
-    /**
-     * Returns true when the event belonged to the digits (or the HUD is showing them). [onTune]
-     * returns true when it started playback, false when the number did not resolve.
-     */
+    /** Returns true when the event belonged to the digits. [onTune] returns the channel name or null. */
     fun handle(
         event: KeyEvent,
         enabled: Boolean,
-        onTune: suspend (Int) -> Boolean,
-        failureText: ((Int) -> String)? = null,
+        onTune: suspend (Int) -> String?,
     ): Boolean {
         if (!enabled || event.type != KeyEventType.KeyDown) return false
         val typed = event.nativeKeyEvent.unicodeChar.toChar()
@@ -44,25 +44,34 @@ internal class DialNumberKeys(private val scope: CoroutineScope) {
         if (now - lastDigitAt > 2500L) buffer = ""
         lastDigitAt = now
         buffer = (buffer + typed).takeLast(4)
-        hud.value = Hud(buffer, error = false)
+        hud.value = DialHud.Typing(buffer)
         timer?.cancel()
         timer = scope.launch {
             delay(2000)
             val number = buffer.toIntOrNull()
-            var failure: String? = null
-            var started = false
             val digits = buffer
-            if (number != null && number > 0) started = onTune(number)
             buffer = ""
-            if (started) {
-                hud.value = null
+            if (number != null && number > 0) {
+                val name = onTune(number)
+                if (name != null) {
+                    hud.value = DialHud.Resolved(digits, name)
+                    delay(1400)
+                } else {
+                    hud.value = DialHud.NoMatch(digits, number)
+                    delay(1600)
+                }
             } else {
-                failure = failureText?.invoke(number ?: 0) ?: digits
-                hud.value = Hud(failure, error = true)
-                delay(1500)
-                if (hud.value?.text == failure) hud.value = null
+                hud.value = null
             }
+            hud.value = null
         }
+        return true
+    }
+
+    /** Back clears the card before it navigates. */
+    fun clearOnBack(): Boolean {
+        if (hud.value == null) return false
+        clear()
         return true
     }
 
@@ -71,15 +80,6 @@ internal class DialNumberKeys(private val scope: CoroutineScope) {
         timer = null
         buffer = ""
         hud.value = null
-    }
-
-    fun fail(message: String) {
-        buffer = ""
-        hud.value = Hud(message, error = true)
-        scope.launch {
-            delay(1500)
-            if (hud.value?.text == message) hud.value = null
-        }
     }
 }
 

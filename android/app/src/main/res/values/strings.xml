@@ -159,4 +159,8 @@
     <string name="ost_player_zap_next">Next</string>
     <string name="ost_dial_no_channel">No channel %1$d</string>
     <string name="ost_dial_channel_label">CHANNEL</string>
+    <string name="ost_dial_keep_typing">Keep typing</string>
+    <string name="ost_dial_meta_typing">Tunes after a pause</string>
+    <string name="ost_dial_meta_resolved">#%1$d</string>
+    <string name="ost_dial_meta_clear">BACK to clear</string>
 </resources>
