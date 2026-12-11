@@ -76,4 +76,5 @@
     <string name="ost_jio_channel_view">Account channel list</string>
     <string name="ost_jio_all_channels">All channels</string>
     <string name="ost_jio_available_channels">Available to watch</string>
+    <string name="ost_providers_beta_soon">Beta · unavailable for now</string>
 </resources>

@@ -163,12 +163,14 @@ fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit, onReport: ((
                             if (key.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                                 false
                             } else when (key.key) {
-                                androidx.compose.ui.input.key.Key.DirectionUp -> {
-                                    rowsScroll.dispatchRawDelta(-96f); true
-                                }
-                                androidx.compose.ui.input.key.Key.DirectionDown -> {
-                                    rowsScroll.dispatchRawDelta(96f); true
-                                }
+                                androidx.compose.ui.input.key.Key.DirectionUp ->
+                                    if (rowsScroll.canScrollBackward) {
+                                        rowsScroll.dispatchRawDelta(-96f); true
+                                    } else false
+                                androidx.compose.ui.input.key.Key.DirectionDown ->
+                                    if (rowsScroll.canScrollForward) {
+                                        rowsScroll.dispatchRawDelta(96f); true
+                                    } else false
                                 else -> false
                             }
                         },

@@ -103,7 +103,7 @@ internal fun ProviderManagerTv(
                 icon = OwnTVIcon.PERSON,
                 title = providerName(row.provider),
                 value = SettingValue.Action(statusLine(row)),
-                enabled = row.supported,
+                enabled = row.supported && !row.beta,
                 desc = listOfNotNull(row.accountHint, state.mutationNotice?.takeIf { it.provider == row.provider }?.let { mutationFailureText(it) }).joinToString(" · ").ifBlank { null },
                 onClick = {
                     if (!row.signedIn) {

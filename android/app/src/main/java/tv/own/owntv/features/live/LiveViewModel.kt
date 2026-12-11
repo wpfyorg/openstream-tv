@@ -2322,6 +2322,8 @@ class LiveViewModel internal constructor(
         } ?: return null
         if (ctx.value != selection || providerSessions.state.value.revision != generation) return null
         if (row.sourceId !in ctx.value.sourceIds) return null
+        // A lookup that began on a playlist must not return after the user switched to an add-on.
+        if (sourceSelection.addonSelected.value) return null
         return row
     }
 

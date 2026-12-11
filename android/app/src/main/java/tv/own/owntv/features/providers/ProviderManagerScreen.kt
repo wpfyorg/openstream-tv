@@ -91,7 +91,7 @@ internal enum class ProviderActionTone { PRIMARY, DANGER }
  */
 @Composable
 internal fun providerActions(row: ProviderRow, vm: ProviderManagerViewModel): List<ProviderAction> {
-    if (!row.supported) return emptyList()
+    if (!row.supported || row.beta) return emptyList()
     if (!row.signedIn) {
         return listOf(
             ProviderAction(
@@ -139,6 +139,7 @@ internal fun providerName(provider: ProviderId): String = stringResource(
 
 @Composable
 internal fun statusLine(row: ProviderRow): String = when {
+    row.beta -> stringResource(R.string.ost_providers_beta_soon)
     !row.supported -> stringResource(R.string.ost_providers_not_available)
     row.active -> row.accountHint?.let { stringResource(R.string.ost_providers_active_with, it) }
         ?: stringResource(R.string.ost_providers_active)

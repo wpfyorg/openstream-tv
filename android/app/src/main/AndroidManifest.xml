@@ -76,10 +76,10 @@
         android:banner="@drawable/owntv_banner_eggshell"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/owntv_icon_eggshell"
+        android:icon="@mipmap/owntv_icon_pixel"
         android:label="@string/ost_app_name"
         android:requestLegacyExternalStorage="true"
-        android:roundIcon="@mipmap/owntv_icon_eggshell"
+        android:roundIcon="@mipmap/owntv_icon_pixel"
         android:supportsRtl="true"
         android:theme="@style/Theme.OwnTV"
         android:usesCleartextTraffic="true">
@@ -229,11 +229,11 @@
             android:banner="@drawable/owntv_banner_eggshell"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/owntv_icon_eggshell"
+            android:icon="@mipmap/owntv_icon_pixel"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
-            android:roundIcon="@mipmap/owntv_icon_eggshell"
+            android:roundIcon="@mipmap/owntv_icon_pixel"
             android:theme="@style/Theme.OwnTV.Starting.Eggshell"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>
