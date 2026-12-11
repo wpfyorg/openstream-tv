@@ -686,17 +686,15 @@ fun PlayerHud(
             )
         }
 
-        // The Final Player's Global Scrim: the whole picture is slightly darkened while the HUD is
-        // up, so the chrome stays readable on a bright stadium/scoreboard frame. It is plain
-        // translucency — never a blur — and it disappears with the controls. Drawn before the info
-        // overlay so that overlay keeps its own contrast.
-        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(PLAYER_HUD_SCRIM_ALPHA)))
+        // No global scrim: the picture keeps its own brightness while the HUD is up. The panels and
+        // the top strip carry the contrast the chrome needs; dimming the whole frame made a playing
+        // channel look dark and washed out.
 
-        // Stream technical info — drawn over everything (and kept up even when the controls auto-hide), so
-        // you can read live bitrate/buffer while watching. Toggled from the bottom bar's info button.
+        // Stream technical info from the bottom bar's info button. A modality, not a corner overlay:
+        // on hardware that composites the video behind the app's surface an in-composition panel can
+        // render underneath the picture, so this opens in its own dialog window.
         if (showInfo) {
-            // Sits clear of the taller unified top strip (logo + guide) rather than under a title row.
-            StreamInfoOverlay(player, modifier = Modifier.align(Alignment.TopEnd).padding(top = 112.dp, end = 20.dp))
+            StreamInfoDialog(player, onDismiss = { showInfo = false })
         }
 
         // Top-left OSD stack: the channel card (briefly on a zap, or the freshly tuned channel) plus the
@@ -736,7 +734,15 @@ fun PlayerHud(
         // stop button one stray D-pad press from the middle of a programme is not a kindness.
         RecordingBadge(modifier = Modifier.align(Alignment.TopEnd))
 
-        if (controlsVisible) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = controlsVisible,
+            enter = androidx.compose.animation.fadeIn() +
+                androidx.compose.animation.slideInVertically(initialOffsetY = { it / 4 }),
+            exit = androidx.compose.animation.fadeOut() +
+                androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 4 }),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
             // Feather only the top strip. The Now Playing glass is the sole bottom backdrop;
             // a second scrim under it would darken the picture even at low glass opacity.
             val shade = if (LocalGlass.current.enabled) PLAYER_GLASS_OPACITY_SCALE else 1f
@@ -829,6 +835,7 @@ fun PlayerHud(
                         onBack = onBack,
                     )
                 }
+            }
             }
         }
 

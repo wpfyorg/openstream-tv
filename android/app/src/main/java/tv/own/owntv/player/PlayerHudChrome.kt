@@ -617,18 +617,9 @@ internal fun BottomBar(
             .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = 24.mpx),
     ) {
         if (guideHeader != null) {
-            // Only the programme header gets a small contrast wash. The panel material,
-            // transport and video stay unchanged, even with Blur Strength set to zero.
-            val wash = hudShade(NOW_PLAYING_HEADER_WASH_ALPHA)
-            Box(Modifier.fillMaxWidth().drawBehind {
-                val inset = 6.mpx.toPx()
-                drawRoundRect(
-                    color = wash,
-                    topLeft = Offset(-inset, -inset),
-                    size = Size(size.width + 2 * inset, size.height + 2 * inset),
-                    cornerRadius = CornerRadius(inset),
-                )
-            }) { guideHeader() }
+            // The programme header sits directly on the Now Playing panel: one surface, no second
+            // wash box behind the programme name.
+            guideHeader()
             Spacer(Modifier.height(16.mpx))
         }
         // Band A — the instrument. The times are the bar's own end caps now; the separate time row is
