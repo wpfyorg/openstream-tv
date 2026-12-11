@@ -2416,31 +2416,32 @@ class LiveViewModel internal constructor(
      *  [playChannel] when Live TV's external-player default is on. Stalker channels store a portal
      *  cmd rather than a URL, so it's resolved first — an external app can't mint one. */
     fun playExternal(channel: ChannelEntity) {
-        if (isAddonRow(channel)) return
-        viewModelScope.launch {
-            val pid = currentProfileId() ?: return@launch
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return@launch
-            // Provider markers are resolved by the native engine; never hand one to an external app.
-            if (!isProviderPlayable(providerOf(channel))) return@launch
-            if (channel.streamUrl.startsWith(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX)) return@launch
-            val source = withContext(Dispatchers.IO) { sourceDao.getById(channel.sourceId) }
-            val url = if (streamUrlResolver.needsResolve(source)) {
-                withContext(Dispatchers.IO) {
-                    runCatching { streamUrlResolver.resolve(source!!, channel.streamUrl) }
-                        .onFailure { Log.w(TAG, "stalker resolve failed channelId=${channel.id}", it) }
-                        .getOrNull()
-                } ?: return@launch
-            } else {
-                channel.streamUrl
-            }
-            externalPlayerLauncher.launch(
-                url = url,
-                title = channel.name,
-                userAgent = source?.userAgent,
-                httpHeaders = SourceOverrides.headersWithReferer(channel.httpHeaders, source),
-            )
-            recordLiveHistory(channel, immediate = true)
-        }
+        viewModelScope.launch { launchExternalChannel(channel) }
+    }
+
+    /** A recent pick waits in its cancellable tune job. Scheduling a resolver is not a handoff. */
+    private suspend fun launchExternalChannel(channel: ChannelEntity): Boolean {
+        if (isAddonRow(channel) || !isProviderPlayable(providerOf(channel)) ||
+            channel.streamUrl.startsWith(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX)) return false
+        val pid = currentProfileId() ?: return false
+        if (!isVisibleToActiveProfile(channel)) return false
+        val source = withContext(Dispatchers.IO) { sourceDao.getById(channel.sourceId) }
+        val url = if (streamUrlResolver.needsResolve(source)) {
+            withContext(Dispatchers.IO) {
+                runCatching { streamUrlResolver.resolve(source!!, channel.streamUrl) }
+                    .onFailure { Log.w(TAG, "stalker resolve failed channelId=${channel.id}") }
+                    .getOrNull()
+            } ?: return false
+        } else channel.streamUrl
+        if (currentProfileId() != pid || !isVisibleToActiveProfile(channel)) return false
+        val launched = externalPlayerLauncher.launch(
+            url = url,
+            title = channel.name,
+            userAgent = source?.userAgent,
+            httpHeaders = SourceOverrides.headersWithReferer(channel.httpHeaders, source),
+        )
+        if (launched) recordLiveHistory(channel, immediate = true)
+        return launched
     }
 
     /** Go full-screen on [channel]. Cancels any pending direct-tune zap rebuild first, so normal
@@ -2505,16 +2506,18 @@ class LiveViewModel internal constructor(
         }
         // Never pass an internal provider marker to a playlist engine or external player.
         if (channel.streamUrl.startsWith(tv.own.owntv.providers.sync.PROVIDER_SOURCE_URL_PREFIX)) return
-        stopNativeTune()
         // Live TV set to play externally: hand the channel over instead of tuning an in-app engine.
         // History is still recorded, so the channel shows up in History/Recently watched either way.
         // A protected channel stays in-app whatever this setting says: no standard intent extra
         // carries a licence URL, so the external player would open it and fail immediately.
         if (externalPlayerOn.value && channel.drmConfig == null) {
-            playExternal(channel)
-            onExternalPlayback?.invoke()
+            if (launchExternalChannel(channel)) {
+                stopNativeTune()
+                onExternalPlayback?.invoke()
+            }
             return
         }
+        stopNativeTune()
         tuned(channel)
         clearTimeshift() // normal live = not timeshifted
         _catchupActive.value = false // tuning live ends any archive playback the HUD was showing

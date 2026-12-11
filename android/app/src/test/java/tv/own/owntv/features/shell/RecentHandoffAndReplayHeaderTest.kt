@@ -29,6 +29,13 @@ class RecentHandoffAndReplayHeaderTest {
         assertTrue(selection.contains("restoreFocus = true"))
         assertTrue(selection.contains("focusRail()"))
         assertFalse(selection.contains("exitPlayer()"))
+        val live = File(moduleDir, "src/main/java/tv/own/owntv/features/live/LiveViewModel.kt").readText()
+        val handoff = live.substringAfter("private suspend fun launchExternalChannel").substringBefore("fun ensurePlaying(")
+        assertTrue(handoff.contains("val launched = externalPlayerLauncher.launch("))
+        assertTrue(handoff.contains("if (launched) recordLiveHistory"))
+        assertTrue(handoff.contains("return launched"))
+        val pick = live.substringAfter("if (externalPlayerOn.value && channel.drmConfig == null)").substringBefore("tuned(channel)")
+        assertTrue(pick.contains("if (launchExternalChannel(channel)) {\n                stopNativeTune()\n                onExternalPlayback?.invoke()"))
     }
 
     @Test

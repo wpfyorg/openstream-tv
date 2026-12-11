@@ -502,8 +502,7 @@ fun OwnTVShell(
         scope.launch {
             if (liveVm.isVisibleToActiveProfile(channel) && channel.id != liveVm.playingChannel?.id) {
                 liveVm.ensurePlayingByIdAsync(channel.id, onExternalPlayback = {
-                    // The VM calls this only after scheduling a fresh row's external handoff; changing
-                    // shell presentation here leaves that independent launch untouched.
+                    // Only a successful external launch closes fullscreen; a failed or superseded pick leaves it intact.
                     if (playerMode == PlayerMode.FULLSCREEN) {
                         playerMode = playerModeAfterExternalRecentHandoff(playerMode)
                         restoreFocus = true
