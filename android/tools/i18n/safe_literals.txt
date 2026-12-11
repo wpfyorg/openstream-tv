@@ -556,6 +556,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	catch-up '${ch.name}' prog='${programme.title}' -> ${tv.own.owntv.core.network.HttpClient.redactUrl(url)}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	catch-up external '${ch.name}' prog='${programme.title}'
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	countries
+1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	direct tune lookup failed
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	ensurePlaying history profile=$pid channelId=${channel.id}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	ensurePlaying history record failed channelId=${channel.id} profile=$pid
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	groups

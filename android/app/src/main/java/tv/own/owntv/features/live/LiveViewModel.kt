@@ -2327,7 +2327,8 @@ class LiveViewModel internal constructor(
             return DirectTuneResult.Found(DirectTuneChannelInfo(tuned.number, tuned.name, tuned.logoUrl, restarted = restart))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            Log.w(TAG, "direct tune lookup failed", failure)
             return DirectTuneResult.Failed(number)
         }
     }
