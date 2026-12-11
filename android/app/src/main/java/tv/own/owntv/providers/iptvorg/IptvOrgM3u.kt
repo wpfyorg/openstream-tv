@@ -114,6 +114,7 @@ internal object IptvOrgM3u {
             channel = channel,
             manifestUrl = manifest.manifestUrl,
             protocol = manifest.protocol,
+            tvgId = pending.tvgId,
         )
     }
 

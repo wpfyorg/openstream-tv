@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -48,8 +49,10 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -58,7 +61,9 @@ import androidx.tv.material3.Text
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.theme.StageAccent
 import tv.own.owntv.ui.theme.StageColors
+import tv.own.owntv.ui.theme.LocalLowSpecDevice
 import tv.own.owntv.ui.theme.LocalStagePalette
+import tv.own.owntv.ui.theme.animationsOn
 import tv.own.owntv.ui.theme.StagePalette
 import tv.own.owntv.ui.theme.StageRadii
 import tv.own.owntv.ui.theme.mpx
@@ -163,10 +168,11 @@ fun StageSurface(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused = interaction.collectIsFocusedAsState().value || highlighted
+    val pressed = enabled && animationsOn && !LocalLowSpecDevice.current && interaction.collectIsPressedAsState().value
     val palette = LocalStagePalette.current
     Box(
         modifier = modifier
-            .stageLift(focused, focusStyle)
+            .stageLift(focused, focusStyle, pressed = pressed)
             .then(if (focused) Modifier.stageFocusDecor(focusStyle, radius, accent, palette) else idle)
             .stageClickable(interaction, enabled, onClick, onLongClick),
         contentAlignment = contentAlignment,
@@ -175,14 +181,26 @@ fun StageSurface(
 
 /** The PRIMARY (1.04) and POSTER (1.08, from 50% 40%) lift; FX and FILLED stay put. An episode lifts 1.06 from 50% 30%. */
 @Composable
-private fun Modifier.stageLift(focused: Boolean, style: StageFocus, episode: Boolean = false): Modifier {
+private fun Modifier.stageLift(
+    focused: Boolean,
+    style: StageFocus,
+    episode: Boolean = false,
+    pressed: Boolean = false,
+): Modifier {
+    // Ring/fill is immediate. Skip a compositing layer and animation state per visible tile here.
+    if (LocalLowSpecDevice.current) return this
     val lift = when {
         episode -> 1.06f
         style == StageFocus.PRIMARY -> 1.04f
         style == StageFocus.POSTER -> 1.08f
         else -> 1f
     }
-    val scale by animateFloatAsState(if (focused) lift else 1f, ownTvTween(170), label = "stageLift")
+    // Press uses the click interaction source; existing poster focus lift stays independent.
+    val scale by animateFloatAsState(
+        (if (focused) lift else 1f) * (if (pressed) 0.98f else 1f),
+        ownTvTween(if (pressed) 100 else 170),
+        label = "stageLift",
+    )
     return graphicsLayer {
         scaleX = scale
         scaleY = scale
@@ -883,6 +901,7 @@ fun StageStill(
     lineSize: Int,
     modifier: Modifier = Modifier,
     progress: Float? = null,
+    channelTile: Boolean = false,
     artwork: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -892,7 +911,7 @@ fun StageStill(
     Column(
         modifier
             .width(width)
-            .stageLift(focused, StageFocus.POSTER)
+            .then(if (channelTile) Modifier else Modifier.stageLift(focused, StageFocus.POSTER))
             .stageClickable(interaction, true, onClick, null),
     ) {
         Box(
@@ -912,7 +931,10 @@ fun StageStill(
                 .clip(RoundedCornerShape(r)),
         ) {
             artwork()
-            if (progress != null && progress > 0f) {
+            if (channelTile && progress != null && progress > 0f) {
+                StageProgress(progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = 12.mpx, end = 12.mpx, bottom = 8.mpx), flat = true)
+            } else if (progress != null && progress > 0f) {
                 Box(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.mpx)
                         .background(Color.Black.copy(alpha = 0.5f)),
@@ -1127,21 +1149,23 @@ fun StageStepper(value: String, onStep: ((Int) -> Unit)? = null) {
 /** `.sw2`: 56×32 switch, display only like [StageStepper]. */
 @Composable
 fun StageSwitch(on: Boolean) {
-    val a = stageAccent
-    Box(
-        Modifier
-            .size(56.mpx, 32.mpx)
-            .background(if (on) a.accent else StageColors.Ink.copy(alpha = 0.14f), RoundedCornerShape(16.mpx)),
-    ) {
-        Box(
-            Modifier
-                .offset(x = if (on) 28.mpx else 4.mpx, y = 4.mpx)
-                .size(24.mpx)
-                .background(if (on) Color.White else LocalStagePalette.current.knobOff, CircleShape),
-        )
-    }
+    val trackOn = stageAccent.accent
+    val trackOff = StageColors.Ink.copy(alpha = 0.14f)
+    val thumbOff = LocalStagePalette.current.knobOff
+    val progress by animateFloatAsState(if (on) 1f else 0f, ownTvTween(150), label = "stageSwitch")
+    // One draw-phase read. No child remeasurement or extra offscreen layer while the thumb moves.
+    Spacer(Modifier.size(56.mpx, 32.mpx).drawBehind {
+        val half = size.minDimension / 2f
+        val p = progress
+        val x = half + (size.width - 2f * half) * switchDrawFraction(p, layoutDirection)
+        drawRoundRect(lerp(trackOff, trackOn, p), cornerRadius = CornerRadius(half))
+        drawCircle(lerp(thumbOff, Color.White, p), (half - 4.mpx.toPx()).coerceAtLeast(0f), Offset(x, size.height / 2f))
+    })
 }
 
+
+internal fun switchDrawFraction(progress: Float, direction: LayoutDirection): Float =
+    if (direction == LayoutDirection.Rtl) 1f - progress else progress
 
 /** The tile behind a channel logo or a missing picture (`#0f1518`); ink 6% on the light page. */
 val stageStillBack: Color

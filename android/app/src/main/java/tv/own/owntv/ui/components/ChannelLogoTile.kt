@@ -47,12 +47,14 @@ fun ChannelLogoTile(
     imageModifier: Modifier = Modifier.fillMaxSize(),
     fill: Color = tv.own.owntv.ui.theme.StageColors.Ink.copy(alpha = 0.04f),
     contentScale: ContentScale = ContentScale.Fit,
+    imageLoader: coil3.ImageLoader? = null,
     fallback: @Composable () -> Unit,
 ) {
     // null = still loading, true = loaded, false = failed. Keyed on the URL so a recycled row
     // re-evaluates rather than inheriting the previous channel's outcome.
     var loaded by remember(logoUrl) { mutableStateOf<Boolean?>(null) }
-    var ink by remember(logoUrl) { mutableStateOf(logoUrl?.let(logoInk::get) ?: LOGO_INK_NONE) }
+    // Only the ordinary artwork loader has an app-wide URL-keyed measurement cache.
+    var ink by remember(logoUrl, imageLoader) { mutableStateOf(if (imageLoader == null) logoUrl?.let(logoInk::get) ?: LOGO_INK_NONE else LOGO_INK_NONE) }
     var pending by remember(logoUrl) { mutableStateOf<Bitmap?>(null) }
     val showLogo = !logoUrl.isNullOrBlank() && loaded != false
 
@@ -66,8 +68,10 @@ fun ChannelLogoTile(
         }
         // One int per logo, but a catalog can hold six figures of them. Start over rather than grow
         // without limit; re-measuring a logo the user scrolls back to costs a fraction of a frame.
-        if (logoInk.size > MAX_MEASURED_LOGOS) logoInk.clear()
-        logoInk[url] = measured
+        if (imageLoader == null) {
+            if (logoInk.size > MAX_MEASURED_LOGOS) logoInk.clear()
+            logoInk[url] = measured
+        }
         ink = measured
         pending = null
     }
@@ -91,6 +95,7 @@ fun ChannelLogoTile(
         if (showLogo) {
             AsyncImage(
                 model = request,
+                imageLoader = imageLoader ?: coil3.SingletonImageLoader.get(platformContext),
                 contentDescription = null,
                 contentScale = contentScale,
                 modifier = imageModifier,
@@ -99,7 +104,7 @@ fun ChannelLogoTile(
                         is AsyncImagePainter.State.Success -> {
                             loaded = true
                             val url = logoUrl
-                            if (url != null && !logoInk.containsKey(url)) {
+                            if (url != null && (imageLoader != null || !logoInk.containsKey(url))) {
                                 pending = (state.result.image as? BitmapImage)?.bitmap
                             }
                         }

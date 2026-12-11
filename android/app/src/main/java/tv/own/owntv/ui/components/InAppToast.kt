@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
-import tv.own.owntv.ui.stage.stageGlass
-import tv.own.owntv.ui.theme.mpx
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -15,6 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import tv.own.owntv.ui.stage.stageGlass
+import tv.own.owntv.ui.theme.stageEntry
+import tv.own.owntv.ui.theme.mpx
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 
@@ -70,6 +71,7 @@ fun InAppToast(state: InAppToastState) {
         Text(
             msg,
             modifier = Modifier
+                .stageEntry()
                 .stageGlass(30.mpx, overContent = true)
                 .padding(horizontal = 30.mpx, vertical = 16.mpx),
             style = tv.own.owntv.ui.theme.stageText(19, 700),

@@ -24,7 +24,7 @@ import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.core.settings.SettingsRepository
 
 /** Manage standalone EPG (XMLTV) sources: list, add (auto-sync), edit, re-sync, delete. */
-class EpgSourcesViewModel(
+class EpgSourcesViewModel internal constructor(
     private val store: EpgSourceStore,
     private val epgRepository: EpgRepository,
     private val sourceRepository: SourceRepository,
@@ -34,6 +34,7 @@ class EpgSourcesViewModel(
     private val epgSyncScheduler: EpgSyncScheduler,
     private val liveEpgReader: LiveEpgReader,
     private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    internal val addonGuides: tv.own.owntv.features.addons.AddonPresetGuides,
 ) : ViewModel() {
 
     /** An existing playlist's EPG feed, offered as a one-tap "fill from playlist" option. */
@@ -41,6 +42,9 @@ class EpgSourcesViewModel(
 
     val sources: StateFlow<List<EpgSource>> =
         store.sources.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Current profile scope for profile-owned status, including kids profiles with legacy links. */
+    val activeProfileId = settings.activeProfileId
 
     /** Per-source EPG auto-refresh selection (Off / Startup / staleness threshold). */
     val autoRefresh: StateFlow<Map<Long, EpgRefresh>> = settings.epgAutoRefresh
@@ -67,6 +71,40 @@ class EpgSourcesViewModel(
         }
     }
 
+    internal fun activatePreset(
+        preset: tv.own.owntv.features.addons.AddonGuidePreset,
+        profileId: Long,
+        name: String,
+        autoRefresh: EpgRefresh,
+    ) {
+        viewModelScope.launch { addonGuides.activate(profileId, preset, name, autoRefresh) }
+    }
+
+    internal fun resyncPreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.resync(record) }
+    }
+
+    internal fun cancelPreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.cancel(record) }
+    }
+
+    internal fun removePreset(record: tv.own.owntv.features.addons.AddonGuideSubscription) {
+        viewModelScope.launch { addonGuides.remove(record) }
+    }
+
+    private var presetRefreshRequest = 0L
+    private val _presetRefreshFailure = MutableStateFlow<tv.own.owntv.features.addons.AddonPresetKey?>(null)
+    internal val presetRefreshFailure = _presetRefreshFailure.asStateFlow()
+
+    internal fun setPresetRefresh(record: tv.own.owntv.features.addons.AddonGuideSubscription, refresh: EpgRefresh) {
+        val request = ++presetRefreshRequest
+        _presetRefreshFailure.value = null
+        viewModelScope.launch {
+            val saved = addonGuides.setRefresh(record, refresh)
+            if (!saved && request == presetRefreshRequest) _presetRefreshFailure.value = record.key
+        }
+    }
+
     /**
      * Move [source] one place up or down the list: its guide priority. Live TV's cached now/next
      * came from the old order, so it is dropped; the Guide drops its rows itself the next time it
@@ -79,8 +117,26 @@ class EpgSourcesViewModel(
         }
     }
 
+    private var legacyResyncRequest = 0L
+    private val _legacyResyncFailure = MutableStateFlow<Pair<Long, Long>?>(null)
+    internal val legacyResyncFailure = _legacyResyncFailure.asStateFlow()
+
     fun resync(source: EpgSource) {
+        val request = ++legacyResyncRequest
+        _legacyResyncFailure.value = null
         viewModelScope.launch {
+            val profile = settings.activeProfileIdNow()
+            when (addonGuides.resyncLegacy(source.id, source.url)) {
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.QUEUED -> return@launch
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.UNAVAILABLE -> {
+                    if (request == legacyResyncRequest && settings.activeProfileIdNow() == profile) {
+                        _legacyResyncFailure.value = profile to source.id
+                    }
+                    return@launch
+                }
+                tv.own.owntv.features.addons.AddonPresetGuides.LegacyResync.NOT_PRESET -> Unit
+            }
+            if (store.getAll().none { it.id == source.id && it.url == source.url }) return@launch
             val base = epgDao.countForSources(listOf(source.id))
             epgSyncScheduler.enqueueSync(source.id, "manual_resync", base)
         }

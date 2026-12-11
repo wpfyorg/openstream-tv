@@ -85,6 +85,7 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
     val defaultPlaylistName = stringResource(R.string.setup_name_default_playlist)
     val defaultPortalName = stringResource(R.string.setup_default_portal)
     var step by rememberSaveable(firstRun) { mutableStateOf(if (firstRun) Step.WELCOME else Step.CREATE_PROFILE) }
+    var newKids by rememberSaveable { mutableStateOf(false) }
     val importState by vm.state.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val epgSync by vm.epgSync.collectAsStateWithLifecycle()
@@ -149,12 +150,18 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
                 onBack = { step = Step.SETUP_CHOICE },
             )
             Step.CREATE_PROFILE -> ProfileStep(
-                onCreate = { name, avatar, kids, pin, picture -> vm.createProfile(name.ifBlank { defaultProfileName }, avatar, kids, pin, picture) { step = Step.ADD_CONTENT } },
+                onCreate = { name, avatar, kids, pin, picture ->
+                    vm.createProfile(name.ifBlank { defaultProfileName }, avatar, kids, pin, picture) {
+                        newKids = kids
+                        step = Step.ADD_CONTENT
+                    }
+                },
                 onBack = { if (firstRun) step = Step.SETUP_CHOICE else onCancel() },
             )
             Step.ADD_CONTENT -> AddContentStep(
                 hasExisting = existing.isNotEmpty(),
                 onProviders = { step = Step.PROVIDERS },
+                onAddons = if (newKids) null else ({ PendingShellRequest.addons = true; vm.finish(onDone) }),
                 onExisting = { step = Step.EXISTING },
                 onSkip = { vm.finish(onDone) },
             )
@@ -547,12 +554,12 @@ private fun AvatarStrip(ids: List<Int>, chosen: Int) {
 
 /** Add a playlist: From your phone, Type it here, Import (and Existing when another profile has some). */
 @Composable
-private fun AddContentStep(hasExisting: Boolean, onProviders: () -> Unit, onExisting: () -> Unit, onSkip: () -> Unit) {
+private fun AddContentStep(hasExisting: Boolean, onProviders: () -> Unit, onAddons: (() -> Unit)?, onExisting: () -> Unit, onSkip: () -> Unit) {
     val first = rememberFirstFocus()
     WizardFrame(
         step = WizardStep.PLAYLIST,
         title = stringResource(R.string.ost_setup_add_provider_title),
-        sub = stringResource(R.string.ost_setup_add_provider_description),
+        sub = stringResource(if (onAddons == null) R.string.ost_setup_add_provider_description else R.string.ost_setup_addon_sources_description),
         back = WizardAction(stringResource(R.string.setup_skip_for_now), onSkip),
         next = null,
         // Back on the remote does not skip: this step had no Back before, and skipping is a choice.
@@ -560,9 +567,8 @@ private fun AddContentStep(hasExisting: Boolean, onProviders: () -> Unit, onExis
     ) {
         WizardCards(
             listOfNotNull(
-                // The only content this build can add: a native provider session. Its sign-in
-                // surface is the same Provider Manager the in-app playlist/source flow opens.
                 WizardCard(OwnTVIcon.LIVE_TV, stringResource(R.string.ost_providers_title), stringResource(R.string.ost_providers_subtitle), onProviders),
+                onAddons?.let { WizardCard(OwnTVIcon.LAYERS, stringResource(R.string.ost_addons_title), stringResource(R.string.ost_setup_addons_description), it) },
                 if (hasExisting) WizardCard(OwnTVIcon.PLAYLIST, stringResource(R.string.setup_existing), stringResource(R.string.setup_use_other_profile_playlists), onExisting) else null,
             ),
             first,

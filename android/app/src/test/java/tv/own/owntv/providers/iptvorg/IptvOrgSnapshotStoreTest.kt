@@ -45,6 +45,18 @@ class IptvOrgSnapshotStoreTest {
     }
 
     @Test
+    fun `version one snapshots keep their playable rows without country metadata IDs`() {
+        val entry = entries().first()
+        val legacyRow = row(entry.channel.id, entry.channel.name, entry.manifestUrl.toString()).dropLast(1)
+        File(directory, IptvOrgSnapshotStore.FILE_NAME).writeText("iptv-org-snapshot:v1\n$legacyRow\nend:1")
+
+        val loaded = newStore().load().single()
+        assertEquals(entry.channel.id, loaded.channel.id)
+        assertEquals(entry.manifestUrl, loaded.manifestUrl)
+        assertEquals(null, loaded.tvgId)
+    }
+
+    @Test
     fun `the persisted file is a header, one row per entry and a count terminator`() {
         val store = newStore()
         val snapshot = entries()
@@ -55,7 +67,7 @@ class IptvOrgSnapshotStoreTest {
         assertEquals(snapshot.size + 2, lines.size)
         assertEquals(IptvOrgSnapshotStore.HEADER, lines.first())
         assertEquals(IptvOrgSnapshotStore.TERMINATOR_PREFIX + snapshot.size, lines.last())
-        assertTrue(lines.drop(1).dropLast(1).all { it.count { c -> c == '\t' } == 4 })
+        assertTrue(lines.drop(1).dropLast(1).all { it.count { c -> c == '\t' } == 5 })
     }
 
     @Test
@@ -110,7 +122,7 @@ class IptvOrgSnapshotStoreTest {
         assertTrue(newStore().load().isEmpty())
 
         // A literal invalid Base64 field, not a Base64-encoded one: row() would happily encode "***".
-        val invalidBase64Row = "%%%\t" + listOf("News", "", "", validManifest).joinToString("\t") { field(it) }
+        val invalidBase64Row = "%%%\t" + listOf("News", "", "", validManifest, "").joinToString("\t") { field(it) }
         file.writeText(framed(invalidBase64Row))
         assertTrue(newStore().load().isEmpty())
 
@@ -172,12 +184,41 @@ class IptvOrgSnapshotStoreTest {
         assertEquals(old, store.load())
     }
 
+    @Test
+    fun `version two rejects an undecodable metadata id but accepts a blank one`() {
+        val entry = entries().first()
+        val manifest = entry.manifestUrl.toString()
+        val file = File(directory, IptvOrgSnapshotStore.FILE_NAME)
+        fun framed(row: String): String =
+            "${IptvOrgSnapshotStore.HEADER}\n$row\n${IptvOrgSnapshotStore.TERMINATOR_PREFIX}1"
+
+        // A literal invalid Base64 field, not an encoded one: corruption must reject the file
+        // instead of silently dropping the id (which would quietly remove the channel from its
+        // country after a restart).
+        file.writeText(framed(rawRow(entry.channel.id, "News", "", "", manifest, "%%%")))
+        assertTrue(newStore().load().isEmpty())
+
+        // A truly blank optional field is still "no metadata id" and loads.
+        file.writeText(framed(rawRow(entry.channel.id, "News", "", "", manifest, "")))
+        assertEquals(null, newStore().load().single().tvgId)
+
+        // A decodable value is restored exactly, so the country join keeps its input across a restart.
+        file.writeText(framed(rawRow(entry.channel.id, "News", "", "", manifest, field("News.uk@SD"))))
+        assertEquals("News.uk@SD", newStore().load().single().tvgId)
+    }
+
     private fun row(id: String, name: String, manifest: String): String =
         rawRow(id, name, "", "", manifest)
 
     /** Builds a row with the two optional fields supplied as already-encoded text. */
-    private fun rawRow(id: String, name: String, category: String, logo: String, manifest: String): String =
-        listOf(field(id), field(name), category, logo, field(manifest)).joinToString("\t")
+    private fun rawRow(
+        id: String,
+        name: String,
+        category: String,
+        logo: String,
+        manifest: String,
+        tvgId: String = "",
+    ): String = listOf(field(id), field(name), category, logo, field(manifest), tvgId).joinToString("\t")
 
     private fun field(value: String): String = Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
 }

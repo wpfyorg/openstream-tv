@@ -32,13 +32,133 @@ class HiddenSelectionReconcilerTest {
     private fun rail(showAll: Boolean, showCatchup: Boolean = true, hasCatchup: Boolean = false, withFolder: Boolean = true) =
         LiveViewModel.railWithCatchup(hasCatchup, LiveBuiltIns(showAll, showCatchup)).let { if (withFolder) it + folder else it }
 
+    private fun filters(topicId: Long? = null, countryCode: String? = null) =
+        MutableStateFlow(LiveBrowseFilters(topicId = topicId, countryCode = countryCode))
+
+    @Test
+    fun `clearing a topic on a hidden All falls back without a rail or settings emission`() = runBlocking {
+        val folder2 = LiveRailItem(LiveKey.Folder(2), title = "Movies")
+        val rail = MutableStateFlow(
+            LiveViewModel.railWithCatchup(false, LiveBuiltIns(showAll = false)) + folder + folder2,
+        )
+        val builtIns = MutableStateFlow(LiveBuiltIns(showAll = false))
+        val selected = MutableStateFlow<LiveKey>(LiveKey.Folder(1))
+        val requestedFilters = filters(countryCode = "IN")
+        val job = launch {
+            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected, requestedFilters) { false }
+        }
+        delay(40)
+
+        // The user picks topic 2 while browsing folder 1: the view model moves the scope to the
+        // hidden All, which the active topic legitimately keeps.
+        requestedFilters.value = requestedFilters.value.copy(topicId = 2)
+        selected.value = LiveKey.All
+        delay(40)
+        assertEquals(LiveKey.All, selected.value)
+
+        // All topics resets only the topic. Neither the rail nor the settings emit, yet the hidden
+        // All must move to a visible scope instead of staying selected with no rail entry. The
+        // country filter is the reset's business alone and must survive.
+        requestedFilters.value = requestedFilters.value.copy(topicId = null)
+        await("fallback") { selected.value == LiveKey.Folder(1) }
+        assertEquals("IN", requestedFilters.value.countryCode)
+        job.cancel()
+    }
+
+    @Test
+    fun `an offered topic keeps a hidden All`() = runBlocking {
+        val selected = MutableStateFlow<LiveKey>(LiveKey.All)
+        val requestedFilters = filters(topicId = 1)
+        val job = launch {
+            reconcileHiddenSelection(
+                MutableStateFlow(rail(showAll = false)),
+                LiveViewModel.defaultRail,
+                MutableStateFlow(LiveBuiltIns(showAll = false)),
+                selected,
+                requestedFilters,
+            ) { false }
+        }
+        delay(40)
+        assertEquals(LiveKey.All, selected.value)
+        job.cancel()
+    }
+
+    @Test
+    fun `a topic no longer offered by the rail falls back from a hidden All`() = runBlocking {
+        val selected = MutableStateFlow<LiveKey>(LiveKey.All)
+        // Folder 2 is not in the rail: the topic is stale, so it cannot hold the hidden All.
+        val job = launch {
+            reconcileHiddenSelection(
+                MutableStateFlow(rail(showAll = false)),
+                LiveViewModel.defaultRail,
+                MutableStateFlow(LiveBuiltIns(showAll = false)),
+                selected,
+                filters(topicId = 2),
+            ) { false }
+        }
+        await("folder") { selected.value == LiveKey.Folder(1) }
+        job.cancel()
+    }
+
+    @Test
+    fun `a fallback from a lost topic clears it for the folder and keeps the country`() = runBlocking {
+        val visible = LiveViewModel.railWithCatchup(false, LiveBuiltIns(showAll = false))
+        val folder2 = LiveRailItem(LiveKey.Folder(2), title = "Movies")
+        val rail = MutableStateFlow(visible + folder + folder2)
+        val builtIns = MutableStateFlow(LiveBuiltIns(showAll = false))
+        val selected = MutableStateFlow<LiveKey>(LiveKey.All)
+        val filters = filters(topicId = 1, countryCode = "IN")
+        val job = launch {
+            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected, filters) { false }
+        }
+        delay(40)
+        assertEquals(LiveKey.All, selected.value)
+
+        // Topic A (folder 1) disappears: the fallback is the first remaining folder, B (folder 2).
+        rail.value = visible + folder2
+        await("folder B") { selected.value == LiveKey.Folder(2) }
+
+        // The fallback is a scope change like select()/place(): the stale topic must not survive on
+        // B, or re-showing A would combine B with A and empty the list. The country survives.
+        assertEquals(null, filters.value.topicId)
+        assertEquals("IN", filters.value.countryCode)
+
+        // Showing A again leaves B as B: no stale topic is there to intersect with it.
+        rail.value = visible + folder + folder2
+        delay(40)
+        assertEquals(LiveKey.Folder(2), selected.value)
+        assertEquals(null, filters.value.topicId)
+        assertEquals("IN", filters.value.countryCode)
+        job.cancel()
+    }
+
+    @Test
+    fun `a fallback to a set scope keeps the topic`() = runBlocking {
+        val selected = MutableStateFlow<LiveKey>(LiveKey.All)
+        val filters = filters(topicId = 1, countryCode = "US")
+        val job = launch {
+            reconcileHiddenSelection(
+                MutableStateFlow(rail(showAll = false, withFolder = false)),
+                LiveViewModel.defaultRail,
+                MutableStateFlow(LiveBuiltIns(showAll = false)),
+                selected,
+                filters,
+            ) { false }
+        }
+        await("favorites") { selected.value == LiveKey.Favorites }
+        // Favorites is a set, not a category: an available topic may intersect it later.
+        assertEquals(1L, filters.value.topicId)
+        assertEquals("US", filters.value.countryCode)
+        job.cancel()
+    }
+
     @Test
     fun `hiding All moves to the first folder and unhiding does not jump back`() = runBlocking {
         val rail = MutableStateFlow(rail(showAll = false))
         val builtIns = MutableStateFlow(LiveBuiltIns(showAll = false))
         val selected = MutableStateFlow<LiveKey>(LiveKey.All)
         val job = launch {
-            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected) { false }
+            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected, filters()) { false }
         }
         await("folder") { selected.value == LiveKey.Folder(1) }
         builtIns.value = LiveBuiltIns()
@@ -53,7 +173,7 @@ class HiddenSelectionReconcilerTest {
         val rail = MutableStateFlow(rail(showAll = false, withFolder = false))
         val selected = MutableStateFlow<LiveKey>(LiveKey.All)
         val job = launch {
-            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, MutableStateFlow(LiveBuiltIns(showAll = false)), selected) { false }
+            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, MutableStateFlow(LiveBuiltIns(showAll = false)), selected, filters()) { false }
         }
         await("favorites") { selected.value == LiveKey.Favorites }
         job.cancel()
@@ -65,7 +185,7 @@ class HiddenSelectionReconcilerTest {
         val builtIns = MutableStateFlow(LiveBuiltIns())
         val selected = MutableStateFlow<LiveKey>(LiveKey.Catchup)
         val job = launch {
-            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected) { false }
+            reconcileHiddenSelection(rail, LiveViewModel.defaultRail, builtIns, selected, filters()) { false }
         }
         delay(40)
         assertEquals(LiveKey.Catchup, selected.value)
@@ -80,7 +200,7 @@ class HiddenSelectionReconcilerTest {
         val rail = MutableStateFlow(placeholder)
         val selected = MutableStateFlow<LiveKey>(LiveKey.All)
         val job = launch {
-            reconcileHiddenSelection(rail, placeholder, MutableStateFlow(LiveBuiltIns(showAll = false)), selected) { false }
+            reconcileHiddenSelection(rail, placeholder, MutableStateFlow(LiveBuiltIns(showAll = false)), selected, filters()) { false }
         }
         delay(40)
         assertEquals(LiveKey.All, selected.value)
@@ -98,6 +218,7 @@ class HiddenSelectionReconcilerTest {
                 LiveViewModel.defaultRail,
                 MutableStateFlow(LiveBuiltIns(showAll = false)),
                 selected,
+                filters(),
             ) { true }
         }
         delay(40)
@@ -115,6 +236,7 @@ class HiddenSelectionReconcilerTest {
                 LiveViewModel.defaultRail,
                 builtIns,
                 selected,
+                filters(),
             ) { false }
         }
         delay(40)

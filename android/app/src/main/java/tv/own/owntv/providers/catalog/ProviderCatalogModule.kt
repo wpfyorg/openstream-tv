@@ -12,6 +12,7 @@ import tv.own.owntv.providers.airtel.AirtelCatalogSource
 import tv.own.owntv.providers.fastway.FastwayCatalogSource
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalog
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalogSource
+import tv.own.owntv.providers.iptvorg.IptvOrgCountries
 import tv.own.owntv.providers.iptvorg.IptvOrgFeed
 import tv.own.owntv.providers.iptvorg.IptvOrgSnapshotStore
 import tv.own.owntv.providers.jiotv.JioTvCatalogSource
@@ -32,6 +33,8 @@ internal val providerCatalogModule = module {
     single { IptvOrgSnapshotStore.forApp(androidContext()) }
     single { IptvOrgFeed(snapshotStore = get()) }
     single<IptvOrgCatalog> { get<IptvOrgFeed>() }
+    // Live's country picker reads independently of the persisted feed snapshot.
+    single { IptvOrgCountries() }
     single { JioTvAvailabilityStore.forApp(androidContext()) }
     single { JioTvPlanReader(get(), get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }

@@ -278,6 +278,7 @@ private fun PanelWidthDialog(
     tv.own.owntv.ui.stage.StagePopup(
         onDismiss = onDismiss,
         title = stringResource(R.string.settings_panel_width_dialog_title, sectionTitle(section)),
+        animateEntry = true,
         width = 820.mpx,
         buttons = {
             tv.own.owntv.ui.stage.StageButton(stringResource(R.string.common_reset), onClick = {

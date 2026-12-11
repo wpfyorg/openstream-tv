@@ -127,6 +127,19 @@ private const val ARCHIVE_ROW_VISIBLE_MS = 600L
 /** Cursor passed to rows that are not focused, so a cursor move does not recompose them. */
 internal const val NO_CURSOR = -1L
 
+/** Only the most negative and the largest positive number can have the longest label.
+ * Format those two, not up to 20k strings. The sign counts; never negate Int.MIN_VALUE.
+ */
+internal fun guideNumberWidthMpx(channels: List<ChannelEntity>): Int {
+    var lowest = 0
+    var highest = 0
+    for (channel in channels) {
+        val n = channel.number ?: continue
+        if (n < lowest) lowest = n else if (n > highest) highest = n
+    }
+    return maxOf(38, 11 * maxOf(lowest.toString().length, highest.toString().length))
+}
+
 internal data class GuideRowFocusArgs(val selectedRow: Boolean, val cursorTime: Long, val cellMode: Boolean)
 
 internal fun guideRowFocusArgs(
@@ -200,6 +213,9 @@ fun EpgScreen(
     previewEnabled: Boolean = true,
     liveMode: Boolean = false,
     onListView: () -> Unit = {},
+    onOpenSources: (() -> Unit)? = null,
+    /** When the cached add-on channels are selected, the only supported guide is their own Now/Next list. */
+    onOpenAddonChannels: (() -> Unit)? = null,
     /** How ▶ from the rail enters the guide: at the grid row focus was on (the rail's entry hook, as Home's). */
     onEntryHook: (((() -> Boolean)?) -> Unit)? = null,
 ) {
@@ -255,7 +271,7 @@ fun EpgScreen(
     // it settles.
     val previewOnOk by vm.guidePreviewOnOk.collectAsStateWithLifecycle()
     val paneChannel by liveVm.paneChannel.collectAsStateWithLifecycle()
-    val effectivePreview = previewEnabled && livePreviewSetting && guidePreview
+    val effectivePreview = guideEffectivePreview(state.addonScope, previewEnabled, livePreviewSetting, guidePreview)
     val okPreviews: (ChannelEntity) -> Boolean = { ch ->
         okAction(previewOnOk, effectivePreview, paneChannel?.id?.takeIf { previewArmed }, ch.id) == OkAction.PREVIEW
     }
@@ -363,7 +379,7 @@ fun EpgScreen(
             vm.focusPlayingOnLoad = false
             return@LaunchedEffect
         }
-        val playing = previewChannel.takeIf { vm.focusPlayingOnLoad && previewEnabled }
+        val playing = previewChannel.takeIf { vm.focusPlayingOnLoad && previewEnabled && !state.addonScope }
         val playingIdx = playing?.let { ch -> state.channels.indexOfFirst { it.id == ch.id } } ?: -1
         if (playing != null && playingIdx < 0 && categoryOpenedFor != playing.id) {
             categoryOpenedFor = playing.id
@@ -377,7 +393,7 @@ fun EpgScreen(
         categoryOpenedFor = null
         val idx = if (playing != null && playingIdx >= 0) {
             vm.noteChannelTuned(playing)
-            liveVm.onChannelFocused(playing)
+            if (!state.addonScope) liveVm.onChannelFocused(playing)
             playingIdx
         } else {
             vm.lastTunedChannelId?.let { id -> state.channels.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
@@ -405,9 +421,30 @@ fun EpgScreen(
     var searchHadFocus by remember { mutableStateOf(false) }
     // Where focus goes back to when an overlay closes: the control or button that opened it.
     var returnTo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val visibleReview = !state.addonScope && review.isNotEmpty()
     val anyOverlay = menuFor != null || detailsFor != null || channelMenuFor != null || recordMenuFor != null || askPlayerFor != null || matchingChannel != null ||
-        offsetChannel != null || orderOpen || dayOpen || review.isNotEmpty()
+        offsetChannel != null || orderOpen || dayOpen || visibleReview
     var hadOverlay by remember { mutableStateOf(false) }
+    // A source switch closes provider-only overlays: they must not keep acting on a channel from
+    // the source that is no longer on screen. Entering the add-ons also drops a provider search.
+    var previousAddonScope by remember { mutableStateOf(state.addonScope) }
+    LaunchedEffect(state.addonScope) {
+        val enteringAddons = state.addonScope && !previousAddonScope
+        previousAddonScope = state.addonScope
+        selected = null
+        menuFor = null
+        detailsFor = null
+        channelMenuFor = null
+        recordMenuFor = null
+        askPlayerFor = null
+        matchingChannel = null
+        offsetChannel = null
+        orderOpen = false
+        dayOpen = false
+        sheetOpen = false
+        searchOpen = false
+        if (enteringAddons) vm.setQuery(String())
+    }
     LaunchedEffect(anyOverlay) {
         if (anyOverlay) { hadOverlay = true; return@LaunchedEffect }
         if (!hadOverlay) return@LaunchedEffect
@@ -470,6 +507,8 @@ fun EpgScreen(
     }
 
     val dayTool = remember { FocusRequester() }
+    val sourcesFocus = remember { FocusRequester() }
+    val sourcesAction = onOpenSources.takeIf { liveMode }
     val categoryTool = remember { FocusRequester() }
     val orderTool = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
@@ -523,12 +562,24 @@ fun EpgScreen(
         // Top (44 → 404): the video, and beside it the programme under the cursor.
         Row(Modifier.padding(start = fx(64), end = fx(64), top = 44.mpx).fillMaxWidth().height(360.mpx)) {
         val videoChannel = if (effectivePreview) previewChannel ?: topChannel else topChannel
+        // A provider projection row previews through the authenticated native engine, exactly as the
+        // Live pane does: the channel the pane was asked to play, only while this pane may show video
+        // (preview on, the Guide's own preview on, no full/mini player owning the surface). A playlist
+        // row keeps the shared ExoPlayer preview; moving to another channel stops the old tune at once.
+        val guideNative = tv.own.owntv.features.live.nativePaneChannel(
+            channel = videoChannel,
+            isProviderChannel = liveVm::isProviderChannel,
+            paneChannelId = paneChannel?.id,
+            showVideo = effectivePreview && (!previewOnOk || paneChannel != null),
+        )?.let { tv.own.owntv.features.live.rememberNativePanePreview(liveVm, it) }
         GuideVideo(
             channel = videoChannel,
             channelLine = videoChannel?.let { listOfNotNull(it.number?.toString(), ProviderTags.parse(it.name).name).joinToString(" · ") },
             nowTitle = videoChannel?.let { ch -> programmeAt(vm.cachedProgrammes(ch), liveNow)?.takeIf { liveNow < it.stopMs }?.title },
             previewEngine = liveVm.previewEngine,
             showVideo = effectivePreview && previewArmed,
+            native = guideNative?.tune,
+            nativeStarting = guideNative?.starting == true,
             modifier = Modifier.width(640.mpx),
         )
         // … and the programme under the cursor, with what it can do.
@@ -561,22 +612,41 @@ fun EpgScreen(
                 style = stageText(30, 800), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.mpx, end = 14.mpx),
             )
+            if (state.addonScope) {
+                Text(
+                    stringResource(R.string.ost_guide_addon_scope),
+                    style = stageText(17, 700), color = StageColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 10.mpx),
+                )
+            }
+            if (sourcesAction != null) {
+                StageTool(
+                    text = stringResource(R.string.ost_live_tv_sources_picker),
+                    icon = OwnTVIcon.LAYERS,
+                    onClick = sourcesAction,
+                    modifier = Modifier.focusRequester(sourcesFocus),
+                )
+            }
             StageTool(
                 text = null, icon = OwnTVIcon.CALENDAR, value = guideDayLabel(viewDay), trailingIcon = OwnTVIcon.CHEVRON_DOWN,
                 onClick = { returnTo = { runCatching { dayTool.requestFocus() } }; dayOpen = true },
                 modifier = Modifier.focusRequester(dayTool),
             )
             StageTool(text = stringResource(R.string.content_epg_now_short), icon = OwnTVIcon.NOW, onClick = { showTime(System.currentTimeMillis()); cursorTime = System.currentTimeMillis() })
-            StageTool(
-                text = null, icon = OwnTVIcon.LIST, value = categoryLabel, valueAccent = true, trailingIcon = OwnTVIcon.CHEVRON_DOWN,
-                onClick = { sheetOpen = true },
-                modifier = Modifier.focusRequester(categoryTool).widthIn(max = 380.mpx),
-            )
-            StageTool(
-                text = null, icon = OwnTVIcon.SORT, value = guideSortLabel(sortGuide), trailingIcon = OwnTVIcon.CHEVRON_DOWN,
-                onClick = { returnTo = { runCatching { orderTool.requestFocus() } }; orderOpen = true },
-                modifier = Modifier.focusRequester(orderTool),
-            )
+            // The category rail and the provider order/favourites/catch-up filters describe Room
+            // channels; the ephemeral add-on rows have none of that.
+            if (!state.addonScope) {
+                StageTool(
+                    text = null, icon = OwnTVIcon.LIST, value = categoryLabel, valueAccent = true, trailingIcon = OwnTVIcon.CHEVRON_DOWN,
+                    onClick = { sheetOpen = true },
+                    modifier = Modifier.focusRequester(categoryTool).widthIn(max = 380.mpx),
+                )
+                StageTool(
+                    text = null, icon = OwnTVIcon.SORT, value = guideSortLabel(sortGuide), trailingIcon = OwnTVIcon.CHEVRON_DOWN,
+                    onClick = { returnTo = { runCatching { orderTool.requestFocus() } }; orderOpen = true },
+                    modifier = Modifier.focusRequester(orderTool),
+                )
+            }
             if (searchOpen || query.isNotEmpty()) {
                 StageSearchField(
                     query = query, onQueryChange = vm::setQuery,
@@ -590,22 +660,26 @@ fun EpgScreen(
             } else {
                 StageTool(text = null, icon = OwnTVIcon.SEARCH, onClick = { searchOpen = true })
             }
-            if (liveMode) StageTool(text = stringResource(R.string.content_live_list_view), icon = OwnTVIcon.LIST, onClick = onListView)
+            if (liveMode) {
+                StageTool(text = stringResource(R.string.content_live_list_view), icon = OwnTVIcon.LIST, onClick = onListView)
+            }
             Spacer(Modifier.weight(1f))
-            matchSummary?.takeIf { review.isEmpty() }?.let {
+            matchSummary?.takeIf { !state.addonScope && review.isEmpty() }?.let {
                 Text(
                     epgMatchSummaryText(it), style = stageText(16, 600), color = StageColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     // A capped width, not a weight: a second weight split the line and moved Auto-match off the edge.
                     modifier = Modifier.widthIn(max = 620.mpx), textAlign = TextAlign.End,
                 )
             }
-            if (matching) {
-                Row(horizontalArrangement = Arrangement.spacedBy(9.mpx), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.mpx)) {
-                    OwnTVSpinner(sizeDp = 18)
-                    Text(stringResource(R.string.content_epg_matching), style = stageText(18, 700), color = StageColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!state.addonScope) {
+                if (matching) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.mpx), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.mpx)) {
+                        OwnTVSpinner(sizeDp = 18)
+                        Text(stringResource(R.string.content_epg_matching), style = stageText(18, 700), color = StageColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    StageTool(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = vm::autoMatchEpg)
                 }
-            } else {
-                StageTool(text = stringResource(R.string.content_epg_match_button), icon = OwnTVIcon.SPARKLE, onClick = vm::autoMatchEpg)
             }
         }
 
@@ -613,6 +687,16 @@ fun EpgScreen(
         Box(Modifier.fillMaxWidth().weight(1f).padding(top = 18.mpx)) {
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { OwnTVSpinner(sizeDp = 44) }
+                // The add-on selection is active, but its encrypted channel cache is gone or expired.
+                // This is the only add-on empty state: a normal cached list renders in the grid, not
+                // a separate Now/Next list.
+                state.addonScope && state.addonUnavailable -> GuideEmpty(
+                    title = stringResource(R.string.ost_guide_addon_unavailable_title),
+                    body = stringResource(R.string.ost_guide_addon_unavailable_body),
+                    action = onOpenAddonChannels?.let { stringResource(R.string.ost_guide_addon_open) },
+                    actionIcon = OwnTVIcon.LIVE_TV,
+                    onAction = { onOpenAddonChannels?.invoke() },
+                )
                 // No EPG feed added yet → a guide it can't fill. Point the user to EPG Sources.
                 !state.hasEpgSources && state.channels.isEmpty() -> GuideEmpty(
                     title = stringResource(R.string.content_epg_empty),
@@ -629,8 +713,8 @@ fun EpgScreen(
                 state.channels.isEmpty() -> GuideEmpty(title = state.message?.let { epgMessageText(it) } ?: stringResource(R.string.content_epg_no_guide))
                 else -> {
                     val gx = fx(48) + labelW
-                    // The number column fits the longest channel number (38 = three digits).
-                    val numberWidth = maxOf(38f, (state.channels.maxOfOrNull { it.number?.toString()?.length ?: 0 } ?: 0) * 11f).mpx
+                    // Cursor/focus changes reuse the same immutable channel list. Do not scan it per key press.
+                    val numberWidth = remember(state.channels) { guideNumberWidthMpx(state.channels) }.mpx
                     GuideRuler(
                         windowStart = state.windowStart, windowEnd = state.windowEnd, now = liveNow, scrollPx = readScrollPx,
                         modifier = Modifier.padding(start = gx).width(timelineW).height(40.mpx),
@@ -658,6 +742,7 @@ fun EpgScreen(
                                 GuideRow(
                                     vm = vm,
                                     channel = channel,
+                                    addon = state.addonScope,
                                     name = rowName(channel),
                                     dot = playlistMarks[channel.sourceId]?.shownColor,
                                     labelWidth = labelW,
@@ -675,12 +760,13 @@ fun EpgScreen(
                                         inCellMode = true
                                         if (okPreviews(channel)) liveVm.onChannelFocused(channel)
                                     },
-                                    recordingStarts = recordingsByChannel[channel.id].orEmpty(),
-                                    reminderStarts = remindersByChannel[channel.id].orEmpty(),
+                                    recordingStarts = if (state.addonScope) emptySet() else recordingsByChannel[channel.id].orEmpty(),
+                                    reminderStarts = if (state.addonScope) emptySet() else remindersByChannel[channel.id].orEmpty(),
                                     onFocused = {
                                         focusedRow = index
                                         if (cursorTime !in state.windowStart until state.windowEnd) cursorTime = System.currentTimeMillis()
-                                        if (!effectivePreview || !previewOnOk) liveVm.onChannelFocused(channel)
+                                        // Browsing the add-on rows must never open a stream; only OK tunes them.
+                                        if (!state.addonScope && (!effectivePreview || !previewOnOk)) liveVm.onChannelFocused(channel)
                                     },
                                     onCursor = { cursorTime = it },
                                     onShow = { p -> selected = channel to p },
@@ -688,7 +774,7 @@ fun EpgScreen(
                                         val from = stepTarget ?: index
                                         val to = from + delta
                                         when {
-                                            to < 0 -> false // ▲ from the first row: up to the control line
+                                            to < 0 -> sourcesAction != null && sourcesFocus.requestFocus()
                                             to >= state.channels.size -> true
                                             else -> { stepTo(to); true }
                                         }
@@ -799,7 +885,12 @@ fun EpgScreen(
     }
     if (orderOpen) {
         val showEmpty by vm.showEmpty.collectAsStateWithLifecycle()
+        val jioView by liveVm.jioView.collectAsStateWithLifecycle()
         GuideOrderMenu(
+            availabilityLabel = jioView?.takeUnless { state.addonScope }?.let {
+                stringResource(if (it.view == tv.own.owntv.providers.jiotv.JioTvChannelView.ALL) R.string.ost_jio_all_channels else R.string.ost_jio_available_channels)
+            },
+            onAvailability = liveVm::toggleJioView,
             current = sortGuide, onPick = vm::setGuideSort,
             showEmpty = showEmpty, onShowEmpty = vm::setShowEmpty,
             showPreview = guidePreview, onShowPreview = vm::setGuidePreview,
@@ -809,6 +900,7 @@ fun EpgScreen(
     channelMenuFor?.let { ch ->
         GuideChannelMenu(
             channel = ch,
+            addon = state.addonScope,
             isFavorite = ch.id in vm.favoriteChannelIds.collectAsStateWithLifecycle().value,
             epgOffsetValue = vm.currentEpgShift(ch)?.let { liveEpgShiftLabel(it) } ?: stringResource(R.string.content_epg_offset_global_short),
             onWatch = { watch(ch) },
@@ -853,7 +945,7 @@ fun EpgScreen(
             onDismiss = { matchingChannel = null },
         )
     }
-    if (review.isNotEmpty()) {
+    if (visibleReview) {
         val includeLogos by vm.includeGuideLogos.collectAsStateWithLifecycle()
         val settingsVm: tv.own.owntv.features.settings.SettingsViewModel = koinViewModel()
         val chNavEnabled by settingsVm.chNavEnabled.collectAsStateWithLifecycle()
@@ -885,6 +977,7 @@ fun EpgScreen(
 private fun GuideRow(
     vm: EpgViewModel,
     channel: ChannelEntity,
+    addon: Boolean,
     name: String,
     dot: Color?,
     labelWidth: androidx.compose.ui.unit.Dp,
@@ -913,7 +1006,8 @@ private fun GuideRow(
     val programmes by produceState(initialValue = vm.cachedProgrammes(channel), channel.id, windowStart, cacheRevision) {
         value = vm.cachedProgrammes(channel) ?: vm.programmesFor(channel)
         // Still empty: ask again a little later, twice, before the row settles on "No program".
-        repeat(2) {
+        // An add-on row has no asynchronous guide to wait for; its answer is already final.
+        if (!addon) repeat(2) {
             if (value?.isNotEmpty() == true) return@produceState
             delay(3_000)
             value = vm.programmesFor(channel)

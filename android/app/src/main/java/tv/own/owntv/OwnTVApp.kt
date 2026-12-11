@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okio.Path.Companion.toOkioPath
@@ -28,6 +29,7 @@ import tv.own.owntv.core.di.dataModule
 import tv.own.owntv.di.appModule
 import tv.own.owntv.di.nativePlaybackModule
 import tv.own.owntv.di.playerModule
+import tv.own.owntv.features.addons.addonsModule
 import tv.own.owntv.providers.catalog.providerCatalogModule
 import tv.own.owntv.providers.providerAdapterModule
 import tv.own.owntv.providers.providerSessionModule
@@ -144,6 +146,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
                 providerSessionModule,
                 providerCatalogModule,
                 nativePlaybackModule,
+                addonsModule,
                 // The compiled native adapters; their installation ids are read lazily, on the first
                 // Provider Manager resolution, not on the launch path.
                 providerAdapterModule(),
@@ -155,6 +158,22 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         // the player must see provider data whether or not the old catalogue host ever composes.
         runCatching {
             GlobalContext.get().get<tv.own.owntv.providers.sync.ProviderRoomSync>().start()
+        }
+        // Add-on guide consent and scheduling are separate from the core playlist EPG worker.
+        appScope.launch {
+            val koin = GlobalContext.get()
+            val settings = koin.get<tv.own.owntv.core.settings.SettingsRepository>()
+            val guides = koin.get<tv.own.owntv.features.addons.AddonPresetGuides>()
+            settings.activeProfileId.collectLatest { profile ->
+                try {
+                    guides.onProfileActive(profile)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed migration/configuration must not block shell startup. Its consent
+                    // marker stays on disk, and the next app launch can try the migration again.
+                }
+            }
         }
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app
         // is next in the background, never while it is on screen.
@@ -197,12 +216,13 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
     /**
      * App-wide Coil loader that fetches images through the app's OkHttpClient — so posters/logos get
      * the same player-style User-Agent and connection pooling our IPTV requests use (some panels reject
-     * default UAs). Crossfade (120 ms, off on low-RAM) smooths the grid as images stream in. The memory
+     * default UAs). Crossfade (120 ms, off on low-spec hardware) smooths the grid as images stream in. The memory
      * cache stays well below Coil's default ~25% — on a 4K TV every megabyte belongs to the video
      * pipeline, not to channel-logo bitmaps: 15% of the heap up to 64 MB, and 10% on low-RAM devices.
      */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val lowRam = context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+        val lowSpec = tv.own.owntv.core.player.PlayerBudget.of(context).lowSpec
         // The shared client deliberately disables connection retries so catalog/EPG sync owns its retry
         // policy. That setting is harmful for CDN images, though: hosts such as image.tmdb.org publish
         // both IPv6 and IPv4, and some Android TV boxes resolve IPv6 first even when their IPv6 route is
@@ -237,7 +257,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
             // Opaque poster art doesn't need an alpha channel; RGB_565 halves bitmap memory
             // under the deliberately small memory cap.
             .allowRgb565(true)
-            .crossfade(if (lowRam) 0 else 120)
+            .crossfade(if (lowSpec) 0 else 120)
             .build()
     }
 

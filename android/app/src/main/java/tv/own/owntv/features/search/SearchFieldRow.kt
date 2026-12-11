@@ -29,7 +29,7 @@ import tv.own.owntv.ui.theme.mpx
 /**
  * Search's field, with the voice-search microphone on its right where the device has a speech
  * recogniser. What the user says becomes the query, so it searches exactly as typing it would.
- * ▼ from either goes to [focusDown].
+ * ▼ from either enters the results; the voice button uses [focusDown] when there are none.
  */
 @Composable
 internal fun SearchFieldRow(
@@ -37,6 +37,7 @@ internal fun SearchFieldRow(
     onQueryChange: (String) -> Unit,
     fieldFocus: FocusRequester,
     focusDown: FocusRequester,
+    onNavigateDown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.mpx)) {
@@ -44,12 +45,13 @@ internal fun SearchFieldRow(
             query = query,
             onQueryChange = onQueryChange,
             placeholder = stringResource(R.string.search_field_hint),
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(fieldFocus)
-                .focusProperties { down = focusDown },
+            modifier = Modifier.weight(1f).focusRequester(fieldFocus),
+            onNavigateDown = onNavigateDown,
         )
-        VoiceSearchButton(onQuery = onQueryChange, modifier = Modifier.focusProperties { down = focusDown })
+        VoiceSearchButton(
+            onQuery = onQueryChange,
+            modifier = Modifier.focusProperties { down = focusDown },
+        )
     }
 }
 

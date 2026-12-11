@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_addon_filters">Channel filters</string>
+    <string name="ost_addon_groups">Groups</string>
+    <string name="ost_addon_countries">Countries</string>
+    <string name="ost_addon_languages">Languages</string>
+    <string name="ost_addon_unclassified">Unclassified</string>
+    <string name="ost_addon_all_values">All</string>
+    <string name="ost_addon_clear_filters">Clear all</string>
+    <string name="ost_addon_apply_filters">Apply filters</string>
+    <string name="ost_addon_suggested_country">Suggested from your device region</string>
+    <string name="ost_setup_addons_description">Set up TV add-ons without a provider account or playlist.</string>
+    <string name="ost_setup_addon_sources_description">Connect a provider, set up add-ons, or skip this step.</string>
+    <string name="ost_epg_presets_title">TV guide presets</string>
+    <string name="ost_epg_presets_notice">Optional third-party guides. Review the address and use only where permitted. Nothing downloads until you select Add &amp; sync.</string>
+    <string name="ost_epg_presets_empty">No presets are available. You can still add an XMLTV address manually.</string>
+    <string name="ost_preset_guide_heading">Add-on guides</string>
+    <string name="ost_preset_guide_scope">Only used for this profile’s add-on channels. %1$s</string>
+    <string name="ost_preset_guide_syncing">Waiting for or importing the add-on guide…</string>
+    <string name="ost_preset_guide_storage">Could not save the add-on guide.</string>
+    <string name="ost_preset_guide_network">Could not download the add-on guide.</string>
+    <string name="ost_preset_guide_document">The add-on guide is not a complete, valid XMLTV document.</string>
+    <string name="ost_preset_guide_limit">The add-on guide exceeds a download or processing limit.</string>
+    <string name="ost_preset_guide_no_bindings">This preset has no verified add-on channel mappings.</string>
+    <string name="ost_preset_guide_no_match">The guide contains none of this preset’s verified channel IDs.</string>
+    <string name="ost_preset_guide_no_window">No usable programmes were found in the current guide window.</string>
+    <string name="ost_preset_guide_kept">%1$s Last import kept: %2$s</string>
+    <string name="ost_guide_addon_scope">Add-on channels</string>
+    <string name="ost_guide_addon_unavailable_title">Add-on channels unavailable</string>
+    <string name="ost_guide_addon_unavailable_body">The cached add-on channel list is no longer available. Choose another source, or process channels in Add-ons.</string>
+    <string name="ost_preset_guide_refresh_save_failed">Could not save the refresh setting. Open the guide options and try again.</string>
+    <string name="ost_preset_guide_resync_unavailable">Could not re-sync this add-on guide. Try again or add it from the guide presets.</string>
+</resources>

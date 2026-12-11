@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <string name="app_icon_restart_message">You chose a new icon and logo. They take effect after OpenStream TV restarts.</string>
+    <string name="app_icon_restart_title">Restart OpenStream TV?</string>
+    <string name="auto_start_notification_text">OpenStream TV کاتێک تەلەڤیزیۆنەکە هەڵدەستێتەوە دەکرێتەوە</string>
+    <string name="common_own_tv_user">بەکارهێنەری OpenStream TV</string>
+    <string name="companion_add_page_title">OpenStream TV — زیادکردنی سەرچاوە</string>
+    <string name="companion_backup_description">فایلێکی پاشەکەوتی OpenStream TV هەڵبژێرە (.own، یان .jsonی کۆنتر) و ناردن دابگرە. دەگوازرێتەوە بۆ تیڤییەکە — ڕیمۆتەکە هەڵبگرە و لەوێ هەڵبژێرە چی بگەڕێنرێتەوە.</string>
+    <string name="companion_backup_page_title">OpenStream TV — گەڕاندنەوەی پاشەکەوت</string>
+    <string name="companion_download_description">تیڤییەکەت فایلێکی پاشەکەوتی OpenStream TVی ئامادە کردووە. دوگمەکە دابگرە بۆ پاشەکەوتکردنی لەسەر ئەم ئامێرە (owntv-backup.own). لە شوێنێکی پارێزراو بیهێڵەرەوە — دواتر دەتوانیت لێیەوە بیگەڕێنیتەوە.</string>
+    <string name="companion_download_page_title">OpenStream TV — داگرتنی پاشەکەوت</string>
+    <string name="companion_edit_page_title">OpenStream TV — دەستکاریکردنی سەرچاوە</string>
+    <string name="companion_image_page_title">OpenStream TV — وێنەی پاشبنەما</string>
+    <string name="companion_pin_page_title">OpenStream TV — PIN بنووسە</string>
+    <string name="companion_saved_page_title">OpenStream TV — نێردرا</string>
+    <string name="content_epg_own_player">لێدەری OpenStream TV</string>
+    <string name="content_exit_owntv">دەرچوون لە OpenStream TV؟</string>
+    <string name="content_storage_folder_fallback">بوخچەی داگرتنەکەت ئێستا بەردەست نییە، بۆیە داگرتنەکان لە بوخچەی تایبەتی OpenStream TV پاشەکەوت دەکرێن تا دەگەڕێتەوە.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="local_auto_sync_accept_body"><xliff:g id="device">%1$s</xliff:g> wants to sync with this device by itself whenever OpenStream TV is open on both. Only what you allow on this device comes in, and either device can turn it off.</string>
+    <string name="local_auto_sync_listen_description">On: paired devices can auto-sync with this one whenever OpenStream TV is open here. Off: only while Sync mode is on.</string>
+    <string name="local_sync_browser_body">ئەم ناونیشانە بۆ ئەپی OpenStream TVە لەسەر ئامێرە ترەکەت. لەوێ هاوکاتکردنی ناوخۆیی بکەرەوە و ئەم ئامێرە لە لیستەکە هەڵبژێرە.</string>
+    <string name="local_sync_browser_title">هاوکاتکردنی ناوخۆیی OpenStream TV</string>
+    <string name="local_sync_error_unreachable">This device could not be reached. On it, open OpenStream TV → More → Local sync and turn Sync mode on. Both devices must be on the same Wi-Fi.</string>
+    <string name="player_trailer_blocked_title">ئەم ترەیلەرە ناتوانرێت’ لە OpenStream TV پەخش بکرێت</string>
+    <string name="recording_failed_drm">ئەم کەناڵە بە DRM-پارێزراوە, بۆیە دەکرێت سەیر بکرێت بەڵام تۆمار ناکرێت. ئەم پاراستنە لەلایەن دابینکەرەکەتەوەیە, نەک OpenStream TV.</string>
+    <string name="recovery_title">OpenStream TV نەیتوانی بنکەدراوەکەی بکاتەوە</string>
+    <string name="settings_app_icon_sheet_mobile">How OpenStream TV appears on your home screen. The app restarts once.</string>
+    <string name="settings_app_icon_summary">Color of the OpenStream TV icon and logo</string>
+    <string name="settings_app_startup_description">OpenStream TV لە کاتی دەستپێکردندا چی دەکاتەوە</string>
+    <string name="settings_auto_start_boot_description">کاتێک تیڤی دەکرێتەوە OpenStream TV بکەرەوە</string>
+    <string name="settings_auto_start_wake_description">کاتێک تیڤی لە خەو بەخەبەر دێت OpenStream TV بکەرەوە</string>
+    <string name="settings_catchup_player_internal">لێدەری OpenStream TV</string>
+    <string name="settings_dns_toggle_description">Resolve all OpenStream TV domain lookups through a custom DNS server.</string>
+    <string name="settings_ffmpeg_audio_description">کراوە: ExoPlayer دەتوانێت ئەو دەنگانەش دیکۆد بکات کە ئامێرەکەت دیکۆدەری بۆ نییە، وەک DTS، TrueHD یان MP2. دیکۆدەرەکانی خودی ئامێر هێشتا یەکەمن. کوژاوە: ExoPlayer تەنها دیکۆدەری ئامێر بەکاردێنێت. mpv هەمیشە بە FFmpeg دیکۆد دەکات. گۆڕینی ئەمە OpenStream TV دووبارە دەست پێدەکاتەوە.</string>
+    <string name="settings_ffmpeg_audio_restart_message">دیکۆدەری دەنگ دوای دووبارە دەستپێکردنەوەی OpenStream TV دەگۆڕێت.</string>
+    <string name="settings_help_app_icon">The OpenStream TV icon on your TV’s home screen. The launcher may take a moment to show the change.</string>
+    <string name="settings_help_auto_start_boot">Opens OpenStream TV by itself once the TV has started up, on the screen chosen in App startup. Android lets an app open by itself only when it may display over other apps, so turning this on opens that permission’s screen. Some TVs do not offer it, and then auto start cannot work there.</string>
+    <string name="settings_help_auto_start_wake">Opens OpenStream TV each time the TV wakes from sleep, also when you woke it for another app. If App startup opens a channel, every wake-up starts that stream. While this is on, OpenStream TV keeps a small background service with a silent notification. Like auto start on boot, it needs permission to display over other apps.</string>
+    <string name="settings_help_bg_background">Stage draws OpenStream TV’s own soft colors. Picture shows a picture of yours behind every screen. Plain is a flat dark fill.</string>
+    <string name="settings_help_brand_accent">The OpenStream TV logo in the menu, About and setup shows its play triangle in your accent color. The icon on the home screen keeps its own colors.</string>
+    <string name="settings_help_check_updates">Looks on GitHub for a newer OpenStream TV now and offers to install it. Your playlists, favorites and settings stay as they are.</string>
+    <string name="settings_help_fonts">The font used across OpenStream TV, and how large text is drawn. Popups use the same font.</string>
+    <string name="settings_help_pip">Press Home or open another app while a video plays full screen or in the mini-player, and it keeps playing in a small window over the rest of the TV. Open OpenStream TV again to bring it back full screen; close the window to stop playback. Multiview stays in OpenStream TV.</string>
+    <string name="settings_help_startup">What OpenStream TV shows when it starts: Home, the channel you watched last, your favorites, or a channel you pick.</string>
+    <string name="settings_help_theme">Dark is what OpenStream TV is designed for. System follows the TV’s own setting where it has one; Light suits a bright room.</string>
+    <string name="settings_help_update_startup">Looks for a new version each time OpenStream TV starts and tells you when there is one. Nothing is installed without asking.</string>
+    <string name="settings_language_contribution_description">Scan the QR code or open the link to choose any available language and contribute across all six OpenStream TV translation components.</string>
+    <string name="settings_language_contribution_qr_description">QR code for the OpenStream TV translation project overview</string>
+    <string name="settings_language_help_translate">Help translate OpenStream TV into your language</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_pick_help">Use <xliff:g id="language">%1$s</xliff:g> in OpenStream TV, whatever language the TV is set to.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="settings_language_system_help">OpenStream TV follows the language of the TV (now <xliff:g id="language">%1$s</xliff:g>). Pick one below to use it in OpenStream TV only.</string>
+    <string name="settings_live_tune_timeout_description">If a live channel has shown no picture by this time, OpenStream TV stops trying and tells you, instead of leaving a black screen while it works through every player it has. Never keeps trying, which can take well over a minute on a channel your provider has removed. Waits your provider asks for are not counted.</string>
+    <string name="settings_metadata_clear_advanced_message">کلیلی API ی TMDB و ناونیشانی سێرڤەری خۆ-میوانداریت لەسەر ئەم ئامێرە دەسڕدرێنەوە، و OpenStream TV دەگەڕێتەوە بۆ خزمەتگوزاری هاوبەشی ناوەکی بە بەشی ڕۆژانەی خۆی.</string>
+    <string name="settings_metadata_fair_share">خزمەتگوزاری ناوەکی لەنێوان هەموو بەکارهێنەرانی OpenStream TV هاوبەشە. ئەگەر هەر بەشێکی خولەکی، کاتژمێری یان ڕۆژانە تەواو بێت، وردەکارییەکانی TMDB ڕادەوەستن تا ئەو ماوەیە دووبارە دەست پێدەکاتەوە؛ زانیاری لیستی پەخش بەردەوام کار دەکات. کلیل یان Workerـی خۆت ئەم بەشە لادەبات.</string>
+    <string name="settings_metadata_shared_worker_description">OpenStream TV Worker · بێ ڕێکخستن</string>
+    <string name="settings_open_subtitles_access_priority">هەردووکیان بەتاڵ بهێڵەرەوە بۆ Workerـی هاوبەشی OpenStream TV. URLی Workerـی تایبەت لە کلیلی API ی ڕاستەوخۆ پێشترە. دانیشتنی هەژمار تایبەتە بە هەر پرۆفایلێک.</string>
+    <string name="settings_proxy_description">هەموو هاتوچۆ و پەخشی OpenStream TV لە ڕێگەی پرۆکسییەکی HTTP بنێرە.</string>
+    <string name="settings_recording_timers_inexact">ئەم ئامێرە ڕێگە بە OpenStream TV نادات ئاگادارکەرەوەی ورد دابنێت, بۆیە لەوانەیە تۆمارکردن چەند خولەکێک درەنگ دەست پێ بکات. تۆمارکردن زووتر دەست پێ دەکات بۆ قەرەبووکردنەوەی ئەمە.</string>
+    <string name="settings_restore_remote_description">لە هەر ئامێرێکدا کە وێبگەڕی هەبێت و لەسەر هەمان Wi-Fi بێت — تەلەفۆن، کۆمپیوتەر یان تیڤییەکی تر — QR سکان بکە (یان URL بکەرەوە)، ئەم PIN بنووسە، فایلی پاشەکەوتی OpenStream TVـەکەت هەڵبژێرە و بینێرە. پاشان لێرە هەڵدەبژێریت چی بگەڕێنرێتەوە.</string>
+    <string name="settings_sources_probe_unknown">OpenStream TV could not work out how many channels this provider allows.</string>
+    <string name="settings_sources_probe_warning">Many providers never say how many channels you may watch at the same time, so OpenStream TV finds out by opening a few and seeing which ones survive. Anything playing now will stop, and this can take up to two minutes.</string>
+    <string name="settings_surround_forced_description">Surround — send Dolby/DTS to a real 5.1/7.1 receiver. If it goes silent or stutters, OpenStream TV still falls back to stereo and tells you.</string>
+    <string name="setup_byo_source_description">OpenStream TV لێدەرێکە — سەرچاوەی Xtream، M3U یان Stalker ی خۆت بهێنە.</string>
+    <string name="setup_disclaimer">OpenStream TV تەنها لێدەرێکی میدیایە. هیچ کەناڵ، لیستی پەخش یان ناوەڕۆکێکی تێدا نییە. تۆ بەرپرسیاری زیادکردنی سەرچاوەکانی Xtream، M3U یان Stalker ی خۆتی کە بە شێوەیەکی یاسایی دەستت پێیان دەگات.</string>
+    <string name="setup_line_app_icon">OpenStream TV چۆن لەسەر شاشەی سەرەکی تیڤییەکە دەردەکەوێت</string>
+    <string name="setup_line_app_icon_mobile">OpenStream TV چۆن لەسەر شاشەی سەرەکی ئامێرەکەت دەردەکەوێت</string>
+    <string name="setup_set_up_owntv">ڕێکخستنی OpenStream TV</string>
+    <string name="setup_sync_device_description">هەموو شتێک لە ئامێری OpenStream TVی ترتەوە بە Wi-Fi کۆپی بکە</string>
+    <string name="setup_welcome_title">بەخێربێیت بۆ OpenStream TV</string>
+    <string name="sports_alerts_footnote">کاتێک OpenStream TV داخراوە, ئاگادارکردنەوەکان زۆرجار لە ماوەی خولەکێکدا دەگەن. ئەگەر مۆبایلەکە ماوەیەکی زۆر بێجووڵە و بە شاشەی کوژاوە مابێتەوە, ڕەنگە Android تا نزیکەی 15 خولەک دوايان بخات. کارتی ئەنجامی ڕاستەوخۆ دوا ناکەوێت.</string>
+    <string name="sports_alerts_when_closed">ئاگادارکردنەوە کاتێک OpenStream TV داخراوە</string>
+    <string name="sports_no_playlist_body">ئەنجامەکان, خشتەکان و ئاگادارکردنەوەکان بەبێ لیستی پەخشیش کار دەکەن. بە لیستی پەخشێک, OpenStream TV هەموو ئەو کەناڵانە دەدۆزێتەوە کە ئەم یارییە پەخش دەکەن.</string>
+    <string name="sports_sport_buttons_description">وەرزشەکانی من: تەنها ئەوانەی هەڵتبژاردوون. هەموو وەرزشەکان: هەموو ئەو خولانەی OpenStream TV دەیانناسێت, کە بارکردنیان کاتی زیاتر دەخایەنێت.</string>
+    <string xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="update_ready">OpenStream TV v<xliff:g id="available">%1$s</xliff:g> ئامادەیە (وەشانی ئێستات v<xliff:g id="current">%2$s</xliff:g>ـە).</string>
+</resources>

@@ -34,6 +34,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -60,6 +62,7 @@ import tv.own.owntv.ui.components.LocalRemoteShortcuts
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
 import tv.own.owntv.ui.components.displayText // PlayerFailureReason.displayText, for the error overlay
+import tv.own.owntv.ui.theme.LocalGlass
 import tv.own.owntv.ui.theme.gradientWash
 
 /**
@@ -142,6 +145,8 @@ fun PlayerHud(
     // D-pad focus off the overlay. The existing dialog guard below covers only the HUD's OWN dialogs;
     // shell-level overlays need this flag. Default false = no behavior change for other callers.
     inert: Boolean = false,
+    /** Hide all HUD chrome during an add-on handoff without disposing its state or key owner. */
+    chromeSuppressed: Boolean = false,
     onChannelUp: (() -> Unit)? = null,
     onChannelDown: (() -> Unit)? = null,
     // Live: open the channel-list overlay (Left while the controls are hidden). Null = not a live channel.
@@ -234,6 +239,9 @@ fun PlayerHud(
     onToastOk: (() -> Unit)? = null,
     // Live only: the Sources button and its list. Null hides the button.
     sources: HudSources? = null,
+    /** Previous eligible channels, most recently played first; never includes the fullscreen tune. */
+    recentLiveChannels: List<tv.own.owntv.core.database.entity.ChannelEntity> = emptyList(),
+    onSelectRecentLiveChannel: ((tv.own.owntv.core.database.entity.ChannelEntity) -> Unit)? = null,
 ) {
     // Nothing that ticks is read in this root scope: with the controls hidden it used to recompose
     // the whole HUD once a second for a position nobody could see. The offset, the archive clock and the
@@ -272,8 +280,11 @@ fun PlayerHud(
 
     var dialog by remember { mutableStateOf(HudDialog.NONE) }
     val playFocus = remember { FocusRequester() }
+    val volumeFocus = remember { FocusRequester() }
+    val recentsFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val catchFocus = remember { FocusRequester() }
+    val handoffFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
     // The timeline, and whether the next reveal of the controls lands on it rather than Play.
     val seekFocus = remember { FocusRequester() }
@@ -291,6 +302,7 @@ fun PlayerHud(
         nextCardDue && !autoNextDismissed
 
     var controlsVisible by remember { mutableStateOf(true) }
+    val handoffPolicy = if (chromeSuppressed) PlayerHudHandoffPolicy.SUPPRESSED else PlayerHudHandoffPolicy.NORMAL
     var showInfo by remember { mutableStateOf(false) } // stream technical-info overlay
     // Used only by "Report this stream", which writes the current readout into the playback log.
     val reportContext = androidx.compose.ui.platform.LocalContext.current
@@ -300,7 +312,7 @@ fun PlayerHud(
     // First Back hides the controls (instead of leaving the channel); with the controls already hidden
     // this handler is disabled, so Back falls through to the shell, which exits the player. Also disabled
     // while an error/dialog is up (a dialog handles its own Back; an error should exit).
-    BackHandler(enabled = controlsVisible && !forceShow) { controlsVisible = false }
+    BackHandler(enabled = controlsVisible && !forceShow && !chromeSuppressed) { controlsVisible = false }
     // Channel zap (live only): a brief "now watching" card on up/down without revealing the full HUD.
     val canZap = onChannelUp != null && onChannelDown != null
     var channelFlash by remember { mutableIntStateOf(0) }
@@ -432,26 +444,42 @@ fun PlayerHud(
         }
     }
     // Back cancels digit entry before it hides/exits controls.
-    BackHandler(enabled = digitsActive) { digitBuffer = ""; tuneOsd = null }
+    BackHandler(enabled = digitsActive && !chromeSuppressed) { digitBuffer = ""; tuneOsd = null }
 
     // Only for the "report this stream" button, whose readout is now gathered off the main thread.
     val hudScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    LaunchedEffect(forceShow) { if (forceShow) controlsVisible = true }
-    LaunchedEffect(controlsVisible, player) { if (controlsVisible) player.refreshStreamChips() }
+    LaunchedEffect(forceShow, handoffPolicy) {
+        controlsVisible = handoffPolicy.forceShow(controlsVisible, forceShow)
+    }
+    LaunchedEffect(controlsVisible, player, handoffPolicy) {
+        if (handoffPolicy.showsControls(controlsVisible)) player.refreshStreamChips()
+    }
     DisposableEffect(showInfo, player) {
         if (showInfo) player.refreshStreamChips()
         player.setBitrateTrackingEnabled(showInfo)
         onDispose { player.setBitrateTrackingEnabled(false) }
     }
-    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert) {
-        // Don't auto-hide under an overlay — hiding is what triggers the catch-all focus grab below.
-        if (controlsVisible && !forceShow && !inert) { delay(4500); controlsVisible = false }
+    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, handoffPolicy) {
+        // Don't auto-hide under an overlay or handoff — preserve the user's visibility state.
+        if (handoffPolicy.canAutoHide(controlsVisible, forceShow, inert)) {
+            delay(4500)
+            controlsVisible = false
+        }
     }
-    LaunchedEffect(controlsVisible, error, dialog, inert, showNextCard) {
+    LaunchedEffect(chromeSuppressed) {
+        if (chromeSuppressed) {
+            // A track/source dialog belongs to the outgoing channel. Preserve the visibility
+            // choice, not the old controls' dialog or pending seek focus.
+            dialog = HudDialog.NONE
+            focusSeekOnShow = false
+            runCatching { handoffFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(controlsVisible, error, dialog, inert, showNextCard, chromeSuppressed) {
         // Never steal focus while a dialog is open (its rows own it) or while a shell overlay is up
         // (inert — the overlay owns the D-pad); when either closes this re-runs and hands focus back.
-        if (dialog != HudDialog.NONE || inert) return@LaunchedEffect
+        if (dialog != HudDialog.NONE || inert || chromeSuppressed) return@LaunchedEffect
         // The next-episode countdown card owns focus while it's up so Play now / Cancel are reachable.
         if (showNextCard) { runCatching { nextFocus.requestFocus() }; return@LaunchedEffect }
         if (controlsVisible) {
@@ -489,7 +517,7 @@ fun PlayerHud(
             // during live playback can only mean "tune to this channel", and swallowing both KeyDown and
             // KeyUp keeps a half-typed number from leaking into whatever else is focused underneath.
             // onTuneToNumber is null outside fullscreen live (see OwnTVShell), so nothing else is affected.
-            if (onTuneToNumber != null && !inert && dialog == HudDialog.NONE) {
+            if (onTuneToNumber != null && !inert && !chromeSuppressed && dialog == HudDialog.NONE) {
                 val digit = keyToDigit(e.key)
                 if (digit != null) {
                     if (e.type == KeyEventType.KeyUp) {
@@ -526,11 +554,10 @@ fun PlayerHud(
             // A dedicated TV channel key belongs to the channel player for the whole session. Handle it
             // before configurable browse shortcuts so an OSD button, an engine handoff, or a paging binding
             // cannot temporarily claim it. KeyUp is swallowed too, keeping the complete press inside the HUD.
-            if (canZap && (e.key == Key.ChannelUp || e.key == Key.ChannelDown)) {
-                if (e.type == KeyEventType.KeyDown) {
-                    zap(zapDirection(up = e.key == Key.ChannelUp, remoteOptions))
-                }
-                return@onPreviewKeyEvent true
+            when (handoffPolicy.routePreviewKey(e.key, e.type == KeyEventType.KeyDown, canZap, remoteOptions, zap)) {
+                PlayerHudHandoffPolicy.PreviewKeyRoute.CONSUMED -> return@onPreviewKeyEvent true
+                PlayerHudHandoffPolicy.PreviewKeyRoute.PASS_THROUGH -> return@onPreviewKeyEvent false
+                PlayerHudHandoffPolicy.PreviewKeyRoute.CONTINUE -> Unit
             }
             // Configured player shortcuts run inside this original, stable preview handler. Direct
             // tune above has first priority, so number keys keep changing live channels fullscreen.
@@ -642,12 +669,28 @@ fun PlayerHud(
             }
         },
     ) {
+        if (!handoffPolicy.showsChrome) {
+            // A stable, non-semantic focus target prevents focus from escaping to UI underneath while
+            // all interactive HUD descendants are removed. CH+/CH- are still handled by the root above.
+            Box(
+                Modifier.fillMaxSize().focusRequester(handoffFocus)
+                    .clearAndSetSemantics { hideFromAccessibility() }
+                    .focusable(),
+            )
+            return@Box
+        }
         if (!controlsVisible && !showNextCard) {
             Box(
                 Modifier.fillMaxSize().focusRequester(catchFocus).focusable()
                     .onKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key != Key.Back) { controlsVisible = true; true } else false },
             )
         }
+
+        // The Final Player's Global Scrim: the whole picture is slightly darkened while the HUD is
+        // up, so the chrome stays readable on a bright stadium/scoreboard frame. It is plain
+        // translucency — never a blur — and it disappears with the controls. Drawn before the info
+        // overlay so that overlay keeps its own contrast.
+        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(PLAYER_HUD_SCRIM_ALPHA)))
 
         // Stream technical info — drawn over everything (and kept up even when the controls auto-hide), so
         // you can read live bitrate/buffer while watching. Toggled from the bottom bar's info button.
@@ -672,7 +715,7 @@ fun PlayerHud(
                 // mpv paths publish their metadata after an async resolve, which would show the old channel.
                 val named = tuned ?: zapChannel
                 if (named != null) {
-                    ChannelOsdCard(title = named.name, subtitle = named.number?.let { stringResource(R.string.player_channel_number, it) }, logoUrl = named.logoUrl, guide = zapGuide)
+                    ChannelOsdCard(title = named.name, logoUrl = named.logoUrl, guide = zapGuide)
                 } else {
                     ChannelCard(player, guide = zapGuide)
                 }
@@ -694,23 +737,15 @@ fun PlayerHud(
         RecordingBadge(modifier = Modifier.align(Alignment.TopEnd))
 
         if (controlsVisible) {
-            // Scrims: a FLAT semi-transparent panel behind the controls, feathered to transparent only at
-            // the inner edge. A pure gradient faded out exactly where the chips and the Now/Next text sit,
-            // so those washed out on bright scenes; a hard-edged band would instead draw a visible seam
-            // across the picture. The colour stops give the panel first, then the feather.
+            // Feather only the top strip. The Now Playing glass is the sole bottom backdrop;
+            // a second scrim under it would darken the picture even at low glass opacity.
+            val shade = if (LocalGlass.current.enabled) PLAYER_GLASS_OPACITY_SCALE else 1f
             Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(210.dp)
                 .gradientWash(
                     vertical = true,
-                    0.0f to hudShade(0.72f),
-                    0.5f to hudShade(0.68f),
+                    0.0f to hudShade(0.84f).let { it.copy(alpha = it.alpha * shade) },
+                    0.48f to hudShade(0.78f).let { it.copy(alpha = it.alpha * shade) },
                     1.0f to Color.Transparent,
-                ))
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(260.dp)
-                .gradientWash(
-                    vertical = true,
-                    0.0f to Color.Transparent,
-                    0.45f to hudShade(0.68f),
-                    1.0f to hudShade(0.78f),
                 ))
 
             // The active engine (MPV/EXO) leads the mini chips so users can always tell which player is on.
@@ -721,68 +756,79 @@ fun PlayerHud(
                 player, isLive, listOfNotNull(engineChip) + streamChips.ifEmpty { listOfNotNull(videoRes) }, duration, onBack,
                 modifier = Modifier.align(Alignment.TopStart),
                 below = matchLine,
-                trailing = if (error == null) liveEpgCard else null,
-                // Hidden behind an error overlay along with the rest of the chrome: a clock ticking
-                // over a failure message just draws the eye to the wrong thing.
-                centre = if (error == null) {
-                    { PlayerClock(watchingMs = watchingWallMs?.invoke()) }
-                } else null,
+                // The clock card is always the top-right corner of the Final Player. It carries the
+                // archive's own instant beside the current one when a replay is on screen.
+                watchingMs = watchingWallMs?.invoke(),
+                showClock = error == null,
             )
 
             // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
             // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
             if (error == null) {
-                CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, modifier = Modifier.align(Alignment.Center))
-
                 val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
                 val reportSavedMessage = stringResource(R.string.player_report_saved)
 
-                BottomBar(
-                    seekFocus = seekFocus,
-                    player = player, isLive = isLive, position = { position.value }, duration = duration,
-                    volume = volume, audioCount = audioCount, subCount = subCount, zoomMode = zoomMode,
-                    speedLabel = formatSpeed(speed),
-                    onScrubLive = onScrubLive, timeshiftOffset = timeshiftOffset, onGoToLive = onGoToLive,
-                    liveProgrammes = liveProgrammes,
-                    liveGaps = liveGaps,
-                    onOpenJumpBack = if (onJumpBack != null || onOpenArchive != null) { { hudScope.launch { if (onOpenArchive?.invoke() != true) dialog = HudDialog.JUMP_BACK } } } else null,
-                    jumpBackIsArchive = catchupOpensArchive,
-                    onPreviousChannel = onPreviousChannel,
-                    onOtherChannels = onOtherChannels, otherChannelsCount = otherChannelsCount,
-                    hasSources = sources != null,
-                    compatMode = compatMode, onToggleCompatMode = toggleCompat,
-                    vodOnExo = vodOnExo, onToggleVodEngine = toggleVod,
-                    onInfo = { showInfo = !showInfo }, infoOn = showInfo,
-                    onReport = {
-                        val meta = player.currentMeta.value
-                        // The readout is gathered on the player's own thread now, so the report is
-                        // written from a coroutine. The confirmation still flashes immediately — the user
-                        // pressed a button and must see it acknowledged.
-                        // Read at the press, not per tick.
-                        val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
-                        hudScope.launch {
-                            val snapshot = buildString {
-                                appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
-                                appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
-                            }
-                            PlaybackErrorLog.report(
-                                context = reportContext,
-                                engine = engineChip ?: "?",
-                                live = isLive,
-                                title = meta.title,
-                                snapshot = snapshot,
-                            )
-                        }
-                        engineMsg = reportSavedMessage
-                        engineFlash++
+                PlayerHudControlLayout(
+                    transport = {
+                        CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus)
                     },
-                    favorite = favorite, onToggleFavorite = onToggleFavorite,
-                    onOpenDialog = { requested ->
-                        if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
-                    }, onPip = onPip, onAudioMode = onAudioMode, nativeControlsLimited = nativeControlsLimited,
-                    onMultiview = onMultiview, onRecordThis = onRecordThis, recordingThis = recordingThis, onBack = onBack,
-                    modifier = Modifier.align(Alignment.BottomStart),
-                )
+                ) {
+                    BottomBar(
+                        seekFocus = seekFocus,
+                        playFocus = playFocus,
+                        volumeFocus = volumeFocus,
+                        recentsFocus = recentsFocus,
+                        player = player, isLive = isLive, position = { position.value }, duration = duration,
+                        volume = volume, audioCount = audioCount, subCount = subCount, zoomMode = zoomMode,
+                        speedLabel = formatSpeed(speed),
+                        onScrubLive = onScrubLive, timeshiftOffset = timeshiftOffset, onGoToLive = onGoToLive,
+                        liveProgrammes = liveProgrammes,
+                        liveGaps = liveGaps,
+                        onOpenJumpBack = if (onJumpBack != null || onOpenArchive != null) { { hudScope.launch { if (onOpenArchive?.invoke() != true) dialog = HudDialog.JUMP_BACK } } } else null,
+                        jumpBackIsArchive = catchupOpensArchive,
+                        onPreviousChannel = onPreviousChannel,
+                        onOtherChannels = onOtherChannels, otherChannelsCount = otherChannelsCount,
+                        hasSources = sources != null,
+                        compatMode = compatMode, onToggleCompatMode = toggleCompat,
+                        vodOnExo = vodOnExo, onToggleVodEngine = toggleVod,
+                        onInfo = { showInfo = !showInfo }, infoOn = showInfo,
+                        onReport = {
+                            val meta = player.currentMeta.value
+                            // The readout is gathered on the player's own thread now, so the report is
+                            // written from a coroutine. The confirmation still flashes immediately — the user
+                            // pressed a button and must see it acknowledged.
+                            // Read at the press, not per tick.
+                            val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
+                            hudScope.launch {
+                                val snapshot = buildString {
+                                    appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
+                                    appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
+                                }
+                                PlaybackErrorLog.report(
+                                    context = reportContext,
+                                    engine = engineChip ?: "?",
+                                    live = isLive,
+                                    title = meta.title,
+                                    snapshot = snapshot,
+                                )
+                            }
+                            engineMsg = reportSavedMessage
+                            engineFlash++
+                        },
+                        favorite = favorite, onToggleFavorite = onToggleFavorite,
+                        onOpenDialog = { requested ->
+                            if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
+                        }, onPip = onPip, onAudioMode = onAudioMode, nativeControlsLimited = nativeControlsLimited,
+                        onMultiview = onMultiview, onRecordThis = onRecordThis, recordingThis = recordingThis,
+                        // The live guide's programme header, now inside the Now Playing panel rather than
+                        // floating over the top-right of the picture.
+                        guideHeader = liveEpgCard,
+                        // Recents keep the exact live-only/visibility/dialog gating they had as a strip.
+                        recentChannels = if (isLive && !inert && !showInfo && dialog == HudDialog.NONE) recentLiveChannels else emptyList(),
+                        onSelectRecentChannel = onSelectRecentLiveChannel,
+                        onBack = onBack,
+                    )
+                }
             }
         }
 
@@ -919,6 +965,7 @@ fun PlayerHud(
         }
     }
 
+    if (!handoffPolicy.showsChrome) return
     when (dialog) {
         // Track lists are SNAPSHOT once when the dialog opens (re-polled only while still empty —
         // heavy HDR/DTS streams report their tracks late). Reading player.xxxTracks() directly in

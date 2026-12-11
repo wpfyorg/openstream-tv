@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -63,10 +65,17 @@ import tv.own.owntv.features.setup.AddSourceChooserScreen
 import tv.own.owntv.features.setup.AddSourceScreen
 import tv.own.owntv.features.setup.RemoteSetupScreen
 import tv.own.owntv.ui.components.OwnTVSpinner
+import tv.own.owntv.features.providers.ProviderLogo
+import tv.own.owntv.features.providers.providerName
+import tv.own.owntv.features.sources.SourceInventoryItem
+import tv.own.owntv.features.sources.SourceInventoryKind
+
+/** The D-pad mark used by the panel's key hints; one literal per file for the i18n inventory. */
+private const val ActionsHint = "▶"
 
 /** List / add / re-sync / delete the active profile's IPTV sources. */
 @Composable
-fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, onOpenLiveTv: (() -> Unit)? = null) {
     val vm: SettingsViewModel = koinViewModel()
     val profileSettings = org.koin.compose.koinInject<tv.own.owntv.core.settings.SettingsRepository>()
     val profileDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.ProfileDao>()
@@ -78,10 +87,12 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val inventory by vm.inventory.collectAsStateWithLifecycle()
+    val activation by vm.sourceActivation.collectAsStateWithLifecycle()
+    val defaultId by vm.defaultSourceId.collectAsStateWithLifecycle()
     val importState by vm.importState.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val playlistAutoRefresh by vm.playlistAutoRefresh.collectAsStateWithLifecycle()
-    val defaultId by vm.defaultSourceId.collectAsStateWithLifecycle()
     val sourceExpiry by vm.sourceExpiry.collectAsStateWithLifecycle()
     val sourceTest by vm.sourceTest.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingSourceIds.collectAsStateWithLifecycle()
@@ -91,12 +102,11 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val defaultPortalName = stringResource(R.string.setup_default_portal)
 
     var showAdd by remember { mutableStateOf(false) }
-    // Within "Add source": null = the provider chooser, else the chosen path.
     var addMode by remember { mutableStateOf<AddMode?>(null) }
     var typeM3uFromPairedPhone by remember { mutableStateOf(false) }
-    // The native Provider Manager, opened from the add-source chooser: sign-in, provider switch and
-    // sign-out with its own controls and dialogs. It is the only way a playlist can be added here.
+    // Native account management is separate from manual playlists and add-on setup.
     var showProviders by remember { mutableStateOf(false) }
+    var showAddons by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SourceEntity?>(null) }
     // Within "Edit source": the Remote page that edits it from a browser on another device.
     var editRemote by remember { mutableStateOf(false) }
@@ -112,9 +122,14 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // edit/re-sync/delete closes, focus lands back inside the list — on the same row if it survived,
     // else the nearest neighbour that slid into its slot, else the first row, else "Add Source".
     var contextId by remember { mutableStateOf<Long?>(null) }
+    var contextRef by remember { mutableStateOf<tv.own.owntv.features.sources.SourceSelectionRef?>(null) }
     var contextIndex by remember { mutableStateOf(-1) }
     val contextFocus = remember { FocusRequester() }
     val firstRowFocus = remember { FocusRequester() }
+
+    LaunchedEffect(showAddons, showProviders) {
+        if (!showAddons && !showProviders) vm.refreshAddonAvailability()
+    }
 
     // Whenever the list view is showing (no add form / edit form / delete dialog on top), restore
     // focus inside the list — not on "Add Source" as before, which is what pushed focus out of the
@@ -123,9 +138,9 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         if (showAdd || editingSource != null || confirmDelete != null) return@LaunchedEffect
         kotlinx.coroutines.delay(120)
         val targetId = contextId
-        if (targetId != null && sources.any { it.id == targetId }) {
+        if (targetId != null && inventory.any { it.sourceId == targetId }) {
             runCatching { contextFocus.requestFocus() }
-        } else if (sources.isNotEmpty()) {
+        } else if (inventory.isNotEmpty()) {
             runCatching { firstRowFocus.requestFocus() }
         } else {
             runCatching { addFocus.requestFocus() }
@@ -141,7 +156,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         withFrameNanos { }
         if (sources.isEmpty()) {
             contextId = null; contextIndex = -1
-            runCatching { addFocus.requestFocus() }
+            if (inventory.isNotEmpty()) runCatching { firstRowFocus.requestFocus() } else runCatching { addFocus.requestFocus() }
             return@LaunchedEffect
         }
         val neighbor = sources.getOrNull(contextIndex.coerceAtLeast(0)) ?: sources.last()
@@ -163,6 +178,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     BackHandler {
         when {
             showProviders -> { showProviders = false }
+            showAddons -> { showAddons = false }
             showAdd -> { showAdd = false; addMode = null; vm.stopRemoteListener(); vm.cancelImport() }
             editingSource != null && editRemote -> { vm.stopRemoteListener(); editRemote = false }
             editingSource != null -> { editingSource = null; vm.consumeRemotePayload() }
@@ -175,6 +191,11 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             tv.own.owntv.features.providers.ProviderManagerScreen(
                 onExit = { showProviders = false },
                 modifier = Modifier,
+            )
+        } else if (showAddons) {
+            tv.own.owntv.features.addons.AddonsScreen(
+                onBack = { showAddons = false },
+                libraryParentLabel = R.string.setup_add_source,
             )
         } else if (editingSource != null && editRemote) {
             val src = editingSource!!
@@ -231,6 +252,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 SettingsViewModel.ImportState.Idle -> when (addMode) {
                     null -> AddSourceChooserScreen(
                         onProviders = { showProviders = true },
+                        onAddons = { showAddons = true },
                         onManualPlaylist = { typeM3uFromPairedPhone = false; addMode = AddMode.MANUAL },
                         onTypeFromPairedPhone = if (activeAdultProfile) {
                             { typeM3uFromPairedPhone = true; addMode = AddMode.MANUAL }
@@ -323,8 +345,11 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
         } else {
-            // The playlists as rows; the focused one's Edit / Info / Re-sync / Delete in the panel.
+            // One inventory: signed-in providers first, the cached add-on row when usable, then each
+            // ordinary playlist/account by its own id. The focused row's details/actions are the panel.
             val actionsFocus = remember { FocusRequester() }
+            val activeLabel = stringResource(R.string.ost_sources_active)
+            val makeActiveLabel = stringResource(R.string.ost_providers_make_active)
             StageFullPage(
                 parents = listOf(stringResource(R.string.settings_group_sources)),
                 title = stringResource(R.string.settings_playlists),
@@ -339,35 +364,63 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                 },
             ) {
-                if (sources.isEmpty()) StageSettingsNote(stringResource(R.string.settings_sources_empty), null)
-                sources.forEachIndexed { index, source ->
-                    val isDefault = source.id == defaultId
-                    val counts by remember(source.id) { vm.contentCounts(source.id) }.collectAsStateWithLifecycle(null)
-                    val syncState by remember(source.id) { vm.syncState(source.id) }.collectAsStateWithLifecycle(CatalogSyncState.Idle)
+                if (inventory.isEmpty()) StageSettingsNote(stringResource(R.string.settings_sources_empty), null)
+                inventory.forEachIndexed { index, item ->
+                    val phase = activation?.takeIf { it.ref == item.ref }?.phase
                     val rowFocus = when {
-                        source.id == contextId -> contextFocus
                         index == 0 -> firstRowFocus
+                        item.sourceId != null && item.sourceId == contextId -> contextFocus
                         else -> null
                     }
-                    SourceRow(
-                        source = source,
-                        autoRefresh = playlistAutoRefresh[source.id] ?: PlaylistRefresh.OFF,
-                        isDefault = isDefault,
-                        expiry = sourceExpiry[source.id],
-                        counts = counts,
-                        syncState = syncState,
-                        isDeleting = source.id in deletingIds,
-                        rowFocus = rowFocus,
-                        actionsFocus = actionsFocus,
-                        keepPanel = source.id == contextId,
-                        onFocused = { contextId = source.id; contextIndex = index },
-                        onEdit = { contextId = source.id; contextIndex = index; editingSource = source },
-                        onTest = { contextId = source.id; contextIndex = index; vm.testSource(source) },
-                        onResync = { contextId = source.id; contextIndex = index; resyncChoice = source },
-                        onCleanNames = { contextId = source.id; contextIndex = index; nameCleanup = source },
-                        onCancelSync = { contextId = source.id; contextIndex = index; vm.cancelResync(source) },
-                        onDelete = { contextId = source.id; contextIndex = index; confirmDelete = source },
-                    )
+                    when (item.kind) {
+                        SourceInventoryKind.PLAYLIST -> {
+                            val source = item.source ?: return@forEachIndexed
+                            val counts by remember(source.id) { vm.contentCounts(source.id) }.collectAsStateWithLifecycle(null)
+                            val syncState by remember(source.id) { vm.syncState(source.id) }.collectAsStateWithLifecycle(CatalogSyncState.Idle)
+                            SourceRow(
+                                source = source,
+                                autoRefresh = playlistAutoRefresh[source.id] ?: PlaylistRefresh.OFF,
+                                isDefault = item.active,
+                                expiry = sourceExpiry[source.id],
+                                counts = counts,
+                                syncState = syncState,
+                                isDeleting = source.id in deletingIds,
+                                rowFocus = rowFocus,
+                                actionsFocus = actionsFocus,
+                                keepPanel = source.id == contextId,
+                                activeLabel = activeLabel,
+                                makeActiveLabel = makeActiveLabel,
+                                activation = phase,
+                                onOpenLiveTv = onOpenLiveTv,
+                                onFocused = { contextRef = null; contextId = source.id; contextIndex = index },
+                                onMakeActive = { contextRef = null; contextId = source.id; contextIndex = index; vm.selectSource(item.ref) },
+                                onEdit = { contextId = source.id; contextIndex = index; editingSource = source },
+                                onTest = { contextId = source.id; contextIndex = index; vm.testSource(source) },
+                                onResync = { contextId = source.id; contextIndex = index; resyncChoice = source },
+                                onCleanNames = { contextId = source.id; contextIndex = index; nameCleanup = source },
+                                onCancelSync = { contextId = source.id; contextIndex = index; vm.cancelResync(source) },
+                                onDelete = { contextId = source.id; contextIndex = index; confirmDelete = source },
+                            )
+                        }
+                        else -> InventoryRow(
+                            item = item,
+                            rowFocus = rowFocus,
+                            actionsFocus = actionsFocus,
+                            keepPanel = contextId == null && contextRef == item.ref && phase != null,
+                            activeLabel = activeLabel,
+                            makeActiveLabel = makeActiveLabel,
+                            activation = phase,
+                            onOpenLiveTv = onOpenLiveTv,
+                            onFocused = { contextId = null; contextRef = item.ref; contextIndex = index },
+                            onMakeActive = { contextId = null; contextRef = item.ref; contextIndex = index; vm.selectSource(item.ref) },
+                            onManageProvider = if (item.kind == SourceInventoryKind.PROVIDER) {
+                                { showProviders = true }
+                            } else null,
+                            onManageAddons = if (item.kind == SourceInventoryKind.ADDON) {
+                                { showAddons = true }
+                            } else null,
+                        )
+                    }
                 }
             }
         }
@@ -420,6 +473,31 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun sourceActivationMessage(active: Boolean, phase: SettingsViewModel.ActivationPhase?): String? = when (phase) {
+    SettingsViewModel.ActivationPhase.SWITCHING -> stringResource(R.string.ost_sources_switching)
+    SettingsViewModel.ActivationPhase.FAILED -> if (active) null else stringResource(R.string.ost_sources_switch_failed)
+    SettingsViewModel.ActivationPhase.CONFIRMED -> if (active) stringResource(R.string.ost_sources_switch_confirmed) else null
+    null -> null
+}
+
+/** Keep the first action in place, so D-pad focus does not jump to Edit or Add-ons after a switch. */
+@Composable
+private fun sourcePrimaryAction(
+    active: Boolean,
+    phase: SettingsViewModel.ActivationPhase?,
+    makeActiveLabel: String,
+    onMakeActive: () -> Unit,
+    onOpenLiveTv: (() -> Unit)?,
+): StageAction? = when {
+    phase == SettingsViewModel.ActivationPhase.SWITCHING ->
+        StageAction(OwnTVIcon.REFRESH, stringResource(R.string.ost_sources_switching), {})
+    active && onOpenLiveTv != null ->
+        StageAction(OwnTVIcon.LIVE_TV, stringResource(R.string.ost_sources_open_live_tv), onOpenLiveTv)
+    !active -> StageAction(OwnTVIcon.CHECK, makeActiveLabel, onMakeActive)
+    else -> null
+}
+
+@Composable
 private fun SourceRow(
     source: SourceEntity,
     autoRefresh: PlaylistRefresh,
@@ -431,7 +509,12 @@ private fun SourceRow(
     rowFocus: FocusRequester?,
     actionsFocus: FocusRequester,
     keepPanel: Boolean,
+    activeLabel: String,
+    makeActiveLabel: String,
     onFocused: () -> Unit,
+    onMakeActive: () -> Unit,
+    activation: SettingsViewModel.ActivationPhase?,
+    onOpenLiveTv: (() -> Unit)?,
     onEdit: () -> Unit,
     onTest: () -> Unit,
     onResync: () -> Unit,
@@ -441,19 +524,21 @@ private fun SourceRow(
 ) {
     val activeSync = syncState as? CatalogSyncState.Syncing
     val activeCounts = activeSync?.countsLabel(source.type, counts)
+    // Never show a private playlist URL or credentials on this row; the edit form is where the
+    // user reviews the address they typed.
     val typeName = stringResource(
         when (source.type) {
-            SourceType.XTREAM -> R.string.settings_sources_type_xtream
-            SourceType.M3U -> R.string.settings_sources_type_m3u
-            SourceType.STALKER -> R.string.settings_sources_type_stalker
+            SourceType.XTREAM -> R.string.ost_sources_kind_xtream
+            SourceType.M3U -> R.string.ost_sources_kind_m3u
+            SourceType.STALKER -> R.string.ost_sources_kind_stalker
             SourceType.LOCAL_BACKUP -> R.string.settings_sources_backup
         },
-        source.url,
     )
     val visibleCounts = if (activeSync == null) counts?.breakdownText() else activeCounts?.displayText()
     val sep = stringResource(R.string.settings_sources_details_separator)
-    // The row's line: counts, refresh and expiry; the URL itself goes to the panel.
+    // The row's line: type, counts, refresh and expiry — never the URL itself.
     val line = buildList {
+        add(typeName)
         if (!visibleCounts.isNullOrBlank()) add(visibleCounts)
         else if (activeSync != null) add(stringResource(R.string.settings_sources_preparing_detail))
         if (autoRefresh.mode != PlaylistAutoRefresh.OFF) add(stringResource(R.string.settings_sources_auto_refresh, playlistAutoRefreshLabel(autoRefresh)))
@@ -463,23 +548,28 @@ private fun SourceRow(
         isDeleting -> stringResource(R.string.settings_sources_deleting)
         activeSync != null -> resyncProgressPercent(activeSync.baseItemCount, activeSync.totalProcessed)
             ?.let { stringResource(R.string.sync_progress_percent, it) } ?: stringResource(R.string.sync_progress_syncing)
-        isDefault -> stringResource(R.string.settings_sources_default)
+        isDefault -> activeLabel
         else -> null
     }
     val back = rowFocus ?: remember { FocusRequester() }
-    val actions = if (isDeleting) emptyList() else listOf(
-        // Re-sync first, the action used most, as on the phone. A stray press only opens its choice dialog.
-        StageAction(
-            OwnTVIcon.REFRESH,
-            stringResource(if (syncState.isActive) R.string.settings_sources_cancel else R.string.settings_sources_resync),
-            if (syncState.isActive) onCancelSync else onResync,
-        ),
-        StageAction(OwnTVIcon.PENCIL, stringResource(R.string.settings_sources_edit), onEdit),
+    val activationMessage = sourceActivationMessage(isDefault, activation)
+    val primary = sourcePrimaryAction(isDefault, activation, makeActiveLabel, onMakeActive, onOpenLiveTv)
+    val actions = if (isDeleting) emptyList() else buildList {
+        primary?.let(::add)
+        // A stray press on Re-sync only opens its choice dialog.
+        add(
+            StageAction(
+                OwnTVIcon.REFRESH,
+                stringResource(if (syncState.isActive) R.string.settings_sources_cancel else R.string.settings_sources_resync),
+                if (syncState.isActive) onCancelSync else onResync,
+            ),
+        )
+        add(StageAction(OwnTVIcon.PENCIL, stringResource(R.string.settings_sources_edit), onEdit))
         // "Info", not "Test": the expensive measurement lives behind Re-test inside the popup.
-        StageAction(OwnTVIcon.INFO, stringResource(R.string.settings_sources_info), onTest),
-        StageAction(OwnTVIcon.SPARKLE, stringResource(R.string.settings_sources_clean_names), onCleanNames),
-        StageAction(OwnTVIcon.TRASH, stringResource(R.string.settings_sources_delete), onDelete, danger = true),
-    )
+        add(StageAction(OwnTVIcon.INFO, stringResource(R.string.settings_sources_info), onTest))
+        add(StageAction(OwnTVIcon.SPARKLE, stringResource(R.string.settings_sources_clean_names), onCleanNames))
+        add(StageAction(OwnTVIcon.TRASH, stringResource(R.string.settings_sources_delete), onDelete, danger = true))
+    }
     StageSettingRow(
         icon = OwnTVIcon.PLAYLIST,
         title = source.name,
@@ -489,10 +579,10 @@ private fun SourceRow(
         keepPanel = keepPanel,
         help = SettingHelp(
             title = source.name,
-            // The address on one line, the counts on the next.
-            text = listOfNotNull(typeName, visibleCounts).joinToString("\n"),
+            // Type on one line, counts on the next; no address or credential on the panel.
+            text = listOfNotNull(typeName, visibleCounts, activationMessage).joinToString("\n"),
             hints = listOf(
-                "▶" to stringResource(R.string.settings_key_actions),
+                ActionsHint to stringResource(R.string.settings_key_actions),
                 stringResource(R.string.common_back) to stringResource(R.string.common_nav_settings),
             ),
             extra = {
@@ -507,6 +597,75 @@ private fun SourceRow(
                 }
             },
         ),
+        modifier = Modifier
+            .focusRequester(back)
+            .focusProperties { right = actionsFocus }
+            .onFocusChanged { if (it.isFocused) onFocused() },
+    )
+}
+
+/**
+ * A provider, the cached add-on channels, or "All playlists" in the same two-pane Settings row as
+ * an ordinary playlist. Provider and add-on rows carry only their own name, status and actions:
+ * never an account hint, profile id, private URL or provider route value.
+ */
+@Composable
+private fun InventoryRow(
+    item: SourceInventoryItem,
+    rowFocus: FocusRequester?,
+    actionsFocus: FocusRequester,
+    keepPanel: Boolean,
+    activeLabel: String,
+    makeActiveLabel: String,
+    onFocused: () -> Unit,
+    onMakeActive: () -> Unit,
+    activation: SettingsViewModel.ActivationPhase?,
+    onOpenLiveTv: (() -> Unit)?,
+    onManageProvider: (() -> Unit)?,
+    onManageAddons: (() -> Unit)?,
+) {
+    val title = when (item.kind) {
+        SourceInventoryKind.PROVIDER -> item.provider?.let { providerName(it) } ?: item.provider?.name.orEmpty()
+        SourceInventoryKind.ADDON -> stringResource(R.string.ost_addons_tv_channels)
+        SourceInventoryKind.ALL -> stringResource(R.string.content_all_playlists)
+        SourceInventoryKind.PLAYLIST -> item.name.orEmpty()
+    }
+    val desc = when (item.kind) {
+        SourceInventoryKind.PROVIDER -> stringResource(R.string.ost_providers_connected)
+        SourceInventoryKind.ADDON -> stringResource(R.string.ost_sources_addon_desc)
+        else -> null
+    }
+    val icon = when (item.kind) {
+        SourceInventoryKind.PROVIDER -> OwnTVIcon.PERSON
+        SourceInventoryKind.ADDON -> OwnTVIcon.PLAYLIST
+        else -> OwnTVIcon.LAYERS
+    }
+    val back = rowFocus ?: remember { FocusRequester() }
+    val leadingProvider = item.provider
+    val activationMessage = sourceActivationMessage(item.active, activation)
+    val primary = sourcePrimaryAction(item.active, activation, makeActiveLabel, onMakeActive, onOpenLiveTv)
+    val actions = buildList {
+        primary?.let(::add)
+        if (onManageProvider != null) add(StageAction(OwnTVIcon.SETTINGS, stringResource(R.string.ost_providers_title), onManageProvider))
+        if (onManageAddons != null) add(StageAction(OwnTVIcon.ADD, stringResource(R.string.ost_addons_title), onManageAddons))
+    }
+    StageSettingRow(
+        icon = icon,
+        title = title,
+        desc = desc,
+        value = if (item.active) SettingValue.Action(activeLabel) else null,
+        onClick = { if (actions.isNotEmpty()) runCatching { actionsFocus.requestFocus() } },
+        keepPanel = keepPanel,
+        help = SettingHelp(
+            title = title,
+            text = listOfNotNull(desc, activationMessage).joinToString("\n"),
+            hints = listOf(
+                ActionsHint to stringResource(R.string.settings_key_actions),
+                stringResource(R.string.common_back) to stringResource(R.string.common_nav_settings),
+            ),
+            extra = { StageActionColumn(actions, back, actionsFocus) },
+        ),
+        leading = if (leadingProvider != null) ({ ProviderLogo(leadingProvider, 26.mpx) }) else null,
         modifier = Modifier
             .focusRequester(back)
             .focusProperties { right = actionsFocus }

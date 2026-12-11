@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +67,7 @@ import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.core.parser.EpgDetails
 import tv.own.owntv.core.parser.XtEpgEntry
 import tv.own.owntv.features.home.timeLeftText
+import tv.own.owntv.features.playback.NativeVideoSurface
 import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
@@ -145,6 +147,7 @@ internal fun LiveStageRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    metadataLine: String? = null,
 ) {
     StageRow(
         onClick = onClick,
@@ -161,10 +164,10 @@ internal fun LiveStageRow(
                 modifier = Modifier.width(50.mpx),
             )
         }
-        LivePlate(channel.displayLogoUrl, 76.mpx, 54.mpx)
+        LivePlate(channel.displayLogoUrl, 76.mpx, 54.mpx, addonArtwork = channel.sourceId == 0L && channel.id < 0L)
         Column(Modifier.weight(1f)) {
             Text(name.name, style = stageText(22, 700), color = if (focused) StageColors.FxText else StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val title = now?.title ?: nowTitle
+            val title = now?.title ?: nowTitle ?: metadataLine
             if (title != null) {
                 val left = now?.let { timeLeftText(minutesLeft(it)) }
                 Spacer(Modifier.height(2.mpx))
@@ -203,13 +206,23 @@ internal fun LivePlate(
     width: androidx.compose.ui.unit.Dp,
     height: androidx.compose.ui.unit.Dp,
     radius: androidx.compose.ui.unit.Dp = StageRadii.Plate,
+    addonArtwork: Boolean = false,
 ) {
     Box(Modifier.size(width, height).clip(RoundedCornerShape(radius))) {
-        ChannelLogoTile(logoUrl = logoUrl, modifier = Modifier.fillMaxSize(), fill = StageColors.ControlFill) {
+        ChannelLogoTile(
+            logoUrl = logoUrl, modifier = Modifier.fillMaxSize(), fill = StageColors.ControlFill,
+            imageLoader = liveLogoLoader(addonArtwork && logoUrl != null),
+        ) {
             OwnTVIcon(OwnTVIcon.LIVE_TV, tint = StageColors.Dim, modifier = Modifier.align(Alignment.Center).size(height * 0.5f))
         }
     }
 }
+
+@Composable
+private fun liveLogoLoader(addonArtwork: Boolean): coil3.ImageLoader? =
+    if (!addonArtwork) null else org.koin.compose.koinInject(
+        org.koin.core.qualifier.named(tv.own.owntv.features.addons.ADDON_IMAGE_LOADER),
+    )
 
 internal fun minutesLeft(p: XtEpgEntry): Long = ((p.stopMs - System.currentTimeMillis()).coerceAtLeast(0) + 59_999) / 60_000
 
@@ -241,16 +254,24 @@ internal fun LiveStagePane(
     channel: ChannelEntity?,
     channelName: String?,
     nowNext: EpgNowNext?,
-    previewEngine: tv.own.owntv.player.LivePreviewEngine,
+    vm: LiveViewModel,
+    requestedChannelId: Long?,
     showVideo: Boolean,
     singleSessionBlocked: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val previewEngine = vm.previewEngine
     val previewState by previewEngine.state.collectAsStateWithLifecycle()
     val streamChips by previewEngine.streamChips.collectAsStateWithLifecycle()
-    val playing = showVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
+    val nativeChannel = channel?.takeIf(vm::isProviderChannel)
+    val nativePreview = nativePaneChannel(channel, vm::isProviderChannel, requestedChannelId, showVideo)?.let {
+        rememberNativePanePreview(vm, it)
+    }
+    val native = nativePreview?.tune
+    val showPlaylistVideo = showVideo && nativeChannel == null
+    val playing = showPlaylistVideo && previewState != tv.own.owntv.player.LivePreviewEngine.State.ERROR &&
         previewState != tv.own.owntv.player.LivePreviewEngine.State.IDLE
-    val loading = showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING
+    val loading = showPlaylistVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING
     val videoR = 28.mpx
     val videoShadow = tv.own.owntv.ui.theme.stageShadow(0.55f)
     Column(modifier) {
@@ -268,12 +289,20 @@ internal fun LiveStagePane(
             if (channel != null) {
                 ChannelLogoTile(
                     logoUrl = channel.displayLogoUrl,
+                    imageLoader = liveLogoLoader(vm.isAddonRow(channel) && channel.displayLogoUrl != null),
                     modifier = Modifier.size(288.mpx),
                     fill = Color.Transparent,
                 ) { OwnTVIcon(OwnTVIcon.LIVE_TV, tint = StageColors.Dim, modifier = Modifier.size(56.mpx)) }
             }
             if (playing) tv.own.owntv.player.ExoPreviewSurface(engine = previewEngine, modifier = Modifier.fillMaxSize())
-            if (loading) OwnTVSpinner(sizeDp = 28)
+            if (native != null) key(native.sink) {
+                val aspectRatio by native.aspectRatio.collectAsStateWithLifecycle()
+                val error by native.player.error.collectAsStateWithLifecycle()
+                val buffering by native.player.buffering.collectAsStateWithLifecycle()
+                if (error == null) NativeVideoSurface(native.sink, false, aspectRatio, Modifier.fillMaxSize())
+                if (buffering) OwnTVSpinner(sizeDp = 28)
+            }
+            if (loading || nativePreview?.starting == true) OwnTVSpinner(sizeDp = 28)
             // `.shade`: black 72% at the bottom, clear by 42% up — a video-sized gradient, one pass.
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
             Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), videoR.toPx()) })
@@ -291,14 +320,14 @@ internal fun LiveStagePane(
                     horizontalArrangement = Arrangement.spacedBy(14.mpx),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LivePlate(channel.displayLogoUrl, 64.mpx, 46.mpx)
+                    LivePlate(channel.displayLogoUrl, 64.mpx, 46.mpx, addonArtwork = vm.isAddonRow(channel))
                     Column {
                         channel.number?.let { Text(it.toString(), style = stageText(15, 600), color = Color(0xFFCFD8D4), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Text(channelName.orEmpty(), style = stageText(22, 700), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            if (singleSessionBlocked && !playing) {
+            if (nativeChannel == null && singleSessionBlocked && !playing) {
                 Text(
                     stringResource(R.string.content_preview_single_stream),
                     style = stageText(15, 700), color = Color.White,

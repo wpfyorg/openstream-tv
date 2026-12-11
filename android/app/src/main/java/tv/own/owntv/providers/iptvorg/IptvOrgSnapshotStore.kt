@@ -37,7 +37,12 @@ internal class IptvOrgSnapshotStore(
     fun load(): List<IptvOrgCatalogEntry> {
         val text = readBounded() ?: return emptyList()
         val lines = text.lineSequence().iterator()
-        if (!lines.hasNext() || lines.next().trim() != HEADER) return emptyList()
+        if (!lines.hasNext()) return emptyList()
+        val fieldCount = when (lines.next().trim()) {
+            HEADER_V1 -> 5
+            HEADER -> 6
+            else -> return emptyList()
+        }
         val entries = ArrayList<IptvOrgCatalogEntry>()
         val ids = HashSet<String>()
         while (lines.hasNext()) {
@@ -50,7 +55,7 @@ internal class IptvOrgSnapshotStore(
                 if (stated != entries.size || lines.hasNext()) return emptyList()
                 return entries
             }
-            val entry = decode(line) ?: return emptyList()
+            val entry = decode(line, fieldCount) ?: return emptyList()
             if (!ids.add(entry.channel.id)) return emptyList()
             entries.add(entry)
             if (entries.size > limits.maxChannels) return emptyList()
@@ -101,7 +106,8 @@ internal class IptvOrgSnapshotStore(
                 .append(encode(entry.channel.name)).append('\t')
                 .append(encode(entry.channel.category.orEmpty())).append('\t')
                 .append(encode(entry.channel.logoUrl.orEmpty())).append('\t')
-                .append(encode(entry.manifestUrl.toString())).append('\n')
+                .append(encode(entry.manifestUrl.toString())).append('\t')
+                .append(encode(entry.tvgId.orEmpty())).append('\n')
             // Base64 output is ASCII, so character count is byte count; the final check below
             // still guards the whole document against the same ceiling the network reader uses.
             if (builder.length.toLong() > limits.maxBytes) return null
@@ -133,9 +139,9 @@ internal class IptvOrgSnapshotStore(
         return out.toString(Charsets.UTF_8.name())
     }
 
-    private fun decode(line: String): IptvOrgCatalogEntry? {
+    private fun decode(line: String, fieldCount: Int): IptvOrgCatalogEntry? {
         val parts = line.split('\t')
-        if (parts.size != FIELD_COUNT) return null
+        if (parts.size != fieldCount) return null
         val id = decodeField(parts[0])?.takeIf(IptvOrgM3u::isChannelId) ?: return null
         val name = decodeField(parts[1])?.takeIf { it.isNotBlank() } ?: return null
         // The optional fields are empty only when their decoded value is empty. A malformed Base64
@@ -146,6 +152,15 @@ internal class IptvOrgSnapshotStore(
         val category = categoryField.takeIf { it.isNotBlank() }
         val logo = if (logoField.isBlank()) null else IptvOrgUrls.logo(logoField) ?: return null
         val manifest = decodeField(parts[4])?.let(IptvOrgUrls::manifest) ?: return null
+        // Version two added the optional metadata id. A truly blank field is "no id"; an
+        // undecodable one is corruption and rejects the file rather than silently dropping the id
+        // (which would quietly remove the channel from its country).
+        val tvgId = if (fieldCount == 6) {
+            val decoded = decodeField(parts[5]) ?: return null
+            decoded.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         return IptvOrgCatalogEntry(
             channel = ProviderChannel(
                 id = id,
@@ -159,6 +174,7 @@ internal class IptvOrgSnapshotStore(
             ),
             manifestUrl = manifest.manifestUrl,
             protocol = manifest.protocol,
+            tvgId = tvgId,
         )
     }
 
@@ -177,10 +193,10 @@ internal class IptvOrgSnapshotStore(
 
     companion object {
         internal const val FILE_NAME = "iptv_org_snapshot.txt"
-        internal const val HEADER = "iptv-org-snapshot:v1"
+        internal const val HEADER = "iptv-org-snapshot:v2"
+        private const val HEADER_V1 = "iptv-org-snapshot:v1"
         internal const val TERMINATOR_PREFIX = "end:"
         internal const val TEMP_SUFFIX = ".tmp"
-        private const val FIELD_COUNT = 5
         private const val BUFFER_BYTES = 8 * 1024
 
         /** The production location: app-private and outside every backup channel. */

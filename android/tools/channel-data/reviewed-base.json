@@ -1,0 +1,217 @@
+{
+  "reviewedBase": true,
+  "schema": 1,
+  "release": 2,
+  "reviewedOn": "2026-12-08",
+  "registryRevision": "1834875e6a94259909e902d8167a670797b13352",
+  "presets": [
+    {
+      "id": "epg-pw-in",
+      "name": "EPG.pw – India",
+      "country": "IN",
+      "url": "https://epg.pw/xmltv/epg_IN.xml.gz",
+      "website": "https://epg.pw/"
+    },
+    {
+      "id": "epgshare-in",
+      "name": "EPGShare01 – India",
+      "country": "IN",
+      "url": "https://epgshare01.online/epgshare01/epg_ripper_IN1.xml.gz",
+      "website": "https://epgshare01.online/"
+    }
+  ],
+  "channels": [
+    {
+      "channel": "Asianet.in",
+      "feed": "HD",
+      "aliases": [
+        "Asianet HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "mal"
+      ],
+      "guide": {
+        "epg-pw-in": "577233"
+      }
+    },
+    {
+      "channel": "AsianetMovies.in",
+      "feed": "HD",
+      "aliases": [
+        "Asianet Movies HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "mal"
+      ],
+      "guide": {
+        "epg-pw-in": "576949"
+      }
+    },
+    {
+      "channel": "ColorsKannada.in",
+      "feed": "HD",
+      "logo": "https://jiotvimages.cdn.jio.com/dare_images/images/Colors_Kannada_HD.png",
+      "aliases": [
+        "Colors Kannada HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "kan"
+      ],
+      "guide": {
+        "epg-pw-in": "577258"
+      }
+    },
+    {
+      "channel": "NDTV24x7.in",
+      "feed": "SD",
+      "logo": "https://jiotvimages.cdn.jio.com/dare_images/images/NDTV_24x7.png",
+      "aliases": [
+        "NDTV 24x7"
+      ],
+      "country": "IN",
+      "languages": [
+        "eng"
+      ],
+      "guide": {
+        "epg-pw-in": "577371"
+      }
+    },
+    {
+      "channel": "NDTVMarathi.in",
+      "feed": "SD",
+      "aliases": [
+        "NDTV Marathi",
+        "NDTV मराठी"
+      ],
+      "country": "IN",
+      "languages": [
+        "mar"
+      ],
+      "guide": {
+        "epg-pw-in": "576963"
+      }
+    },
+    {
+      "channel": "News18TamilNadu.in",
+      "feed": "SD",
+      "aliases": [
+        "News18 Tamil Nadu"
+      ],
+      "country": "IN",
+      "languages": [
+        "tam"
+      ]
+    },
+    {
+      "channel": "SonyEntertainmentTelevision.in",
+      "feed": "HD",
+      "aliases": [
+        "Sony Entertainment Television HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "hin"
+      ]
+    },
+    {
+      "channel": "SonySAB.in",
+      "feed": "HD",
+      "logo": "https://jiotvimages.cdn.jio.com/dare_images/images/SonySAB.png",
+      "aliases": [
+        "Sony SAB HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "hin"
+      ]
+    },
+    {
+      "channel": "StarPlus.in",
+      "feed": "HD",
+      "logo": "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_STAR_PLUS_HD/images/LOGO_HD/image.png",
+      "aliases": [
+        "Star Plus HD",
+        "StarPlus HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "hin"
+      ],
+      "guide": {
+        "epg-pw-in": "577090"
+      }
+    },
+    {
+      "channel": "SunTV.in",
+      "feed": "HD",
+      "logo": "https://sund-images.sunnxt.com/194403/300x300_SunTVHD_194403_c01c617d-d6fd-439a-a7f6-2a10c3d0d2af.png",
+      "aliases": [
+        "Sun TV HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "tam"
+      ],
+      "guide": {
+        "epg-pw-in": "577273"
+      }
+    },
+    {
+      "channel": "ZeeKannada.in",
+      "feed": "HD",
+      "aliases": [
+        "Zee Kannada HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "kan"
+      ],
+      "guide": {
+        "epg-pw-in": "577025"
+      }
+    },
+    {
+      "channel": "ZeeTamil.in",
+      "feed": "HD",
+      "logo": "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_ZEE_TAMIL_HD/images/LOGO_HD/LOGO_HD_image.png",
+      "aliases": [
+        "Zee Tamil HD"
+      ],
+      "country": "IN",
+      "languages": [
+        "tam"
+      ],
+      "guide": {
+        "epg-pw-in": "577091"
+      }
+    },
+    {
+      "channel": "France24.fr",
+      "feed": "EnglishHD",
+      "logo": "https://jiotvimages.cdn.jio.com/dare_images/images/France_24.png",
+      "aliases": [
+        "France 24 English HD"
+      ],
+      "country": "FR",
+      "languages": [
+        "eng"
+      ]
+    },
+    {
+      "channel": "France24.fr",
+      "feed": "FrenchHD",
+      "logo": "https://jiotvimages.cdn.jio.com/dare_images/images/France_24.png",
+      "aliases": [
+        "France 24 French HD",
+        "France 24 Français HD"
+      ],
+      "country": "FR",
+      "languages": [
+        "fra"
+      ]
+    }
+  ]
+}

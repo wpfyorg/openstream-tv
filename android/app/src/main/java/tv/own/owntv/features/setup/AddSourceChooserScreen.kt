@@ -14,16 +14,16 @@ import tv.own.owntv.features.settings.StageSettingRow
 import tv.own.owntv.ui.components.OwnTVIcon
 
 /**
- * Playlists › Add a source: **From your phone** (fill the form on another device over the LAN)
- * or **Type it here** (Xtream / M3U / Stalker with the remote), each explained in the panel.
+ * Playlists › Add a source: native providers, Stremio-compatible add-ons, or manual playlists.
  */
 @Composable
 fun AddSourceChooserScreen(
     onProviders: () -> Unit,
+    onAddons: () -> Unit,
+    onManualPlaylist: () -> Unit,
+    onTypeFromPairedPhone: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onManualPlaylist: () -> Unit = onProviders,
-    onTypeFromPairedPhone: (() -> Unit)? = null,
 ) {
     val rowsFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { rowsFocus.requestFocus() } }
@@ -41,7 +41,6 @@ fun AddSourceChooserScreen(
         rowsFocus = rowsFocus,
         settingsRoot = false,
     ) {
-        // Native providers remain available; manual/local playlist setup is an explicit fallback.
         val providers = stringResource(R.string.ost_providers_title)
         StageSettingRow(
             icon = OwnTVIcon.LIVE_TV,
@@ -50,6 +49,16 @@ fun AddSourceChooserScreen(
             value = SettingValue.Opens(null),
             onClick = onProviders,
             help = SettingHelp(providers, stringResource(R.string.ost_providers_subtitle), hints = hints),
+        )
+        val addons = stringResource(R.string.ost_addons_title)
+        val addonsHelp = stringResource(R.string.ost_addons_summary)
+        StageSettingRow(
+            icon = OwnTVIcon.LIST_GRID,
+            title = addons,
+            desc = addonsHelp,
+            value = SettingValue.Opens(null),
+            onClick = onAddons,
+            help = SettingHelp(addons, addonsHelp, hints = hints),
         )
         val playlistsTitle = stringResource(R.string.ost_add_playlist_title)
         val playlistsHelp = stringResource(R.string.ost_add_playlist_local_import_note)

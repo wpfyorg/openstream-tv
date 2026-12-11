@@ -38,6 +38,10 @@ import tv.own.owntv.core.theme.UiFontScale
 import tv.own.owntv.core.theme.UiZoom
 import tv.own.owntv.core.categorylock.CategoryRelock
 import tv.own.owntv.core.categorylock.SealedPlaybackGuard
+import tv.own.owntv.features.sources.SourceInventoryItem
+import tv.own.owntv.features.sources.SourceSelectionRef
+import tv.own.owntv.features.sources.SourceSelectionStore
+import tv.own.owntv.features.sources.buildSourceInventory
 import tv.own.owntv.providers.sync.isProviderSourceVisible
 
 /**
@@ -70,6 +74,7 @@ class ShellViewModel(
     private val categoryUnlocks: CategoryUnlockSession,
     private val customize: CustomizationStore,
     private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
+    private val sourceSelection: SourceSelectionStore,
 ) : ViewModel() {
 
     companion object {
@@ -229,13 +234,41 @@ class ShellViewModel(
     }.distinctUntilChanged()
 
     /** The active (default) source's name for the sidebar; null means the profile has none visible. */
-    val sourceSummary: StateFlow<String?> = combine(visibleSources, settings.defaultSourceId) { sources, defaultId ->
+    val sourceSummary: StateFlow<String?> = combine(
+        visibleSources,
+        settings.defaultSourceId,
+        sourceSelection.addonSelected,
+    ) { sources, defaultId, addonSelected ->
         when {
             sources.isEmpty() -> null
+            addonSelected -> null
             else -> (sources.firstOrNull { it.id == defaultId } ?: sources.first()).name
         }
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * The one inventory the shell picker and the pill read. It carries signed-in providers, the
+     * cached add-on row when the active adult profile has one, and every ordinary playlist by id —
+     * never a provider's synthetic Room projection as a second playlist.
+     */
+    val inventory: StateFlow<List<SourceInventoryItem>> = combine(
+        visibleSources,
+        providerSessions.state,
+        settings.defaultSourceId,
+        sourceSelection.addonSelected,
+        sourceSelection.addonAvailable,
+    ) { sources, sessions, defaultId, addonSelected, addonAvailable ->
+        buildSourceInventory(
+            signedInProviders = sessions.authenticated.map { it.provider },
+            activeProvider = sessions.activeProvider,
+            sources = sources,
+            defaultSourceId = defaultId,
+            addonAvailable = addonAvailable,
+            addonSelected = addonSelected,
+            includeAll = true,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** The active profile's visible playlists, for the top-bar quick switcher. */
     val playlists: StateFlow<List<tv.own.owntv.core.database.entity.SourceEntity>> = visibleSources
@@ -249,6 +282,25 @@ class ShellViewModel(
     /** Switch the active-playlist filter from the top-bar picker. Persists (survives restart). */
     fun setActivePlaylist(id: Long) {
         viewModelScope.launch { settings.setDefaultSource(id) }
+    }
+
+    /** One selection path for the picker and Settings: playlist, provider, add-on or All. */
+    fun selectSource(ref: SourceSelectionRef, onFailure: () -> Unit = {}) {
+        viewModelScope.launch {
+            val accepted = try {
+                sourceSelection.select(ref)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!accepted) onFailure()
+        }
+    }
+
+    /** Re-probe the cached add-on list when a picker or Settings opens. */
+    fun refreshAddonAvailability() {
+        viewModelScope.launch { sourceSelection.refreshAddonAvailability() }
     }
 
     /**
