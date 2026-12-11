@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource
@@ -143,6 +144,8 @@ internal class Media3NativePlayerEngine(
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
     private val mediaClearGuard = NativePlayerMediaClearGuard()
     private val startupAnalytics = if (BuildConfig.DEBUG) NativeStartupAnalytics() else null
+    private val presentation = NativePresentation()
+    val waitingForPresentation: StateFlow<Boolean> = presentation.pending
     private var activeHlsKeyUriAuthorization: HlsKeyUriAuthorization? = null
     private var activeHlsLoadErrorPolicy: JioTvPlusHlsLoadErrorPolicy? = null
     private var activeHlsPlaylistCookies: HlsPlaylistCookies? = null
@@ -190,6 +193,14 @@ internal class Media3NativePlayerEngine(
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TRACKS_CHANGED)) {
+                    val tracks = player.currentTracks
+                    presentation.state(
+                        player.currentMediaItem?.localConfiguration?.tag,
+                        readyToPlay = player.playbackState == Player.STATE_READY,
+                        onlyAudio = !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO),
+                    )
+                }
                 if (BuildConfig.DEBUG && eventSink != null && events.containsAny(
                         Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_IS_PLAYING_CHANGED,
@@ -239,6 +250,13 @@ internal class Media3NativePlayerEngine(
                 val reason = playbackErrorReason(error.errorCode, status)
                 NativePlaybackLog.error(reason, status)
                 sink.invoke(NativePlayerEvent.Failed(reason, status))
+            }
+        })
+        // READY can precede the first video frame; audio-only items legitimately have none.
+        // Media3 attributes this callback to the emitting item, even during a rapid retune.
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                presentation.firstFrame(eventTime.itemTag())
             }
         })
         startupAnalytics?.let(player::addAnalyticsListener)
@@ -433,7 +451,7 @@ internal class Media3NativePlayerEngine(
         val setupStartedAt = SystemClock.elapsedRealtime()
         eventSink = onEvent
         val item = MediaItem.Builder()
-            .setTag(startupAnalytics?.begin(setupStartedAt))
+            .setTag(presentation.begin(startupAnalytics?.begin(setupStartedAt) ?: Any()))
             .setUri(Uri.parse(url.toString()))
             .apply { if (mimeType != null) setMimeType(mimeType) }
             .build()
@@ -499,6 +517,7 @@ internal class Media3NativePlayerEngine(
     }
 
     private fun invalidateTuneRequests() {
+        presentation.clear()
         startupAnalytics?.clear()
         rollingDash?.close()
         rollingDash = null
@@ -536,7 +555,7 @@ internal class Media3NativePlayerEngine(
 
     private fun mediaItemOf(request: NativeMediaRequest, setupStartedAt: Long): MediaItem {
         val builder = MediaItem.Builder()
-            .setTag(startupAnalytics?.begin(setupStartedAt))
+            .setTag(presentation.begin(startupAnalytics?.begin(setupStartedAt) ?: Any()))
             .setUri(Uri.parse(request.manifestUrl))
             .setMimeType(request.mimeType)
         request.drm?.let { drm ->

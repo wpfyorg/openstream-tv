@@ -220,6 +220,37 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `same authorized tune holds its prepare and a different channel reuses only the player`() {
+        val source = FakeTuneSource()
+        val engine = FakeEngine().apply { deferReady = true }
+        val c = controller(source, engine)
+        c.open(ProviderId.JIOTV, channels.take(1), "ch-1")
+        assertTrue(c.tuneOnOpenPlayer(ProviderId.JIOTV, channels[0]))
+        engine.emit(NativePlayerEvent.Ready)
+        assertTrue(c.tuneOnOpenPlayer(ProviderId.JIOTV, channels[0]))
+        assertEquals(1, engine.prepareCount)
+        assertFalse(c.tuneOnOpenPlayer(ProviderId.JIOTV_PLUS, channels[1]))
+        assertTrue(c.tuneOnOpenPlayer(ProviderId.JIOTV, channels[1]))
+        assertEquals(listOf("ch-1", "ch-2"), source.calls.map { it.channelId })
+        assertEquals(listOf("clear", "prepare:ch-1.m3u8", "clear", "prepare:ch-2.m3u8"), engine.events)
+        c.close()
+        assertFalse(c.tuneOnOpenPlayer(ProviderId.JIOTV, channels[0]))
+        assertEquals(1, engine.releaseCount)
+    }
+
+    @Test
+    fun `a foreign session revision cannot reuse the previous open player`() {
+        val source = FakeTuneSource()
+        val engine = FakeEngine()
+        val c = controller(source, engine)
+        c.open(ProviderId.JIOTV, channels.take(1), "ch-1")
+        source.sessions.value = source.sessions.value.copy(revision = 2)
+        assertFalse(c.tuneOnOpenPlayer(ProviderId.JIOTV, channels[1]))
+        assertEquals(1, engine.prepareCount)
+        assertEquals(1, engine.releaseCount)
+    }
+
+    @Test
     fun `opening a channel resolves it and a next move clears the old media first`() {
         val source = FakeTuneSource()
         val engine = FakeEngine()

@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -194,6 +196,7 @@ internal fun NativeLivePlayerScreen(
         onClose()
     }
 
+    val waitingForPresentation by engine.waitingForPresentation.collectAsStateWithLifecycle()
     val current = state
     if (current == null) {
         Box(modifier.fillMaxSize().background(pageFill))
@@ -204,6 +207,7 @@ internal fun NativeLivePlayerScreen(
         if (isTelevision) {
             NativeLiveTv(
                 state = current,
+                loading = nativeTransportLoading(current.phase, waitingForPresentation),
                 controller = controller,
                 sink = engine,
                 videoAspectRatio = videoAspectRatio,
@@ -212,6 +216,7 @@ internal fun NativeLivePlayerScreen(
         } else {
             NativeLivePhone(
                 state = current,
+                loading = nativeTransportLoading(current.phase, waitingForPresentation),
                 controller = controller,
                 sink = engine,
                 videoAspectRatio = videoAspectRatio,
@@ -265,6 +270,7 @@ internal fun NativeVideoSurface(
 @Composable
 private fun NativeLiveTv(
     state: NativeLivePlayerState,
+    loading: Boolean,
     controller: NativeLivePlayerController,
     sink: NativeVideoSink,
     videoAspectRatio: Float?,
@@ -404,21 +410,6 @@ private fun NativeLiveTv(
                     modifier = Modifier.align(Alignment.TopEnd).padding(end = 80.mpx, top = 68.mpx),
                 )
 
-                if (state.phase == NativeLivePhase.CONNECTING) {
-                    Column(
-                        Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.mpx),
-                    ) {
-                        OwnTVSpinner(sizeDp = 38)
-                        Text(
-                            stringResource(R.string.native_playback_connecting),
-                            style = stageText(20, 600),
-                            color = Color.White,
-                        )
-                    }
-                }
-
                 Column(
                     Modifier
                         .align(Alignment.BottomStart)
@@ -468,7 +459,7 @@ private fun NativeLiveTv(
                                     R.string.native_playback_pause
                                 },
                             ),
-                            onClick = controller::togglePlayPause,
+                            onClick = { if (!loading) controller.togglePlayPause() },
                             modifier = Modifier
                                 .width(119.mpx)
                                 .height(58.mpx)
@@ -479,6 +470,7 @@ private fun NativeLiveTv(
                                     up = backFocus
                                 },
                             primary = true,
+                            loading = loading,
                             // The controller has nothing to pause until the tune is playing: an
                             // enabled action here would start the stream after a press.
                             enabled = pauseEnabled,
@@ -512,6 +504,7 @@ private fun NativeLiveTv(
 @Composable
 private fun NativeLivePhone(
     state: NativeLivePlayerState,
+    loading: Boolean,
     controller: NativeLivePlayerController,
     sink: NativeVideoSink,
     videoAspectRatio: Float?,
@@ -587,22 +580,9 @@ private fun NativeLivePhone(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                if (state.phase == NativeLivePhase.CONNECTING) {
-                    Row(
-                        Modifier.padding(top = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OwnTVSpinner(sizeDp = 22)
-                        Text(
-                            stringResource(R.string.native_playback_connecting),
-                            style = phoneText(15, 600),
-                            color = StageColors.Muted,
-                        )
-                    }
-                }
                 PhoneTransportControls(
                     state = state,
+                    loading = loading,
                     controller = controller,
                     modifier = Modifier.padding(top = 32.dp),
                 )
@@ -614,6 +594,7 @@ private fun NativeLivePhone(
 @Composable
 private fun PhoneTransportControls(
     state: NativeLivePlayerState,
+    loading: Boolean,
     controller: NativeLivePlayerController,
     modifier: Modifier = Modifier,
 ) {
@@ -634,8 +615,9 @@ private fun PhoneTransportControls(
             onClick = controller::togglePlayPause,
             // Nothing can pause until the tune is playing; a press during CONNECTING would
             // otherwise let the stream start.
-            enabled = state.phase != NativeLivePhase.CONNECTING,
+            enabled = !loading,
             primary = true,
+            loading = loading,
             fixedWidthDp = 104f,
         ),
         PhoneTransportAction(
@@ -685,6 +667,7 @@ private data class PhoneTransportAction(
     val onClick: () -> Unit,
     val enabled: Boolean,
     val primary: Boolean,
+    val loading: Boolean = false,
     val fixedWidthDp: Float,
 )
 
@@ -699,6 +682,7 @@ private fun PhoneTransportButton(
         modifier = modifier.height(PHONE_TRANSPORT_BUTTON_HEIGHT_DP.dp),
         primary = action.primary,
         enabled = action.enabled,
+        loading = action.loading,
     )
 }
 
@@ -779,13 +763,15 @@ private fun TvPlayerButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
+    loading: Boolean = false,
 ) {
     val accent = stageAccent
     val shape = RoundedCornerShape(14.mpx)
+    val accessibleLabel = if (loading) stringResource(R.string.native_playback_connecting) else text
     StageSurface(
         onClick = onClick,
         radius = 14.mpx,
-        modifier = modifier,
+        modifier = modifier.semantics { contentDescription = accessibleLabel },
         focusStyle = if (primary) StageFocus.PRIMARY else StageFocus.FILLED,
         idle = if (primary) {
             Modifier.background(accent.accent, shape)
@@ -795,7 +781,9 @@ private fun TvPlayerButton(
         enabled = enabled,
         contentAlignment = Alignment.Center,
     ) { focused ->
-        Text(
+        if (loading) {
+            OwnTVSpinner(sizeDp = 24, color = if (primary || focused) accent.onAccent else Color(0xFFF1F5F3))
+        } else Text(
             text,
             style = stageText(20, 700),
             color = if (primary || focused) accent.onAccent else Color(0xFFF1F5F3),
@@ -813,12 +801,14 @@ private fun PhonePlayerButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
+    loading: Boolean = false,
 ) {
     val accent = stageAccent
+    val accessibleLabel = if (loading) stringResource(R.string.native_playback_connecting) else text
     StageSurface(
         onClick = onClick,
         radius = 14.dp,
-        modifier = modifier,
+        modifier = modifier.semantics { contentDescription = accessibleLabel },
         focusStyle = if (primary) StageFocus.PRIMARY else StageFocus.FILLED,
         idle = if (primary) {
             Modifier.background(accent.accent, RoundedCornerShape(14.dp))
@@ -828,7 +818,9 @@ private fun PhonePlayerButton(
         enabled = enabled,
         contentAlignment = Alignment.Center,
     ) { focused ->
-        Text(
+        if (loading) {
+            OwnTVSpinner(sizeDp = 22, color = if (primary || focused) accent.onAccent else StageColors.Text)
+        } else Text(
             text,
             style = phoneText(15, 700),
             color = if (primary || focused) accent.onAccent else StageColors.Text,

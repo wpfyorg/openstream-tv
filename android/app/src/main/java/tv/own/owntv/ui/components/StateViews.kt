@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -14,6 +16,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import tv.own.owntv.ui.theme.animationsOn
 
 /**
  * Lightweight indeterminate spinner drawn with Canvas (no Material dependency).
@@ -31,10 +34,14 @@ fun OwnTVSpinner(
     color: Color = tv.own.owntv.ui.theme.stageAccent.accent,
 ) {
     val step = remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(SPINNER_TURN_MS / SPINNER_STEPS)
-            step.intValue = (step.intValue + 1) % SPINNER_STEPS
+    val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    val animate = animationsOn && motionScale > 0f
+    LaunchedEffect(animate, motionScale) {
+        if (animate) {
+            while (true) {
+                delay((SPINNER_TURN_MS * motionScale / SPINNER_STEPS).toLong().coerceAtLeast(16L))
+                step.intValue = (step.intValue + 1) % SPINNER_STEPS
+            }
         }
     }
     Canvas(modifier = modifier.size(sizeDp.dp)) {

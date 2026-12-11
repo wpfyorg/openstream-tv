@@ -84,6 +84,9 @@ internal fun mmss(sec: Int): String = tv.own.owntv.ui.components.formatTimestamp
 
 // ---------------- Buttons ----------------
 
+/** Loading is transient only: a terminal error always belongs to the error/retry surface. */
+internal fun shouldShowPlayerLoading(buffering: Boolean, hasError: Boolean): Boolean = buffering && !hasError
+
 /** Focus on the player's chrome: the accent that reads over video, ringed in [ring]. */
 @Composable
 internal fun hudFocus(ring: Color) = tv.own.owntv.ui.theme.StageAccent(hudAccent, hudOnAccent, ring)

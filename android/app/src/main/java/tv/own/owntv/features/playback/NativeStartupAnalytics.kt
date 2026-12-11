@@ -21,6 +21,13 @@ internal class NativeStartupWindow(private val prepareMs: Long) {
     }
 }
 
+/** Only retain the opaque item tag, never the Window (which can also contain a manifest). */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun EventTime.itemTag(): Any? =
+    if (windowIndex in 0 until timeline.windowCount)
+        timeline.getWindow(windowIndex, Timeline.Window()).mediaItem.localConfiguration?.tag
+    else null
+
 /** Installed only in debug. All offsets use Media3's elapsed-realtime clock, not host/log arrival time. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NativeStartupAnalytics : AnalyticsListener {
@@ -34,9 +41,7 @@ internal class NativeStartupAnalytics : AnalyticsListener {
     private fun stage(event: EventTime, timing: NativePlaybackTiming, marker: NativePlaybackMarker? = null) {
         val trace = current ?: return
         if (marker == null && trace.finished) return
-        if (event.windowIndex !in 0 until event.timeline.windowCount) return
-        // A Window can hold a manifest. Only borrow it for this callback; never retain it after clear.
-        val tag = event.timeline.getWindow(event.windowIndex, Timeline.Window()).mediaItem.localConfiguration?.tag
+        val tag = event.itemTag() ?: return
         if (marker != null && tag === trace) NativePlaybackLog.marker(marker)
         trace.elapsedOnce(tag, timing, event.realtimeMs)?.let { NativePlaybackLog.duration(timing, it) }
     }
