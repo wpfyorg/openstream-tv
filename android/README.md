@@ -116,7 +116,7 @@ For a reproducible UI frame-timing check on a 2 GiB set-top box, see
 
 ```sh
 cd android
-./gradlew assembleDebug                            # both ABI flavors' debug APKs
+./gradlew assembleDebug                            # every ABI flavor's debug APK
 ./gradlew testStandardDebugUnitTest testX86_64DebugUnitTest   # JVM unit tests, both flavors
 ```
 
@@ -127,9 +127,9 @@ Toolchain is pinned by the import: Gradle 9.8.2 through the wrapper, a JDK 25 da
 Build inputs also include `tools/i18n/` (the pre-build hardcoded-text gate; needs Python 3)
 and `app/src/main/generated/baselineProfiles/` (the recorded startup journey).
 
-Flavors: `standard` (arm64-v8a + armeabi-v7a — the 32-bit ARM STB build) and `x86_64`
-(emulator). Debug APKs land in
-`app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`.
+Flavors: `standard` (arm64-v8a + armeabi-v7a — one APK that installs on every ARM TV device),
+`arm64` (arm64-v8a only), `armv7` (armeabi-v7a only — 32-bit STBs) and `x86_64` (emulator).
+Debug APKs land in `app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`.
 
 ## Signed in-app updates
 
@@ -146,7 +146,9 @@ disabled (`CoreBuildInfo.releaseRepo = ""`). A release is offered only when all 
   prereleases are ignored);
 - it contains the exact APK asset for this device:
   `openstream-tv-native-android-<version>-standard-arm.apk` for arm64-v8a/armeabi-v7a, or
-  `openstream-tv-native-android-<version>-x86_64-x86_64.apk` for x86_64 emulators;
+  `openstream-tv-native-android-<version>-x86_64-x86_64.apk` for x86_64 emulators. The
+  `arm64-v8a` and `armeabi-v7a` split assets and the version-less Downloader alias are ignored
+  here, so a device that sideloaded a split still updates with the universal ARM APK;
 - the asset version matches the release tag, has a positive size, and its URL is HTTPS on
   `github.com/wpfyorg/openstream-tv/releases/download/...`; and
 - the tag's release versionCode is higher than the installed app's versionCode.
@@ -184,7 +186,7 @@ an explicit, non-exported app receiver created with a mutable PendingIntent (req
 abandoned and the staged APK is deleted on every path.
 
 The release workflow's `android-native` job in `.github/workflows/release.yml` is opt-in: set the
-repository variable `OPENSTREAM_ANDROID_RELEASES_ENABLED` to `true` to build and attach both signed
+repository variable `OPENSTREAM_ANDROID_RELEASES_ENABLED` to `true` to build and attach the signed
 APKs on stable `v*` tags. When the variable is unset or `false`, the job is skipped and the normal
 Rust/server release still publishes. When it is enabled, missing signing secrets or a native
 build/sign failure on a stable tag fails the release rather than publishing an incomplete native
@@ -192,3 +194,27 @@ update. It uses the existing signing contract (`KEYSTORE_FILE`, `KEYSTORE_PASSWO
 `KEY_PASSWORD`) and the repository secrets `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; no secret is stored in
 the repository. The decoded keystore is removed in an `always()` step.
+
+Each stable release then attaches four versioned APKs plus one version-less alias:
+
+| Asset | Device |
+| --- | --- |
+| `openstream-tv-native-android-<version>-standard-arm.apk` | any ARM TV device (arm64-v8a + armeabi-v7a) |
+| `openstream-tv-native-android-<version>-arm64-v8a.apk` | 64-bit ARM sticks and boxes |
+| `openstream-tv-native-android-<version>-armeabi-v7a.apk` | 32-bit ARM STBs |
+| `openstream-tv-native-android-<version>-x86_64-x86_64.apk` | x86_64 emulator only |
+| `openstream-tv-native-android-latest-arm.apk` | alias of `standard-arm`, stable name for the Downloader code |
+
+## Downloader short code
+
+The AFTVnews Downloader app accepts a numeric code from the [AFTVnews URL
+shortener](https://go.aftvnews.com/) in place of a URL. Point the code at
+
+```
+https://github.com/wpfyorg/openstream-tv/releases/latest/download/openstream-tv-native-android-latest-arm.apk
+```
+
+which resolves through GitHub's `latest` release to the version-less alias above. Because the alias
+name never changes, one submitted code keeps serving the newest stable ARM APK; no new code is
+needed per release. The alias is the universal ARM build, so it installs on 32-bit and 64-bit TV
+hardware alike. Emulator users with x86_64 builds should keep using the versioned asset directly.

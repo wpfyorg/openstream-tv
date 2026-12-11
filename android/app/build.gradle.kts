@@ -80,20 +80,34 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // ABI split via product flavors: real Android TV / Fire TV hardware is arm (arm64-v8a covers
-    // everything modern; armeabi-v7a keeps the original 32-bit Nvidia Shield TV 2015/2017, which runs
-    // Android 9+ but is 32-bit). x86_64 is emulator-only — no real TV box uses it. Shipping them as
-    // separate flavors halves the download users get via the Downloader code (~49MB vs the old 104MB
-    // universal APK that bundled all 4 ABIs), which fixes the "parse error on install" reports caused
-    // by truncated downloads. x86 (32-bit Intel) is dropped entirely — even emulators use x86_64.
+    // ABI split via product flavors. Real Android TV / Fire TV hardware is arm: arm64-v8a covers
+    // every modern stick and box, armeabi-v7a keeps the original 32-bit Nvidia Shield TV 2015/2017
+    // and older Amlogic/Allwinner boxes, and `standard` carries both so a user who does not know
+    // their ABI has one APK that always installs. The per-ABI flavors only reduce the download for
+    // users who do know (~half the size of `standard`), which also avoids the "parse error on
+    // install" reports caused by truncated downloads. x86_64 is emulator-only — no real TV box uses
+    // it — and x86 (32-bit Intel) is dropped entirely.
+    //
+    // All four flavors keep the same versionCode and applicationId: the in-app updater derives the
+    // versionCode from the tag, and its asset contract stays limited to `standard-arm` and
+    // `x86_64-x86_64`, so it keeps updating every ARM install with the universal APK regardless of
+    // which flavor was originally sideloaded.
     //
     // Local dev: pick a flavor in Android Studio's "Build Variants" panel before Run (standard for
-    // real devices / arm emulators, x86_64 for an x86_64 emulator). `assembleRelease` builds BOTH.
+    // real devices / arm emulators, x86_64 for an x86_64 emulator). `assembleRelease` builds ALL.
     flavorDimensions += "abi"
     productFlavors {
         create("standard") {
             dimension = "abi"
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
+        create("arm64") {
+            dimension = "abi"
+            ndk { abiFilters += listOf("arm64-v8a") }
+        }
+        create("armv7") {
+            dimension = "abi"
+            ndk { abiFilters += listOf("armeabi-v7a") }
         }
         create("x86_64") {
             dimension = "abi"
