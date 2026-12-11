@@ -2302,6 +2302,23 @@ class LiveViewModel internal constructor(
      * What happens after resolution — immediate playback, the guarded background rebuild of the
      * bounded window, and the CH+/- anchor that covers the gap — is [LiveZapList.directTune].
      */
+    /**
+     * Direct-tune from a screen that is not already playing. [tuneByNumber] resolves relative to the
+     * currently playing channel; from the shell there may be none, so this looks the number up in
+     * the active lineup and starts that channel directly.
+     */
+    suspend fun tuneByNumberFromBrowse(number: Int): DirectTuneResult {
+        val selection = ctx.value
+        if (selection.sourceIds.isEmpty()) return DirectTuneResult.NotFound(number)
+        val rows = withContext(Dispatchers.IO) {
+            channelDao.findByNumber(selection.sourceIds, number)
+        }
+        val row = rows.firstOrNull { isVisibleToActiveProfile(it) && isProviderPlayable(providerOf(it)) }
+            ?: return DirectTuneResult.NotFound(number)
+        if (!ensurePlaying(row)) return DirectTuneResult.Failed(number)
+        return DirectTuneResult.Found(DirectTuneChannelInfo(row.number, row.name, row.logoUrl))
+    }
+
     suspend fun tuneByNumber(number: Int): DirectTuneResult {
         val current = playingChannel ?: return DirectTuneResult.NotFound(number)
         if (isAddonRow(current)) return tuneAddonByNumber(number, current)

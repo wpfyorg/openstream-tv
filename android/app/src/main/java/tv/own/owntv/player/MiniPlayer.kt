@@ -82,7 +82,10 @@ fun MiniPlayer(
     // video. The controls stay composed (and focusable) even when hidden, so pressing toward the
     // mini-player lands focus on a button and reveals them.
     var focused by remember { mutableStateOf(false) }
-    val controlsAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniControls")
+    // The pill stays visible at rest so the exit verbs are discoverable; focus only brightens it.
+    // The title stays focus-only, because it would otherwise sit over the picture permanently.
+    val controlsAlpha by animateFloatAsState(if (focused) 1f else 0.55f, label = "miniControls")
+    val titleAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniTitle")
     // Back leaves focus first, then closes the mini player: an unfocused Back is how you get out of
     // PiP without hunting for a control that only appears once the window already has focus.
     BackHandler { if (focused) (onBack ?: onClose).invoke() else onClose() }
@@ -100,15 +103,6 @@ fun MiniPlayer(
             Box(Modifier.matchParentSize().border(2.dp, accent, RoundedCornerShape(14.dp)))
         }
 
-        // Always-visible exit pair: fullscreen and close stay on screen even when the window is not
-        // focused, so leaving PiP never depends on discovering the focus-only control pill.
-        Row(
-            Modifier.align(Alignment.TopEnd).padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            MiniBtn(OwnTVIcon.EXPAND, onClick = onExpand)
-            MiniBtn(OwnTVIcon.CLOSE, onClick = onClose)
-        }
 
         // Progress along the TOP edge — the bottom belongs to the pill and its shadow. Live streams
         // have no duration, so the hairline simply isn't there.
@@ -126,10 +120,9 @@ fun MiniPlayer(
         }
 
         Row(
-            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().alpha(controlsAlpha)
+            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().alpha(titleAlpha)
                 .background(Brush.verticalGradient(listOf(hudShade(0.6f), Color.Transparent)))
-                // The always-visible exit pair owns the top-right corner; keep the title clear of it.
-                .padding(start = 12.dp, end = 84.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         ) {
             Text(
                 meta.title ?: "",

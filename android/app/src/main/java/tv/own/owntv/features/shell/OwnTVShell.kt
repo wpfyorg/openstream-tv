@@ -167,6 +167,9 @@ fun OwnTVShell(
     var showAvatarPicker by remember { mutableStateOf(false) }
     var showAvatarChooser by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    // Direct tune from anywhere: digits accumulate, then the last number tunes after a pause.
+    var tuneDigits by remember { mutableStateOf("") }
+    var tuneTimer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
     // does not close a film that is playing.
     val shellVm = org.koin.androidx.compose.koinViewModel<ShellViewModel>()
@@ -1137,6 +1140,29 @@ fun OwnTVShell(
                     if (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) railKeyAt = android.os.SystemClock.uptimeMillis()
                     // A key pressed on the rail is the user using it, however focus got there.
                     if (railHasFocus) railFocused = true
+                }
+                if (e.type == KeyEventType.KeyDown && playerMode == PlayerMode.NONE &&
+                    selectedSection != MainSection.SETTINGS &&
+                    !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker &&
+                    e.key != Key.Back
+                ) {
+                    val typed = e.nativeKeyEvent.unicodeChar.toChar()
+                    if (typed in '0'..'9') {
+                        tuneDigits = (tuneDigits + typed).takeLast(4)
+                        tuneTimer?.cancel()
+                        tuneTimer = scope.launch {
+                            kotlinx.coroutines.delay(1200)
+                            val number = tuneDigits.toIntOrNull()
+                            tuneDigits = ""
+                            if (number != null && number > 0) {
+                                val tuned = runCatching { liveVm.tuneByNumberFromBrowse(number) }.getOrNull()
+                                if (tuned is tv.own.owntv.player.DirectTuneResult.Found) {
+                                    openFullscreen(MainSection.LIVE_TV)
+                                }
+                            }
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                 }
                 if (e.key != Key.Back) return@onPreviewKeyEvent false
                 when (e.type) {
