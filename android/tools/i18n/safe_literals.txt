@@ -472,6 +472,45 @@
 1	technical	app/src/main/java/tv/own/owntv/features/live/CatchupJumpDialog.kt	programme-start
 1	technical	app/src/main/java/tv/own/owntv/features/live/CatchupManualTimeDialog.kt	:
 1	technical	app/src/main/java/tv/own/owntv/features/live/CatchupManualTimeDialog.kt	EEEMMMd
+1	empty	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	\0
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	)
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	) ASC, c.id ASC
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	,
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	?
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	CASE c.sourceId
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	ELSE
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	END ASC,
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	LEFT JOIN favorites AS f ON f.itemId = c.id AND f.mediaType = 'LIVE' AND f.profileId = ?
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	LIMIT ? OFFSET ?
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	ORDER BY (f.itemId IS NULL) ASC,
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	SELECT c.* FROM channels AS c
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	WHEN ? THEN
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	WHERE c.sourceId IN (
+1	assertion	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	a lineup query needs an active profile
+1	sql	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	c.sortOrder ASC, COALESCE(c.number,
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	catchup
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	catchupCorrectionMin
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	catchupDays
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	catchupSource
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	catchupType
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	categoryId
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	channels
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	contentHash
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	directSource
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	drmConfig
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	epgChannelId
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	favorites
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	httpHeaders
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	id
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	logoUrl
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	manifestType
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	name
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	number
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	providerName
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	remoteId
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	sortOrder
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	sourceId
+1	room-schema	app/src/main/java/tv/own/owntv/features/live/FavoriteFirstLivePaging.kt	streamUrl
 1	empty	app/src/main/java/tv/own/owntv/features/live/LiveFilterChoices.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/features/live/LiveFilterStrip.kt	leading
 3	empty	app/src/main/java/tv/own/owntv/features/live/LiveScreen.kt	\0
@@ -522,7 +561,6 @@
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	groups
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	languages
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	stalker resolve failed channelId=${channel.id}
-1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	tuneByNumber($number) failed
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	zap: tune wait ${delayMs}ms — ${zapWaitReason(lastZapPressMs, now, singleConnection)}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveZapList.kt	LiveZapList
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveZapList.kt	direct tune: zap rebuild failed

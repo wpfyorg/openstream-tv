@@ -316,7 +316,9 @@ class ScaffoldContractTest {
         // History is gated before the debounce and once more after it.
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return@launch"))
         // Direct-tune must not report Found for a source that just left the active set.
-        assertTrue(live.contains("currentChannel.sourceId in snapshotSourceIds"))
+        assertTrue(live.contains("if (!stillCurrent() || current.sourceId !in selection.sourceIds) return DirectTuneResult.Cancelled"))
+        assertTrue(live.contains("providerSessions.state.value.revision == generation"))
+        assertTrue(live.contains("isVisibleToActiveProfile(row)"))
         // A provider:// placeholder cannot be handed to the recorder.
         assertTrue(live.contains("if (isProviderChannel(channel)) return"))
         assertTrue(live.contains("if (isProviderChannel(channel)) return null"))

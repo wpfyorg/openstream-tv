@@ -20,6 +20,10 @@ internal class AddonLivePlaylist(
             (query.isEmpty() || channel.name.contains(query, ignoreCase = true)) && filters.includes(facets.getValue(channel.id))
     }
 
+    /** Numbers belong to the published combined list, never the current search or facet filter. */
+    fun channelAtNumber(number: Int): ChannelEntity? =
+        if (number in 1..channels.size) channels[number - 1].takeIf { it.number == number } else null
+
     fun topicOptions(): Set<AddonLiveTopic> = topics.values.flatMapTo(linkedSetOf()) {
         it.ifEmpty { setOf(AddonLiveTopic.UNCLASSIFIED) }
     }
@@ -64,7 +68,7 @@ internal class AddonLivePlaylist(
                 val logo = verified?.publicLogo ?: snapshot.collection.artwork[group.provenance].takeUnless { group.conflicted }
                 ChannelEntity(
                     id = id, sourceId = 0L, categoryId = null, name = row.name, streamUrl = "",
-                    logoUrl = logo, epgChannelId = null, number = null, remoteId = null,
+                    logoUrl = logo, epgChannelId = null, number = index + 1, remoteId = null,
                     sortOrder = index, providerName = null, contentHash = row.name.hashCode(),
                 )
             }

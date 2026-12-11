@@ -150,6 +150,7 @@ val appModule = module {
             iptvOrgCountries = get(),
             jioPlans = get(),
             sourceSelection = get(),
+            database = get(),
         )
     }
     viewModelOf(::MovieViewModel)

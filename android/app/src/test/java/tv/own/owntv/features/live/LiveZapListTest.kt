@@ -81,6 +81,20 @@ class LiveZapListTest {
     }
 
     @Test
+    fun `player zap projection preserves the already ordered browse list`() {
+        val supplied = listOf(
+            channel(40).copy(name = "Zulu", sourceId = 2, sortOrder = 8, number = 80),
+            channel(3).copy(name = "Alpha", sourceId = 1, sortOrder = 2, number = 20),
+            channel(90).copy(name = "Beta", sourceId = 1, sortOrder = 2, number = null),
+        )
+        val h = Harness()
+        h.zap.armFromBrowse(supplied, title = "Favorites", key = LiveKey.Favorites, categoryId = null)
+
+        assertEquals(supplied.map { it.id }, h.zap.channels.value.map { it.id })
+        h.stop()
+    }
+
+    @Test
     fun `a single-channel list cannot be zapped`() {
         val h = Harness()
         h.zap.armFromBrowse(list.take(1), title = null, key = null, categoryId = null)

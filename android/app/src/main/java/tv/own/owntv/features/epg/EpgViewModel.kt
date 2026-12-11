@@ -1296,15 +1296,31 @@ class EpgViewModel internal constructor(
             // The Order menu: Provider (also the old stored LIVE_TV value), A–Z,
             // Catch-up first, Favourites first. The last two only float those channels to the top.
             val byAlpha = compareBy<ChannelEntity> { it.name.lowercase() }
-            val byProvider = compareBy<ChannelEntity>({ it.sourceId }, { it.sortOrder }, { it.name.lowercase() })
+            // Playlist order, not Room's source primary keys, defines source groups. Each source's
+            // imported sortOrder is its carrier/provider sequence; stable ties do not fall through
+            // to alphabetic names or volatile database ids.
+            val providerRank = tv.own.owntv.features.live.providerChannelOrder(matched, playlistIds)
+                .withIndex().associate { (index, channel) -> channel.id to index }
+            val byProvider = compareBy<ChannelEntity> { providerRank[it.id] ?: Int.MAX_VALUE }
             val byLiveTv = liveOrder?.let { order -> compareBy<ChannelEntity> { order[it.id] ?: Int.MAX_VALUE }.then(if (alphaSort) byAlpha else byProvider) }
+            // All/provider modes use the same favourite partition as Live All. A folder, custom
+            // category or Favourites rail keeps its own deliberate manual order instead.
+            val favoritesFirstAll = (filter == null || filter == tv.own.owntv.core.live.LiveKey.All) && liveOrder == null
             when (sortGuideMode) {
                 SettingsRepository.GuideSort.ALPHA -> matched.sortedWith(byLiveTv ?: byAlpha)
-                SettingsRepository.GuideSort.PROVIDER -> matched.sortedWith(byLiveTv ?: byProvider)
+                SettingsRepository.GuideSort.PROVIDER -> if (favoritesFirstAll) {
+                    tv.own.owntv.features.live.favoriteFirstProviderOrder(matched, playlistIds, favoriteIds)
+                } else {
+                    matched.sortedWith(byLiveTv ?: byProvider)
+                }
                 SettingsRepository.GuideSort.CATCHUP -> matched.sortedWith(compareByDescending<ChannelEntity> { it.catchup }.then(byProvider))
-                SettingsRepository.GuideSort.FAVORITES -> matched.sortedWith(compareByDescending<ChannelEntity> { it.id in favoriteIds }.then(byProvider))
-                // LIVE_TV, the old default, is the provider's order too (Channel number was the same thing).
-                SettingsRepository.GuideSort.LIVE_TV -> matched.sortedWith(byLiveTv ?: byProvider)
+                SettingsRepository.GuideSort.FAVORITES -> tv.own.owntv.features.live.favoriteFirstProviderOrder(matched, playlistIds, favoriteIds)
+                // LIVE_TV, the old default, is the provider's order too.
+                SettingsRepository.GuideSort.LIVE_TV -> if (favoritesFirstAll) {
+                    tv.own.owntv.features.live.favoriteFirstProviderOrder(matched, playlistIds, favoriteIds)
+                } else {
+                    matched.sortedWith(byLiveTv ?: byProvider)
+                }
             }.let { sorted ->
                 when (filter) {
                     null, tv.own.owntv.core.live.LiveKey.All -> sorted
