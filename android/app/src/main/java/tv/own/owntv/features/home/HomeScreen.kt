@@ -363,19 +363,24 @@ fun HomeScreen(
             kotlinx.coroutines.delay(60_000L - homeClock % 60_000L)
         }
     }
-    var resolvedSpotlight by remember(liveSpotlight?.id) { mutableStateOf<Pair<Long, HomeSpotlightProgramme>?>(null) }
-    LaunchedEffect(liveSpotlight?.id, homeClock) {
+    val spotlightEntries = liveSpotlight?.let { channel ->
+        state.recentGuide.programmes[channel.id].orEmpty().ifEmpty { state.favoriteGuide.programmes[channel.id].orEmpty() }
+    }.orEmpty()
+    // A guide correction can replace the title without changing the interval. Drop that cached
+    // lookup immediately; retain it across ordinary clock ticks while its interval is still valid.
+    var resolvedSpotlight by remember(liveSpotlight?.id, spotlightEntries) {
+        mutableStateOf<Pair<Long, HomeSpotlightProgramme>?>(null)
+    }
+    LaunchedEffect(liveSpotlight?.id, spotlightEntries, homeClock) {
         val channel = liveSpotlight ?: return@LaunchedEffect
         // Fast D-pad moves only update the still; pause before asking the local guide.
         kotlinx.coroutines.delay(180)
         resolvedSpotlight = channel.id to vm.spotlightProgramme(channel, homeClock)
     }
     val spotlightProgramme = liveSpotlight?.let { channel ->
-        val entries = state.recentGuide.programmes[channel.id].orEmpty()
-            .ifEmpty { state.favoriteGuide.programmes[channel.id].orEmpty() }
         resolvedSpotlight
             ?.takeIf { it.first == channel.id && hasUsableSpotlightProgramme(it.second, homeClock) }
-            ?.second ?: homeSpotlightProgramme(entries, homeClock)
+            ?.second ?: homeSpotlightProgramme(spotlightEntries, homeClock)
     }
     // Scroll only as far as the focused row needs to be fully on screen (focus on Favourite
     // channels leaves Keep watching and the folded title where they are). The TV default instead pins

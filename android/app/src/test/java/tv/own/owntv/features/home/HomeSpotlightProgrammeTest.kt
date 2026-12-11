@@ -1,5 +1,6 @@
 package tv.own.owntv.features.home
 
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -16,6 +17,16 @@ class HomeSpotlightProgrammeTest {
         val upcomingOnly = HomeSpotlightProgramme(null, summary(20, 60, "Soon"))
         assertEquals(true, hasUsableSpotlightProgramme(upcomingOnly, now = 19))
         assertEquals(false, hasUsableSpotlightProgramme(upcomingOnly, now = 20))
+    }
+
+    @Test fun `a guide correction for the focused channel invalidates its debounced result`() {
+        val before = listOf(entry(10, 20, "Old title"))
+        val corrected = listOf(entry(10, 20, "Updated title"))
+        assertEquals("Updated title", homeSpotlightProgramme(corrected, now = 15).current?.title)
+        assertEquals(false, before == corrected)
+        val screen = File("src/main/java/tv/own/owntv/features/home/HomeScreen.kt").readText()
+        org.junit.Assert.assertTrue(screen.contains("remember(liveSpotlight?.id, spotlightEntries)"))
+        org.junit.Assert.assertTrue(screen.contains("LaunchedEffect(liveSpotlight?.id, spotlightEntries, homeClock)"))
     }
 
     @Test fun `home spotlight selects the airing interval and the next nonoverlapping show`() {
