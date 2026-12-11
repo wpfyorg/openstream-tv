@@ -620,7 +620,9 @@ internal fun BottomBar(
         modifier = modifier
             .fillMaxWidth()
             .playerGlass(18.mpx, PlayerGlassKind.PANEL, topOnly = true)
-            .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = 24.mpx),
+            // With recents the panel ends on the half-card peek: any bottom padding there reads as
+            // an empty strip under the cards.
+            .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = if (hasRecents) 0.mpx else 24.mpx),
     ) {
         if (guideHeader != null) {
             // The programme header sits directly on the Now Playing panel: one surface, no second
