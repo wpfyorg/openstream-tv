@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -27,8 +28,8 @@ import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.playback.NativePlaybackResolver
 
-/** One channel as a provider tune's list needs it: the provider channel id and the name to show. */
-data class NativeTuneChannel(val id: String, val name: String, val logoUrl: String? = null)
+/** The one selected provider channel and its chrome; the shell owns the surrounding zap list. */
+data class NativeTuneChannel(val id: String, val name: String, val logoUrl: String? = null, val numberLabel: String? = null)
 
 /**
  * One open provider tune as the shell renders it: the [PlaybackEngine] view the imported player
@@ -50,8 +51,8 @@ data class NativeTuneUi(
  * when the provider session switches, logs out or is reauthenticated elsewhere. Nothing here writes
  * to the session store, and nothing logs a URL or a header.
  *
- * The engine is per tune: a closed tune releases its ExoPlayer, exactly as the standalone screen's
- * lifecycle did, so a later tune builds a fresh one.
+ * Same-provider fullscreen picks can reuse the open ExoPlayer and its surface. Each new channel
+ * still resolves and prepares its own media; leaving playback releases the player.
  */
 class NativeLiveTuneHost internal constructor(
     private val context: Context,
@@ -77,16 +78,15 @@ class NativeLiveTuneHost internal constructor(
     private var lastVolume = 100
     private var lastAudibleVolume = 100
 
-    /** Opens [startChannelId] of [channels] on the native engine, replacing any open tune. */
-    fun open(
-        provider: ProviderId,
-        channels: List<NativeTuneChannel>,
-        startChannelId: String,
-        previewMuted: Boolean = true,
-    ) {
-        if (channels.isEmpty()) { stop(); return }
+    /** Opens the selected channel on the native engine, replacing any open tune. */
+    fun open(provider: ProviderId, channel: NativeTuneChannel, previewMuted: Boolean = true) {
         closeAddon()
         val previous = open
+        val selected = NativeLiveChannel(channel.id, channel.name)
+        if (!previewOnly && previous?.controller?.tuneOnOpenPlayer(provider, selected) == true) {
+            previous.adapter.updateChannel(channel)
+            return
+        }
         open = null
         previous?.let {
             if (!previewOnly) {
@@ -104,12 +104,11 @@ class NativeLiveTuneHost internal constructor(
             silentPreview = silent,
         )
         val controller = NativeLivePlayerController(tunes, engine, scope)
-        val initial = channels.firstOrNull { it.id == startChannelId } ?: channels.first()
         val tuneScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         val adapter = NativePlaybackEngineAdapter(
-            context, engine, initial.name, tuneScope,
+            context, engine, channel.name, tuneScope,
             controller.state.map { it?.phase }, controller.state.map { it?.failure },
-            controller::togglePlayPause, controller::retry, channelLogoUrl = initial.logoUrl,
+            controller::togglePlayPause, controller::retry, channelLogoUrl = channel.logoUrl, channelNumberLabel = channel.numberLabel,
         )
         val holder = OpenTune(controller, engine, adapter, tuneScope)
         open = holder
@@ -134,8 +133,8 @@ class NativeLiveTuneHost internal constructor(
         }
         controller.open(
             provider = provider,
-            channels = channels.map { NativeLiveChannel(it.id, it.name) },
-            startChannelId = startChannelId,
+            channels = listOf(selected),
+            startChannelId = channel.id,
         )
     }
 
@@ -218,15 +217,15 @@ internal class NativePlaybackEngineAdapter(
     private val onRetry: () -> Unit,
     private val authorizationErrorId: Int = R.string.ost_providers_error_session,
     channelLogoUrl: String? = null,
+    channelNumberLabel: String? = null,
 ) : PlaybackEngine {
 
     override val isPlaying: StateFlow<Boolean> = phase
         .map { it == NativeLivePhase.PLAYING }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
-    override val buffering: StateFlow<Boolean> = phase
-        .map { it == NativeLivePhase.CONNECTING }
-        .stateIn(scope, SharingStarted.Eagerly, false)
+    override val buffering: StateFlow<Boolean> = phase.combine(engine.waitingForPresentation, ::nativeTransportLoading)
+        .stateIn(scope, SharingStarted.Eagerly, true)
 
     override val error: StateFlow<PlaybackFailure?> = failure
         .map { it?.let(::describeFailure) }
@@ -242,7 +241,12 @@ internal class NativePlaybackEngineAdapter(
 
     override val subCount: StateFlow<Int> = MutableStateFlow(0)
 
-    override val currentMeta: StateFlow<MediaMeta> = MutableStateFlow(MediaMeta(title = channelTitle, logoUrl = channelLogoUrl))
+    private val meta = MutableStateFlow(MediaMeta(title = channelTitle, subtitle = channelNumberLabel, logoUrl = channelLogoUrl))
+    override val currentMeta: StateFlow<MediaMeta> = meta.asStateFlow()
+
+    fun updateChannel(channel: NativeTuneChannel) {
+        meta.value = MediaMeta(title = channel.name, subtitle = channel.numberLabel, logoUrl = channel.logoUrl)
+    }
 
     override val isLiveContent: Boolean = true
 

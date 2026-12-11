@@ -165,10 +165,29 @@ internal class NativeLivePlayerController(
         this.provider = provider
         this.channels = channels.toList()
         this.index = this.channels.indexOfFirst { it.id == startChannelId }.takeIf { it >= 0 } ?: 0
-        engine.clear()
+        // startTune clears synchronously before launching its resolver coroutine, so clearing here
+        // would stop/forget the same player twice on every open.
         _closed.value = false
         observeSessions()
         startTune(index, recoverAuth = false, expectedRevision = null)
+    }
+
+    /**
+     * An explicit shell pick on the same open provider can keep its player and surface, like
+     * OwnTV's LivePreviewEngine. The media, resolver call and recovery budget are still per tune.
+     * Never adopt an unknown/new login or a closed screen as a warm tune.
+     */
+    fun tuneOnOpenPlayer(requestedProvider: ProviderId, channel: NativeLiveChannel): Boolean {
+        val current = _state.value ?: return false
+        val session = tunes.sessions.value
+        if (_closed.value || provider != requestedProvider || session.activeProvider != requestedProvider ||
+            screenRevision == null || session.revision != screenRevision) return false
+        // A repeated pick while loading or playing isn't a request to restart the same channel.
+        if (current.channel.id == channel.id &&
+            (current.phase == NativeLivePhase.CONNECTING || current.phase == NativeLivePhase.PLAYING)) return true
+        channels = listOf(channel)
+        startChannel(0)
+        return true
     }
 
     /** Repeated after a failure panel. This is a fresh tune, so its recovery budget resets. */
@@ -717,7 +736,10 @@ internal class NativeLivePlayerController(
         // engine is released, and resurrecting a CONNECTING state would strand a dead controller.
         if (_closed.value || _state.value == null) return
         if (channels.size <= 1) return
-        val next = (index + delta + channels.size) % channels.size
+        startChannel((index + delta + channels.size) % channels.size)
+    }
+
+    private fun startChannel(next: Int) {
         recoveryUsed = false
         mediaRenewalUsed = false
         pausedByUser = false

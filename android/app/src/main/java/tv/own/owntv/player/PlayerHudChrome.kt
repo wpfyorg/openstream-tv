@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -485,6 +486,7 @@ internal fun CenterControls(
     player: PlaybackEngine, nav: NavState, isPlaying: Boolean, isLive: Boolean,
     onRewindLive: (() -> Unit)?, onForwardLive: (() -> Unit)?, timeshiftOffset: () -> Int?,
     playFocus: FocusRequester, volumeFocus: FocusRequester, modifier: Modifier = Modifier,
+    loading: Boolean = false,
 ) {
     val seekStep by player.seekStepMs.collectAsStateWithLifecycle() // Settings -> Seek step
     val rewindMode = onRewindLive != null // this is a catch-up-capable Live channel
@@ -492,6 +494,7 @@ internal fun CenterControls(
     val timeshiftOffsetSec = timeshiftOffset()
     val timeshifting = timeshiftOffsetSec != null
     val pauseLabel = stringResource(if (isPlaying) R.string.home_trending_pause else R.string.content_play)
+    val loadingLabel = stringResource(R.string.native_playback_connecting)
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (timeshifting) {
             // Counts down as the archive catches up to the live edge; grows if you pause.
@@ -520,24 +523,34 @@ internal fun CenterControls(
                 contentAlignment = Alignment.Center,
             ) {
                 tv.own.owntv.ui.stage.StageSurface(
-                    onClick = { player.togglePlayPause() },
+                    onClick = { if (!loading) player.togglePlayPause() },
                     radius = 56.mpx,
                     modifier = Modifier
                         .size(112.mpx)
                         .focusRequester(playFocus)
                         .focusProperties { down = volumeFocus }
-                        .semantics { contentDescription = pauseLabel },
+                        .semantics {
+                            contentDescription = if (loading) loadingLabel else pauseLabel
+                            if (loading) disabled()
+                        },
                     focusStyle = tv.own.owntv.ui.stage.StageFocus.FILLED,
                     idle = Modifier.background(hudAccent, CircleShape),
                     accent = hudFocus(ring = hudInk),
                     contentAlignment = Alignment.Center,
                 ) { focused ->
-                    OwnTVIcon(
-                        if (isPlaying) OwnTVIcon.PAUSE else OwnTVIcon.PLAY,
-                        tint = hudOnAccent,
-                        filled = true,
-                        modifier = Modifier.size(48.mpx),
-                    )
+                    if (loading) {
+                        tv.own.owntv.ui.components.OwnTVSpinner(
+                            sizeDp = 36,
+                            color = hudOnAccent,
+                        )
+                    } else {
+                        OwnTVIcon(
+                            if (isPlaying) OwnTVIcon.PAUSE else OwnTVIcon.PLAY,
+                            tint = hudOnAccent,
+                            filled = true,
+                            modifier = Modifier.size(48.mpx),
+                        )
+                    }
                 }
             }
             when {

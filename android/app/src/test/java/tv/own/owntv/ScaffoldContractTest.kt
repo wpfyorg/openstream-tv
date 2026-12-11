@@ -316,7 +316,19 @@ class ScaffoldContractTest {
         // History is gated before the debounce and once more after it.
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return@launch"))
         // Direct-tune must not report Found for a source that just left the active set.
-        assertTrue(live.contains("currentChannel.sourceId in snapshotSourceIds"))
+        assertTrue(live.contains("if (!stillCurrent() || current.sourceId !in selection.sourceIds) return DirectTuneResult.Cancelled"))
+        assertTrue(live.contains("providerSessions.state.value.revision == generation"))
+        assertTrue(live.contains("isVisibleToActiveProfile(row)"))
+        // A dialled channel that is already playing supersedes a pending Add-on frame gate.
+        val providerNumberTune = live.substringAfter("suspend fun tuneByNumber(number: Int)")
+            .substringBefore("private suspend fun tuneAddonByNumber")
+        val addonNumberTune = live.substringAfter("private suspend fun tuneAddonByNumber(")
+            .substringBefore("    /** The bounded provider-order window")
+        assertTrue(providerNumberTune.contains("clearPendingAddonPick()"))
+        assertTrue(addonNumberTune.contains("clearPendingAddonPick()"))
+        // Clearing the gate must also restore a channel that was stopped in the background.
+        assertTrue(providerNumberTune.contains("nativeHost.foreground()"))
+        assertTrue(addonNumberTune.contains("nativeHost.foreground()"))
         // A provider:// placeholder cannot be handed to the recorder.
         assertTrue(live.contains("if (isProviderChannel(channel)) return"))
         assertTrue(live.contains("if (isProviderChannel(channel)) return null"))

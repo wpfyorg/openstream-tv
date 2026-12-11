@@ -12,6 +12,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -98,6 +99,7 @@ import tv.own.owntv.core.live.LiveTimeshift
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.live.LiveBuiltIns
 import tv.own.owntv.core.live.liveLandingKey
+import tv.own.owntv.features.playback.NativeTuneChannel
 import tv.own.owntv.features.search.positionOf
 import tv.own.owntv.core.live.isChannelVisible
 import tv.own.owntv.core.live.liveCountFlow
@@ -120,10 +122,15 @@ import tv.own.owntv.features.addons.withStripCountries
 import tv.own.owntv.features.addons.withStripLanguages
 import tv.own.owntv.features.sources.SourceSelectionRef
 import tv.own.owntv.features.sources.SourceSelectionStore
+import tv.own.owntv.player.DirectTuneChannelInfo
+import tv.own.owntv.player.DirectTuneResult
 
 /** Search actions bind to the exact current projected row, never an equal stale row/name/id. */
 internal fun isCurrentAddonSearchResult(rows: List<ChannelEntity>, channel: ChannelEntity): Boolean =
     rows.any { it === channel }
+
+internal fun ChannelEntity.nativeTuneChannel(numberLabel: String? = null) =
+    NativeTuneChannel(remoteId ?: id.toString(), name, displayLogoUrl, numberLabel)
 
 class LiveViewModel internal constructor(
     private val appContext: Context,
@@ -172,6 +179,7 @@ class LiveViewModel internal constructor(
     /** The one selection authority shared with the shell picker, Settings and the Guide. */
     private val sourceSelection: SourceSelectionStore,
     private val jioPlans: tv.own.owntv.providers.jiotv.JioTvPlanReader,
+    private val database: tv.own.owntv.core.database.OwnTVDatabase,
 ) : ViewModel() {
 
     // --- "Record what I'm watching" --------------------------------------------------------------
@@ -635,26 +643,18 @@ class LiveViewModel internal constructor(
     /** True for a provider projection row; false for an ordinary playlist/local channel. */
     fun isProviderChannel(channel: ChannelEntity): Boolean = isAddonRow(channel) || providerOf(channel) != null
 
-    /**
-     * Opens [channel] on the native engine. The zap list the channel came from becomes the tune's
-     * channel list, so the controller's own stepping stays in step with the Room browse lists.
-     */
+    /** Shell CH+/− and the channel overlay use LiveZapList. The decoder needs only the chosen row. */
     private fun playNative(channel: ChannelEntity, provider: tv.own.owntv.providers.ProviderId) {
-        // Nothing on the playlist engines may keep a connection open against the provider session.
-        live.cancelTune()
+        // Already inside live.launch: the previous job has been cancelled, not the current pick.
+        releasePlaylistPlaybackForNative()
+        nativeHost.open(provider, channel.nativeTuneChannel(channelNumberLabel(channel)))
+    }
+
+    private fun releasePlaylistPlaybackForNative() {
+        // Core's releaseForArchive also stops the shared preview ExoPlayer and evicts its HTTP pool.
+        // Stopping previewEngine a second time starts another eviction thread on every native tune.
         live.releaseForArchive()
-        runCatching { previewEngine.stop() }
         runCatching { player.stop() }
-        // A mixed All/Favorites rail can contain ordinary playlist rows for the same profile. Only
-        // rows that belong to this provider may enter the native tune list: an ordinary row's id
-        // must never be resolved against the provider, and native ids must stay provider-scoped.
-        val providerList = zapList.channels.value.filter { providerOf(it) == provider }
-        val list = providerList.takeIf { channels -> channels.any { it.id == channel.id } } ?: listOf(channel)
-        nativeHost.open(
-            provider = provider,
-            channels = list.map { tv.own.owntv.features.playback.NativeTuneChannel(it.remoteId ?: it.id.toString(), it.name, it.displayLogoUrl) },
-            startChannelId = channel.remoteId ?: channel.id.toString(),
-        )
     }
 
     /** Stops the open provider tune and releases its player. Idempotent. */
@@ -1781,11 +1781,7 @@ class LiveViewModel internal constructor(
             !livePreviewEnabled.value || nativeTune.value != null || paneChannel.value?.id != channel.id ||
             (channel.categoryId != null && channel.categoryId in hiddenCategoryIds.value)
         ) return
-        val remoteId = channel.remoteId ?: channel.id.toString()
-        nativePreviewHost.open(
-            provider, listOf(tv.own.owntv.features.playback.NativeTuneChannel(remoteId, channel.name, channel.displayLogoUrl)),
-            remoteId, previewMuted = muted,
-        )
+        nativePreviewHost.open(provider, channel.nativeTuneChannel(), previewMuted = muted)
         collectOwnedPreview(onTune)
     }
 
@@ -1952,12 +1948,28 @@ class LiveViewModel internal constructor(
             when (key) {
                 LiveKey.Favorites -> channelDao.snapshotFavoritesManual(c.profileId, ContentOrderEntity.FAV_CONTEXT, sources, ZAP_LIST_LIMIT)
                 LiveKey.Catchup -> channelDao.snapshotCatchup(sources, ZAP_LIST_LIMIT)
-                else -> channelDao.snapshotAll(sources, ZAP_LIST_LIMIT)
+                else -> {
+                    // A favourite beyond the bounded All snapshot still belongs at the front of the
+                    // in-player zapper; read the small curated set separately before capping.
+                    val favourites = channelDao.snapshotFavoritesManual(
+                        c.profileId, ContentOrderEntity.FAV_CONTEXT, sources, ZAP_LIST_LIMIT,
+                    )
+                    (favourites + channelDao.snapshotAll(sources, ZAP_LIST_LIMIT)).distinctBy { it.id }
+                }
             }
         }
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
-        return raw
+        val ordered = when {
+            key == LiveKey.All && sortMode.value == SettingsRepository.SortMode.ALPHA ->
+                raw.sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+            key == LiveKey.All -> favoriteFirstProviderOrder(raw, c.sourceIds, favoriteIds.value)
+            key == LiveKey.Catchup && sortMode.value == SettingsRepository.SortMode.ALPHA ->
+                raw.sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+            key == LiveKey.Catchup -> providerChannelOrder(raw, c.sourceIds)
+            else -> raw
+        }
+        return ordered
             .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && (it.categoryId == null || it.categoryId !in hiddenCats) }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
@@ -1996,7 +2008,17 @@ class LiveViewModel internal constructor(
         }
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
-        return raw
+        val ordered = when {
+            catId != null -> raw
+            sortMode.value == SettingsRepository.SortMode.ALPHA ->
+                raw.sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+            sortMode.value == SettingsRepository.SortMode.PLAYLIST ->
+                favoriteFirstProviderOrder(raw, ctx.value.sourceIds, favoriteIds.value)
+            // Other saved sorts have no provider-position equivalent here; keep the pre-PR
+            // provider fallback rather than floating favourites in that mode.
+            else -> providerChannelOrder(raw, ctx.value.sourceIds)
+        }
+        return ordered
             .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && (it.categoryId == null || it.categoryId !in hiddenCats) }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
@@ -2269,117 +2291,84 @@ class LiveViewModel internal constructor(
      * What happens after resolution — immediate playback, the guarded background rebuild of the
      * bounded window, and the CH+/- anchor that covers the gap — is [LiveZapList.directTune].
      */
-    suspend fun tuneByNumber(number: Int): tv.own.owntv.player.DirectTuneResult {
-        if (addonPlaylist.value != null) return tv.own.owntv.player.DirectTuneResult.NotFound(number)
+    suspend fun tuneByNumber(number: Int): DirectTuneResult {
+        val current = playingChannel ?: return DirectTuneResult.NotFound(number)
+        if (isAddonRow(current)) return tuneAddonByNumber(number, current)
+        val selection = ctx.value
+        val generation = providerSessions.state.value.revision
+        fun stillCurrent() = playingChannel?.id == current.id && ctx.value == selection &&
+            sourceSelection.addonProfileId.value == null && providerSessions.state.value.revision == generation
+        if (!stillCurrent() || current.sourceId !in selection.sourceIds) return DirectTuneResult.Cancelled
+        val zapContext = zapList.channels.value
+        val evidenceRevision = jioPlans.store.revision.value
         try {
-            val currentChannel = playingChannel ?: return tv.own.owntv.player.DirectTuneResult.NotFound(number)
-            val snapshotSourceIds = ctx.value.sourceIds
-            // Snapshot the zap list at lookup START so the resolver's zap-context tiebreaker is
-            // stable for the duration of the IO query. After the lookup completes and context
-            // validity is verified we re-read zapList: a previous background rebuild may have
-            // published during the IO window, and the new tune must use the freshest view of the
-            // list for anchor selection and the "already present, skip rebuild" check. Using the
-            // stale snapshot there would lose the fallback anchor or incorrectly skip rebuilding.
-            val snapshotZapList = zapList.channels.value
-
-            // DB queries on IO; playback on Main (ExoPlayer/mpv require main thread).
-            val resolved = withContext(Dispatchers.IO) {
-                // Resolve hidden categories for sources not in the active set (source may have been removed).
-                val activeHiddenCats = hiddenCategoryIds.value.toMutableSet()
-                if (currentChannel.sourceId !in snapshotSourceIds) {
-                    val cats = categoryDao.observe(listOf(currentChannel.sourceId), MediaType.LIVE).first()
-                    val cust = custom.value
-                    if (cust.hiddenCategories.isNotEmpty()) {
-                        cats.filter { CustomizeKeys.category(it) in cust.hiddenCategories }.forEach { activeHiddenCats += it.id }
-                    }
+            val lookup = withContext(Dispatchers.IO) {
+                // Use the same saved view as Live/Guide, even when the browse pager isn't collected.
+                // This reads local derived evidence only; dialling a number makes no plan request.
+                val jio = selection.jioSourceId?.let { source ->
+                    val active = providerSessions.activeProviderSession()?.takeIf { it.revision == generation &&
+                        it.provider == tv.own.owntv.providers.ProviderId.JIOTV } ?: return@let null
+                    val store = jioPlans.store
+                    store.snapshot(store.accountKey(active.session), selection.profileId, source, System.currentTimeMillis())
                 }
-                val currentCustom = custom.value
-
-                // Stage 1: query the currently playing source, but only while it is still an active
-                // source. A provider switch can leave playingChannel briefly pointing at a retained
-                // row; reporting Found for it would make the HUD claim a tune that playChannel refuses.
-                val currentSourceCandidates = if (currentChannel.sourceId in snapshotSourceIds) {
-                    channelDao.findByNumber(
-                        listOf(currentChannel.sourceId), number,
-                    ).filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
-                } else {
-                    emptyList()
+                lookupLineupNumber(current.sourceId, selection.sourceIds, number, zapContext, channelDao::findByNumber) { row ->
+                    jio?.includes(row.sourceId, row.remoteId) != false && isVisibleToActiveProfile(row)
                 }
-
-                if (currentSourceCandidates.isNotEmpty()) {
-                    val resolvedId = tv.own.owntv.player.resolveDirectTuneCandidate(
-                        currentSourceCandidates.map { it.id },
-                        snapshotZapList.map { it.id }.toSet(),
-                    )
-                    val r = resolvedId?.let { id -> currentSourceCandidates.first { it.id == id } }
-                        ?: return@withContext ChannelNumberLookupResult.Ambiguous(currentSourceCandidates.size)
-                    val customName = currentCustom.itemNames[CustomizeKeys.channel(r)]
-                    return@withContext ChannelNumberLookupResult.Found(customName?.let { r.copy(name = it) } ?: r)
-                }
-
-                // Stage 2: fallback to other active Live sources.
-                val fallbackSourceIds = snapshotSourceIds.filter { it != currentChannel.sourceId }
-                if (fallbackSourceIds.isEmpty()) return@withContext ChannelNumberLookupResult.NotFound
-
-                val fallbackCandidates = channelDao.findByNumber(fallbackSourceIds, number)
-                    .filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
-                if (fallbackCandidates.isEmpty()) return@withContext ChannelNumberLookupResult.NotFound
-
-                val r = tv.own.owntv.player.resolveDirectTuneCandidate(
-                    fallbackCandidates.map { it.id },
-                    snapshotZapList.map { it.id }.toSet(),
-                )?.let { id -> fallbackCandidates.first { it.id == id } }
-                    ?: return@withContext ChannelNumberLookupResult.Ambiguous(fallbackCandidates.size)
-                val customName = currentCustom.itemNames[CustomizeKeys.channel(r)]
-                ChannelNumberLookupResult.Found(customName?.let { r.copy(name = it) } ?: r)
             }
-
-            // Dispatch the lookup outcome.
-            val tuned = when (val lookup = resolved) {
-                is ChannelNumberLookupResult.Found -> lookup.channel
-                is ChannelNumberLookupResult.Ambiguous ->
-                    return tv.own.owntv.player.DirectTuneResult.Ambiguous(number, lookup.matchCount)
-                ChannelNumberLookupResult.NotFound ->
-                    return tv.own.owntv.player.DirectTuneResult.NotFound(number)
+            if (!stillCurrent() || (selection.jioSourceId != null && evidenceRevision != jioPlans.store.revision.value)) {
+                return DirectTuneResult.Cancelled
             }
-
-            // Verify context hasn't changed during lookup. If the playing channel or active source
-            // set moved, the resolved channel is stale — return Cancelled and do nothing.
-            if (_previewChannel.value?.id != currentChannel.id ||
-                ctx.value.sourceIds != snapshotSourceIds
-            ) return tv.own.owntv.player.DirectTuneResult.Cancelled
-
-            // If the tuned channel is already playing, skip playback + rebuild to avoid a stream
-            // restart. Still return Found so the HUD shows normal success feedback.
-            if (tuned.id == currentChannel.id) {
-                return tv.own.owntv.player.DirectTuneResult.Found(
-                    tv.own.owntv.player.DirectTuneChannelInfo(
-                        tuned.number, tuned.name, tuned.logoUrl, restarted = false,
-                    ),
-                )
+            val row = when (lookup) {
+                is LineupNumberMatch.One -> lookup.channel
+                is LineupNumberMatch.Many -> return DirectTuneResult.Ambiguous(number, lookup.count)
+                LineupNumberMatch.None -> return DirectTuneResult.NotFound(number)
             }
-
-            // Playback starts IMMEDIATELY — the rebuild that follows it is the zap list's business.
-            zapList.directTune(currentChannel.id, tuned) { live.launch { playChannel(it) }.join() }
-
-            return tv.own.owntv.player.DirectTuneResult.Found(
-                tv.own.owntv.player.DirectTuneChannelInfo(
-                    tuned.number, tuned.name, tuned.logoUrl, restarted = true,
-                ),
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "tuneByNumber($number) failed", e)
-            return tv.own.owntv.player.DirectTuneResult.Failed(number)
+            if (!isVisibleToActiveProfile(row) || !isProviderPlayable(providerOf(row)) || !stillCurrent() ||
+                (selection.jioSourceId != null && evidenceRevision != jioPlans.store.revision.value)) return DirectTuneResult.Cancelled
+            val tuned = custom.value.itemNames[CustomizeKeys.channel(row)]?.let { row.copy(name = it) } ?: row
+            val restart = tuned.id != current.id
+            if (restart) {
+                // An earlier burst of CH± must not undo this deliberate pick when its timer fires.
+                pendingZapTuneJob?.cancel()
+                pendingZapTuneJob = null
+                zapList.directTune(current.id, tuned) { live.launch { playChannel(it) }.join() }
+            } else {
+                // The dial is the viewer's latest pick. A pending Add-on frame gate must not
+                // open its earlier channel over this one, and a background stop must not leave
+                // the accepted channel silent. Foreground is a no-op when it was still visible.
+                clearPendingAddonPick()
+                nativeHost.foreground()
+            }
+            return DirectTuneResult.Found(DirectTuneChannelInfo(tuned.number, tuned.name, tuned.logoUrl, restarted = restart))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "direct tune lookup failed", failure)
+            return DirectTuneResult.Failed(number)
         }
     }
 
-    /** Leaf outcome of the IO database lookup inside [tuneByNumber]. */
-    private sealed interface ChannelNumberLookupResult {
-        data class Found(val channel: ChannelEntity) : ChannelNumberLookupResult
-        data class Ambiguous(val matchCount: Int) : ChannelNumberLookupResult
-        data object NotFound : ChannelNumberLookupResult
+    private suspend fun tuneAddonByNumber(number: Int, current: ChannelEntity): DirectTuneResult {
+        val playlist = addonPlaylist.value ?: return DirectTuneResult.Cancelled
+        val target = playlist.channelAtNumber(number) ?: return DirectTuneResult.NotFound(number)
+        if (sourceSelection.addonProfileId.value != playlist.snapshot.profileId ||
+            !addonPlaylists.isCurrent(playlist.snapshot) || addonPlaylist.value !== playlist ||
+            sourceSelection.addonProfileId.value != playlist.snapshot.profileId || playingChannel?.id != current.id) {
+            return DirectTuneResult.Cancelled
+        }
+        val restart = target.id != current.id
+        if (restart) {
+            val context = zapList.channels.value
+            val lineup = if (context.any { it.id == target.id }) context else playlist.channels
+            if (!watchFullscreen(target, lineup)) return DirectTuneResult.Cancelled
+        } else {
+            // Accepting the dial supersedes an Add-on pick still waiting for its frame gate.
+            // If background stopped this channel, foreground restarts its media now; when it
+            // was never backgrounded, AddonDirectNativeTune.foreground() returns immediately.
+            clearPendingAddonPick()
+            nativeHost.foreground()
+        }
+        return DirectTuneResult.Found(DirectTuneChannelInfo(target.number, target.name, target.logoUrl, restarted = restart))
     }
 
     /** The bounded provider-order window around a channel, so CH+/- and the channel-list overlay work
@@ -2600,9 +2589,7 @@ class LiveViewModel internal constructor(
                 val row = checkNotNull(candidateRow)
                 historyJob?.cancel()
                 nativePreviewHost.stop()
-                live.releaseForArchive()
-                runCatching { previewEngine.stop() }
-                runCatching { player.stop() }
+                releasePlaylistPlaybackForNative()
                 tuned(channel)
                 clearTimeshift()
                 _catchupActive.value = false
@@ -3186,8 +3173,13 @@ class LiveViewModel internal constructor(
         return if (preferred >= 0) profileDao.resolveExistingProfileId(preferred) else null
     }
 
-    private fun pagingSource(key: LiveKey, c: Ctx, query: String, sort: SettingsRepository.SortMode): PagingSource<Int, ChannelEntity> =
-        livePagingSource(
+    private fun pagingSource(key: LiveKey, c: Ctx, query: String, sort: SettingsRepository.SortMode): PagingSource<Int, ChannelEntity> {
+        // PLAYLIST is the default; All is the requested lineup. Explicit A-Z, Catch-up and search
+        // keep core's owned queries. Favourites still decide their own manual rail separately.
+        if (key == LiveKey.All && query.isBlank() && sort == SettingsRepository.SortMode.PLAYLIST && c.profileId >= 0L) {
+            return FavoriteFirstLivePagingSource(database, c.sourceIds, c.profileId)
+        }
+        return livePagingSource(
             key = key,
             profileId = c.profileId,
             sourceIds = c.sourceIds,
@@ -3198,6 +3190,7 @@ class LiveViewModel internal constructor(
             contextKey = { folderContextKeys.value[it] },
             hasManualOrder = { it in orderedContexts.value },
         )
+    }
 
     fun enterMoveMode(channel: ChannelEntity, key: LiveKey) {
         viewModelScope.launch {

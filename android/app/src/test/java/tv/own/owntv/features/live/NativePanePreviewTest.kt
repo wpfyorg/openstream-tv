@@ -27,6 +27,16 @@ class NativePanePreviewTest {
     private val isProvider = { ch: ChannelEntity -> ch.id == jio.id }
 
     @Test
+    fun `one selected row supplies the provider ID to preview and fullscreen`() {
+        val selected = jio.copy(remoteId = "provider-channel-A", logoUrl = "https://fixture.invalid/logo.png")
+        val target = selected.nativeTuneChannel()
+        assertEquals("provider-channel-A", target.id)
+        assertEquals(selected.name, target.name)
+        assertEquals(selected.logoUrl, target.logoUrl)
+        assertEquals(selected.id.toString(), selected.copy(remoteId = null).nativeTuneChannel().id)
+    }
+
+    @Test
     fun `a provider row on the pane channel is previewed natively`() {
         assertEquals(jio, nativePaneChannel(jio, isProvider, paneChannelId = jio.id, showVideo = true))
     }

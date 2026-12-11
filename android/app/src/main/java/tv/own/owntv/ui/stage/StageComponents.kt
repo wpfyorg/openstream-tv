@@ -179,6 +179,13 @@ fun StageSurface(
     ) { content(focused) }
 }
 
+// A display-list boundary, not an animation or an offscreen bitmap. Without it, changing
+// focus between two FX rows also invalidates their enclosing list's drawing.
+private val rowDrawLayer = Modifier.graphicsLayer()
+
+internal fun Modifier.lowSpecFocusLayer(style: StageFocus): Modifier =
+    if (style == StageFocus.FX) then(rowDrawLayer) else this
+
 /** The PRIMARY (1.04) and POSTER (1.08, from 50% 40%) lift; FX and FILLED stay put. An episode lifts 1.06 from 50% 30%. */
 @Composable
 private fun Modifier.stageLift(
@@ -187,8 +194,9 @@ private fun Modifier.stageLift(
     episode: Boolean = false,
     pressed: Boolean = false,
 ): Modifier {
-    // Ring/fill is immediate. Skip a compositing layer and animation state per visible tile here.
-    if (LocalLowSpecDevice.current) return this
+    // No scale/press animation on this tier. Keep the FX row's redraw boundary even when idle:
+    // adding/removing it as focus moves would invalidate the parent again.
+    if (LocalLowSpecDevice.current) return lowSpecFocusLayer(style)
     val lift = when {
         episode -> 1.06f
         style == StageFocus.PRIMARY -> 1.04f

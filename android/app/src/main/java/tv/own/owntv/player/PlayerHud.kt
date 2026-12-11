@@ -770,7 +770,7 @@ fun PlayerHud(
 
                 PlayerHudControlLayout(
                     transport = {
-                        CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus)
+                        CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus, loading = shouldShowPlayerLoading(buffering, error != null))
                     },
                 ) {
                     BottomBar(
@@ -927,8 +927,10 @@ fun PlayerHud(
             // A provider wait looks like loading, because that is what it is: the channel is queued behind
             // the panel's own countdown and the engine re-asks by itself. The line under the spinner says
             // why nothing is happening yet, so nobody reaches for Retry (or thinks the channel is dead).
-            buffering -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                OwnTVSpinner(sizeDp = 56)
+            shouldShowPlayerLoading(buffering, error != null) -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                // When the HUD is open, the transport's Play/Pause slot owns the one loading
+                // indicator. With chrome hidden, keep the same centered status slot visible.
+                if (!controlsVisible) OwnTVSpinner(sizeDp = 56)
                 val stalledSince = stalledSinceMs
                 if (providerBackOff == null && stalledSince != null) {
                     val showNotice by produceState(false, stalledSince) {

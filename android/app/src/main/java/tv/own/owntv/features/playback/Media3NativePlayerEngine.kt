@@ -2,6 +2,7 @@ package tv.own.owntv.features.playback
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -43,6 +44,21 @@ import tv.own.owntv.providers.playback.PlaybackDrmScheme
 internal object NativeLiveBufferPolicy {
     /** Start after the first decodable media is ready instead of waiting for a full second. */
     const val START_BUFFER_MS = 250
+}
+
+/** Avoid repeating ExoPlayer's synchronous stop/clear work when a tune is already media-empty. */
+internal class NativePlayerMediaClearGuard {
+    private var hasMedia = false
+
+    fun mediaAssigned() {
+        hasMedia = true
+    }
+
+    fun clearIfNeeded(clear: () -> Unit) {
+        if (!hasMedia) return
+        hasMedia = false
+        clear()
+    }
 }
 
 /**
@@ -126,7 +142,10 @@ internal class Media3NativePlayerEngine(
     }
 
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
-    private var firstFrameStartedAtMs: Long? = null
+    private val mediaClearGuard = NativePlayerMediaClearGuard()
+    private val startupAnalytics = if (BuildConfig.DEBUG) NativeStartupAnalytics() else null
+    private val presentation = NativePresentation()
+    val waitingForPresentation: StateFlow<Boolean> = presentation.pending
     private var activeHlsKeyUriAuthorization: HlsKeyUriAuthorization? = null
     private var activeHlsLoadErrorPolicy: JioTvPlusHlsLoadErrorPolicy? = null
     private var activeHlsPlaylistCookies: HlsPlaylistCookies? = null
@@ -174,6 +193,14 @@ internal class Media3NativePlayerEngine(
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TRACKS_CHANGED)) {
+                    val tracks = player.currentTracks
+                    presentation.state(
+                        player.currentMediaItem?.localConfiguration?.tag,
+                        readyToPlay = player.playbackState == Player.STATE_READY,
+                        onlyAudio = !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO),
+                    )
+                }
                 if (BuildConfig.DEBUG && eventSink != null && events.containsAny(
                         Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_IS_PLAYING_CHANGED,
@@ -196,18 +223,6 @@ internal class Media3NativePlayerEngine(
                     reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
                 ) return
                 eventSink?.invoke(NativePlayerEvent.PausedExternally)
-            }
-
-            override fun onRenderedFirstFrame() {
-                if (eventSink == null) return
-                NativePlaybackLog.marker(NativePlaybackMarker.FIRST_FRAME)
-                firstFrameStartedAtMs?.let { startedAt ->
-                    NativePlaybackLog.duration(
-                        NativePlaybackTiming.FIRST_FRAME,
-                        System.nanoTime() / 1_000_000L - startedAt,
-                    )
-                    firstFrameStartedAtMs = null
-                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -237,12 +252,14 @@ internal class Media3NativePlayerEngine(
                 sink.invoke(NativePlayerEvent.Failed(reason, status))
             }
         })
+        // READY can precede the first video frame; audio-only items legitimately have none.
+        // Media3 attributes this callback to the emitting item, even during a rapid retune.
         player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onDrmKeysLoaded(eventTime: AnalyticsListener.EventTime) {
-                if (eventSink == null) return
-                NativePlaybackLog.marker(NativePlaybackMarker.DRM_KEYS)
+            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                presentation.firstFrame(eventTime.itemTag())
             }
         })
+        startupAnalytics?.let(player::addAnalyticsListener)
     }
 
     private var rollingDash: RollingDashMedia? = null
@@ -257,8 +274,7 @@ internal class Media3NativePlayerEngine(
     private fun prepareNative(playback: NativePlayback, renew: (suspend () -> NativePlayback?)?, onEvent: (NativePlayerEvent) -> Unit) {
         if (released) return
         clear()
-        val setupStartedAt = System.nanoTime() / 1_000_000L
-        firstFrameStartedAtMs = setupStartedAt
+        val setupStartedAt = SystemClock.elapsedRealtime()
         eventSink = onEvent
 
         val request = nativeMediaRequest(playback)
@@ -308,7 +324,7 @@ internal class Media3NativePlayerEngine(
             )
         }
 
-        val mediaItem = mediaItemOf(request)
+        val mediaItem = mediaItemOf(request, setupStartedAt)
         val mediaSource = if (key != null && request.mimeType == MimeTypes.APPLICATION_M3U8) {
             // Media3 asks an HlsDataSourceFactory for a data source per data type. The media
             // factory is used for the manifest and the segments; a separate, from-scratch key
@@ -410,12 +426,13 @@ internal class Media3NativePlayerEngine(
                 .createMediaSource(mediaItem)
         }
 
+        mediaClearGuard.mediaAssigned()
         player.setMediaSource(mediaSource)
         player.playWhenReady = true
         player.prepare()
         NativePlaybackLog.duration(
             NativePlaybackTiming.PREPARE_SETUP,
-            System.nanoTime() / 1_000_000L - setupStartedAt,
+            SystemClock.elapsedRealtime() - setupStartedAt,
         )
         observePosition(playback.renewMediaUrlOnDenial)
         samplePlaybackForQa()
@@ -431,8 +448,10 @@ internal class Media3NativePlayerEngine(
     ) {
         if (released) return
         clear()
+        val setupStartedAt = SystemClock.elapsedRealtime()
         eventSink = onEvent
         val item = MediaItem.Builder()
+            .setTag(presentation.begin(startupAnalytics?.begin(setupStartedAt) ?: Any()))
             .setUri(Uri.parse(url.toString()))
             .apply { if (mimeType != null) setMimeType(mimeType) }
             .build()
@@ -443,16 +462,17 @@ internal class Media3NativePlayerEngine(
             .setDataSourceFactory(OkHttpDataSource.Factory(mediaClient))
             .setDrmSessionManagerProvider(drm)
             .createMediaSource(item)
+        mediaClearGuard.mediaAssigned()
         player.setMediaSource(source)
         player.playWhenReady = true
         player.prepare()
+        NativePlaybackLog.duration(NativePlaybackTiming.PREPARE_SETUP, SystemClock.elapsedRealtime() - setupStartedAt)
         samplePlaybackForQa()
     }
 
     /** Stops playback and forgets the media, keeping the player and surface for the next tune. */
     override fun clear() {
         invalidateTuneRequests()
-        firstFrameStartedAtMs = null
         positionJob?.cancel()
         positionJob = null
         diagnosticsJob?.cancel()
@@ -460,8 +480,10 @@ internal class Media3NativePlayerEngine(
         eventSink = null
         aspectRatio.clear()
         if (released) return
-        player.stop()
-        player.clearMediaItems()
+        mediaClearGuard.clearIfNeeded {
+            player.stop()
+            player.clearMediaItems()
+        }
     }
 
     override fun play() {
@@ -485,14 +507,18 @@ internal class Media3NativePlayerEngine(
         diagnosticsJob = null
         eventSink = null
         aspectRatio.clear()
-        player.stop()
-        player.clearMediaItems()
+        mediaClearGuard.clearIfNeeded {
+            player.stop()
+            player.clearMediaItems()
+        }
         player.clearVideoSurface()
         player.release()
         markers.cancel()
     }
 
     private fun invalidateTuneRequests() {
+        presentation.clear()
+        startupAnalytics?.clear()
         rollingDash?.close()
         rollingDash = null
         dashRefresh?.cancel()
@@ -527,8 +553,9 @@ internal class Media3NativePlayerEngine(
         return null
     }
 
-    private fun mediaItemOf(request: NativeMediaRequest): MediaItem {
+    private fun mediaItemOf(request: NativeMediaRequest, setupStartedAt: Long): MediaItem {
         val builder = MediaItem.Builder()
+            .setTag(presentation.begin(startupAnalytics?.begin(setupStartedAt) ?: Any()))
             .setUri(Uri.parse(request.manifestUrl))
             .setMimeType(request.mimeType)
         request.drm?.let { drm ->

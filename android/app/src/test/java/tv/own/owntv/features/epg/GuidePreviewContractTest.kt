@@ -114,6 +114,19 @@ class GuidePreviewContractTest {
     }
 
     @Test
+    fun `native tune gives up playlist players once without cancelling its own pick`() {
+        val provider = between(liveVm, "private fun playNative(", "private fun releasePlaylistPlaybackForNative()")
+        val handoff = between(liveVm, "private fun releasePlaylistPlaybackForNative()", "\n    }")
+        val addon = between(liveVm, "private fun startAddonFrameGate(", "internal fun watchAddonChoice(")
+        assertTrue(provider.contains("releasePlaylistPlaybackForNative()"))
+        assertTrue(addon.contains("releasePlaylistPlaybackForNative()"))
+        assertFalse(provider.contains("live.cancelTune()"))
+        assertFalse((provider + addon + handoff).contains("previewEngine.stop()"))
+        assertTrue(handoff.contains("live.releaseForArchive()"))
+        assertTrue(handoff.contains("player.stop()"))
+    }
+
+    @Test
     fun `the pane cannot acquire a tune behind the full player or a hidden folder`() {
         val run = between(liveVm, "internal suspend fun runNativePreview(", "val owned =")
         assertTrue(run.contains("!livePreviewEnabled.value || nativeTune.value != null || paneChannel.value?.id != channel.id"))

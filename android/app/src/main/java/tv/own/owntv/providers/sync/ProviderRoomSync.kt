@@ -457,27 +457,34 @@ internal fun providerCategories(sourceId: Long, channels: List<ProviderChannel>)
     }
 }
 
-/** The Room channel rows of one provider catalogue, with folder ids resolved from [folderIds]. */
+/**
+ * Follow OwnTV's PlaylistNumbering rule at the same boundary as playlist import. A wholly
+ * unnumbered feed gets 1-based numbers in its full lineup, not in a filtered/favourites view.
+ * If the provider supplies even one number, keep its gaps and duplicates rather than invent LCNs.
+ */
 internal fun providerChannels(
     sourceId: Long,
     provider: ProviderId,
     channels: List<ProviderChannel>,
     folderIds: Map<String, Long>,
-): List<ChannelEntity> = channels.mapIndexed { index, channel ->
-    val category = channel.category?.trim()?.takeIf { it.isNotEmpty() }
-    ChannelEntity(
-        sourceId = sourceId,
-        categoryId = category?.let { folderIds[categoryRemoteId(it)] },
-        name = channel.name,
-        logoUrl = channel.logoUrl,
-        streamUrl = providerChannelStream(provider, channel.id),
-        epgChannelId = channel.guideId?.takeIf { it.isNotBlank() },
-        number = channel.number,
-        remoteId = channel.id,
-        sortOrder = index,
-        providerName = provider.wireId,
-        contentHash = (channel.id + "|" + channel.name + "|" + channel.logoUrl.orEmpty() + "|" + category.orEmpty()).hashCode(),
-    )
+): List<ChannelEntity> {
+    val deriveNumbers = channels.none { it.number != null }
+    return channels.mapIndexed { index, channel ->
+        val category = channel.category?.trim()?.takeIf { it.isNotEmpty() }
+        ChannelEntity(
+            sourceId = sourceId,
+            categoryId = category?.let { folderIds[categoryRemoteId(it)] },
+            name = channel.name,
+            logoUrl = channel.logoUrl,
+            streamUrl = providerChannelStream(provider, channel.id),
+            epgChannelId = channel.guideId?.takeIf { it.isNotBlank() },
+            number = if (deriveNumbers) index + 1 else channel.number,
+            remoteId = channel.id,
+            sortOrder = index,
+            providerName = provider.wireId,
+            contentHash = (channel.id + "|" + channel.name + "|" + channel.logoUrl.orEmpty() + "|" + category.orEmpty()).hashCode(),
+        )
+    }
 }
 
 /** The guide's channel index rows for the provider's catalogue. */
