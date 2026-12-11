@@ -4,8 +4,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.core.database.entity.ChannelEntity
 
 class GuideRowFocusArgsTest {
+
+    @Test
+    fun `guide number width preserves the longest printed number including its sign`() {
+        fun width(vararg numbers: Int?) = guideNumberWidthMpx(numbers.map {
+            ChannelEntity(sourceId = 1, name = "", streamUrl = "", number = it)
+        })
+        assertEquals(38, width())
+        assertEquals(38, width(null, 999, -99))
+        assertEquals(44, width(-100, null, 99))
+        assertEquals(55, width(10_000, -99))
+        assertEquals(110, width(Int.MAX_VALUE))
+        assertEquals(121, width(Int.MIN_VALUE, Int.MAX_VALUE))
+    }
 
     @Test
     fun `focused row gets the cursor and cell mode`() {

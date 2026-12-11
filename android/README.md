@@ -107,6 +107,11 @@ cookies or authorization headers. See [docs/add-ons.md](docs/add-ons.md) for the
 shape, limits and the choices that are shown but not played (torrents, YouTube, external links,
 Usenet and header-gated streams).
 
+## Low-end TV performance
+
+For a reproducible UI frame-timing check on a 2 GiB set-top box, see
+[Measuring D-pad responsiveness on a low-end TV](docs/low-end-tv-performance.md).
+
 ## Building
 
 ```sh

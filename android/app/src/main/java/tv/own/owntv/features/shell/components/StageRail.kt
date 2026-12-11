@@ -74,6 +74,7 @@ import tv.own.owntv.ui.stage.drawBoxShadow
 import tv.own.owntv.ui.stage.stageGlass
 import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.mpx
+import tv.own.owntv.ui.theme.LocalLowSpecDevice
 import tv.own.owntv.ui.theme.ownTvTween
 import tv.own.owntv.ui.theme.stageAccent
 import tv.own.owntv.ui.theme.stageText
@@ -173,7 +174,8 @@ fun StageRail(
     // that opens from the capsule already on screen widens in place instead: sliding it in from off-screen
     // made the capsule vanish and come back, a visible double take.
     val slide = remember { Animatable(0f) }
-    val slideSpec: androidx.compose.animation.core.AnimationSpec<Float> = ownTvTween(320)
+    val lowSpec = LocalLowSpecDevice.current
+    val slideSpec = ownTvTween<Float>(if (lowSpec) 150 else 320)
     val capsuleWidth = 84.mpx
     val openWidth = size.openWidth.mpx
     // The width the names are laid out at. A compact rail that widens on focus is handed Compact again the
@@ -185,11 +187,12 @@ fun StageRail(
     val railWidth = remember { Animatable(if (open) openWidth else capsuleWidth, Dp.VectorConverter) }
     val widthSpec: androidx.compose.animation.core.AnimationSpec<Dp> = ownTvTween(320)
     var wasHidden by remember { mutableStateOf(hidden) }
-    LaunchedEffect(open, hidden, openWidth) {
+    LaunchedEffect(open, hidden, openWidth, slideSpec, widthSpec) {
         val target = if (open) openWidth else capsuleWidth
         // In or out of HIDDEN the rail only slides, at its final width, exactly as before: growing while
         // it slides in would be two motions at once.
-        if (hidden || wasHidden) railWidth.snapTo(target) else launch { railWidth.animateTo(target, widthSpec) }
+        // Low-end TVs get one final layout, not a remeasure of every rail row on every animation frame.
+        if (lowSpec || hidden || wasHidden) railWidth.snapTo(target) else launch { railWidth.animateTo(target, widthSpec) }
         wasHidden = hidden
         slide.animateTo(if (hidden) -1f else 0f, slideSpec)
     }
@@ -225,10 +228,11 @@ fun StageRail(
                 }
                 .graphicsLayer {
                     val travel = (railWidth.value + edge).toPx()
-                    translationX = slide.value * travel * (if (rtl) -1f else 1f)
+                    val fraction = slide.value
+                    translationX = fraction * travel * (if (rtl) -1f else 1f)
+                    // Read both properties in the same layer; leaving the screen need not recompose the rail.
+                    alpha = if (hidden) (1f + fraction).coerceIn(0f, 1f) else 1f
                 }
-                // Fades as it slides out, so its shadow never lingers at the edge once hidden.
-                .alpha(if (state == RailState.HIDDEN) (1f + slide.value).coerceIn(0f, 1f) else 1f)
                 .onFocusChanged {
                     // Every entry from the content lands on the selected section, not on whatever item
                     // happens to line up; moves inside the rail do not re-trigger this.

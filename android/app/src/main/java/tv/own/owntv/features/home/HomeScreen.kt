@@ -56,6 +56,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -1127,7 +1131,7 @@ private fun TrendingHero(
             TrendingPager(
                 count = items.size,
                 activeIndex = activeIndex,
-                progress = progress,
+                progress = { progress },
                 onNavigate = ::navigate,
                 modifier = Modifier.tracked(track = track),
             )
@@ -1160,7 +1164,7 @@ private fun FoldedHeroLine(item: TrendingHomeItem, start: Dp, height: Dp = Compa
  * [trendingPagerTarget].
  */
 @Composable
-private fun TrendingPager(count: Int, activeIndex: Int, progress: Float, onNavigate: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun TrendingPager(count: Int, activeIndex: Int, progress: () -> Float, onNavigate: (Int) -> Unit, modifier: Modifier = Modifier) {
     val a = stageAccent
     StageSurface(
         onClick = {},
@@ -1180,22 +1184,23 @@ private fun TrendingPager(count: Int, activeIndex: Int, progress: Float, onNavig
     ) { focused ->
         Row(Modifier.padding(horizontal = 14.mpx, vertical = 12.mpx), horizontalArrangement = Arrangement.spacedBy(8.mpx)) {
             repeat(count) { i ->
-                val fill = when {
-                    i < activeIndex -> 1f
-                    i == activeIndex -> progress
-                    else -> 0f
-                }
-                Box(
+                val active = i == activeIndex
+                val ink = if (focused && active) a.focus else a.accent
+                Spacer(
                     Modifier
-                        .size(if (i == activeIndex) 70.mpx else 34.mpx, 5.mpx)
+                        .size(if (active) 70.mpx else 34.mpx, 5.mpx)
                         .clip(RoundedCornerShape(3.mpx))
-                        .background(StageColors.Ink.copy(alpha = if (focused) 0.28f else 0.18f)),
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth(fill).height(5.mpx)
-                            .background(if (focused && i == activeIndex) a.focus else a.accent),
-                    )
-                }
+                        .background(StageColors.Ink.copy(alpha = if (focused) 0.28f else 0.18f))
+                        .drawBehind {
+                            // Only this active segment reads the clock, in draw (not composition or layout).
+                            val fraction = when { active -> progress(); i < activeIndex -> 1f; else -> 0f }
+                            if (fraction > 0f) {
+                                val w = size.width * fraction.coerceAtMost(1f)
+                                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - w else 0f
+                                drawRect(ink, topLeft = Offset(x, 0f), size = Size(w, size.height))
+                            }
+                        },
+                )
             }
         }
     }

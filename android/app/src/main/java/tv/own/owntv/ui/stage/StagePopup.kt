@@ -37,6 +37,7 @@ import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
 import tv.own.owntv.ui.components.trapAllFocusExit
 import tv.own.owntv.ui.theme.StageColors
+import tv.own.owntv.ui.theme.stageEntry
 import tv.own.owntv.ui.theme.mpx
 import tv.own.owntv.ui.theme.mpxSp
 import tv.own.owntv.ui.theme.stageAccent
@@ -69,6 +70,8 @@ fun StagePopup(
     width: Dp = 880.mpx,
     scroll: Boolean = true,
     dismissOnBackPress: Boolean = true,
+    /** Opt in for non-editor navigation panels only. PIN, login and other forms stay stationary. */
+    animateEntry: Boolean = false,
     buttons: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -87,6 +90,7 @@ fun StagePopup(
                     .padding(top = if (ime.visible) edge else 0.mpx)
                     .width(width.coerceAtMost(maxWidth - edge * 2))
                     .heightIn(max = room.coerceAtLeast(120.mpx))
+                    .then(if (animateEntry) Modifier.stageEntry() else Modifier)
                     .stageGlass(30.mpx, overContent = true)
                     .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(30.mpx),
