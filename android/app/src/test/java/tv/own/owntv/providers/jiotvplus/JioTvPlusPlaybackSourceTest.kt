@@ -278,14 +278,31 @@ class JioTvPlusPlaybackSourceTest {
     }
 
     @Test
-    fun `http and body refusals map to unauthorized and server trouble to unavailable`() {
+    fun `a playback 401 on an unexpired account is a channel refusal for HTTP and JSON`() {
         provider.reply(401, """{"code":401}""")
-        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, resolveFailure())
 
         provider.reply(200, """{"code":401,"message":"synthetic"}""")
-        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, resolveFailure())
+    }
 
+    @Test
+    fun `expired and undated access still permit recovery and refresh refusal stays a session error`() {
+        provider.reply(401, """{"code":401}""")
+        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure(session().copy(expiresAtEpochMillis = now)))
+        provider.reply(200, """{"code":401}""")
+        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure(session().copy(expiresAtEpochMillis = null)))
+        provider.reply(401, """{"code":401}""")
+        assertNull(runBlocking { source.refresh(session()) })
+    }
+
+    @Test
+    fun `gateway rejections and server trouble remain distinct`() {
         provider.reply(419, """{"message":"synthetic"}""")
+        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
+        provider.reply(200, """{"code":419}""")
+        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
+        provider.reply(403, """{"message":"synthetic"}""")
         assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
 
         provider.reply(503, """{"message":"synthetic"}""")

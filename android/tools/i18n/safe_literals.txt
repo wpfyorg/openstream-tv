@@ -2286,7 +2286,6 @@
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	Player
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	RJIL_JioTVPlus
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	User-Agent
-1	regex	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	\\(HTTP (\\d{3})\\)
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__=$token
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	accesstoken

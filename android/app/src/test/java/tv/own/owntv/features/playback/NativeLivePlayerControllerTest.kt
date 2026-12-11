@@ -947,6 +947,20 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `a JioTV plus channel refusal during recovery never refreshes or rejects the login`() {
+        val source = FakeTuneSource(ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+        source.failure = { PlaybackResolutionException(PlaybackFailure.CHANNEL_DENIED, producingRevision = 1L) }
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+        assertEquals(listOf(false, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.none { it.recoverAuth })
+        assertEquals(NativeLiveFailure.CHANNEL_DENIED, controller.state.value?.failure)
+        controller.close()
+    }
+
+    @Test
     fun `only a denial of the media URL request can escalate playlist recovery to account refresh`() {
         val source = FakeTuneSource(initialProvider = ProviderId.JIOTV_PLUS)
         val engine = FakeEngine()
