@@ -271,11 +271,17 @@ internal fun RecentLiveChannelStrip(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(8.mpx))
-        // The resting HUD offers a deliberate peek, not an accidental crop. Down focuses the first
-        // card and expands the grid; it contracts again as soon as focus returns to the toolbar.
+        // The resting HUD shows one complete row. Down focuses the cards and can expand a second row;
+        // it contracts again as soon as focus returns to the toolbar.
         Column(
             Modifier.fillMaxWidth()
-                .height(if (expanded) (if (visibleRows.size > 1) 156 else 74).mpx else 37.mpx)
+                // One row at rest. Expanded reserves a second row only when a second row actually has
+                // cards: an empty second row used to leave a blank band under the visible cards.
+                .height(
+                    if (expanded) {
+                        (if (visibleRows.count { it.isNotEmpty() } > 1) 156 else 74).mpx
+                    } else 37.mpx,
+                )
                 .clipToBounds()
                 // Measure complete cards inside the peek; clip instead of squeezing the logos/text.
                 .wrapContentHeight(Alignment.Top, unbounded = true),
