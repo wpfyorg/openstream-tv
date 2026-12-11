@@ -2324,7 +2324,8 @@ class LiveViewModel internal constructor(
         if (ctx.value != selection || providerSessions.state.value.revision != generation) return null
         if (row.sourceId !in ctx.value.sourceIds) return null
         // A lookup that began on a playlist must not return after the user switched to an add-on.
-        if (sourceSelection.addonSelected.value) return null
+        // Read the profile marker directly: the derived boolean can trail one dispatch behind.
+        if (sourceSelection.addonProfileId.value != null) return null
         return row
     }
 
