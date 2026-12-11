@@ -36,7 +36,7 @@ After the APK downloads, Downloader opens Android's installer. Allow installs fr
 If the device has developer options and ADB enabled:
 
 ```sh
-adb install -r openstream-tv-native-android-latest-arm.apk
+adb install -r openstream-tv-native-android-1.8.0-standard-arm.apk
 ```
 
 You can also copy the APK to a USB drive and open it with a file manager on the TV. Android may ask you to allow your file manager to install unknown apps the first time.
