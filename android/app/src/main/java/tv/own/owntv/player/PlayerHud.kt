@@ -737,9 +737,9 @@ fun PlayerHud(
         androidx.compose.animation.AnimatedVisibility(
             visible = controlsVisible,
             enter = androidx.compose.animation.fadeIn() +
-                androidx.compose.animation.slideInVertically(initialOffsetY = { it / 4 }),
+                androidx.compose.animation.slideInVertically(initialOffsetY = { -it / 4 }),
             exit = androidx.compose.animation.fadeOut() +
-                androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 4 }),
+                androidx.compose.animation.slideOutVertically(targetOffsetY = { -it / 4 }),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -767,18 +767,35 @@ fun PlayerHud(
                 watchingMs = watchingWallMs?.invoke(),
                 showClock = error == null,
             )
+            }
+        }
 
-            // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
-            // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
-            if (error == null) {
+        // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
+        // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
+        if (error == null) {
                 val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
                 val reportSavedMessage = stringResource(R.string.player_report_saved)
 
                 PlayerHudControlLayout(
                     transport = {
-                        CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus, loading = shouldShowPlayerLoading(buffering, error != null))
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = controlsVisible,
+                            enter = androidx.compose.animation.fadeIn() +
+                                androidx.compose.animation.scaleIn(initialScale = 0.92f),
+                            exit = androidx.compose.animation.fadeOut() +
+                                androidx.compose.animation.scaleOut(targetScale = 0.92f),
+                        ) {
+                            CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus, loading = shouldShowPlayerLoading(buffering, error != null))
+                        }
                     },
                 ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = controlsVisible,
+                        enter = androidx.compose.animation.fadeIn() +
+                            androidx.compose.animation.slideInVertically(initialOffsetY = { it }),
+                        exit = androidx.compose.animation.fadeOut() +
+                            androidx.compose.animation.slideOutVertically(targetOffsetY = { it }),
+                    ) {
                     BottomBar(
                         seekFocus = seekFocus,
                         playFocus = playFocus,
@@ -834,10 +851,9 @@ fun PlayerHud(
                         onSelectRecentChannel = onSelectRecentLiveChannel,
                         onBack = onBack,
                     )
+                    }
                 }
             }
-            }
-        }
 
         // Next-episode countdown card (VOD queue only) — surfaces the automatic advance with Play now /
         // Cancel. Shown independently of the main controls so it appears even after they auto-hide.
