@@ -102,7 +102,7 @@ class JioTvPlusPlaybackSourceTest {
         provider.reply(
             200,
             """
-            {"code":200,"data":{"contentId":"101",
+            {"code":200,"data":{"contentId":"101","extID":"external-501",
              "m3u8":{"auto":"https://cdn.invalid/live.m3u8?foo=bar"},
              "mpd":{},"keyURL":""}}
             """.trimIndent(),
@@ -111,6 +111,7 @@ class JioTvPlusPlaybackSourceTest {
         val playback = source.resolve(session(), " ex_101 ")
 
         assertEquals(PlaybackProtocol.HLS, playback.protocol)
+        assertEquals(ProviderId.JIOTV_PLUS, playback.diagnosticProvider)
         assertEquals("https://cdn.invalid/live.m3u8?foo=bar", playback.manifestUrl.toString())
         assertNull(playback.drm)
         assertEquals("JioTV.Plus/6.0.8 (Linux;Android 12) AndroidXMedia3/1.4.1",
@@ -122,7 +123,7 @@ class JioTvPlusPlaybackSourceTest {
         assertEquals("sso-secret", keyRequest.headers["ssotoken"])
         assertEquals("access-secret", keyRequest.headers["accesstoken"])
         assertEquals("230203144000", keyRequest.headers["srno"])
-        assertEquals("101", keyRequest.headers["channelId"])
+        assertEquals("external-501", keyRequest.headers["channelId"])
         assertEquals("subscriber-secret", keyRequest.headers["subscriberid"])
         assertEquals("subscriber-secret", keyRequest.headers["crmid"])
         assertEquals("unique-account-secret", keyRequest.headers["uniqueId"])
@@ -162,7 +163,7 @@ class JioTvPlusPlaybackSourceTest {
         provider.reply(
             200,
             """
-            {"code":200,"data":{"contentId":"101",
+            {"code":200,"data":{"contentId":"101","extID":"external-501",
              "m3u8":{"auto":"https://cdn.invalid/auto.m3u8?hdnea=",
                      "high":"https://cdn.invalid/high.m3u8?hdnea=token-plus"},
              "mpd":{},"keyURL":""}}
@@ -179,12 +180,12 @@ class JioTvPlusPlaybackSourceTest {
     }
 
     @Test
-    fun `dash with a provider key becomes widevine with the live license headers`() = runBlocking {
+    fun `DASH wins over HLS and uses the live Widevine license headers`() = runBlocking {
         provider.reply(
             200,
             """
-            {"code":200,"data":{"contentId":"101",
-             "m3u8":{},"mpd":{"auto":"https://cdn.invalid/live.mpd"},
+            {"code":200,"data":{"contentId":"101","extID":"external-501",
+             "m3u8":{"auto":"https://hls.invalid/live.m3u8"},"mpd":{"auto":"https://cdn.invalid/live.mpd"},
              "keyURL":"https://license.invalid/widevine?content=101"}}
             """.trimIndent(),
         )
@@ -192,6 +193,7 @@ class JioTvPlusPlaybackSourceTest {
         val playback = source.resolve(session(), "ex_101")
 
         assertEquals(PlaybackProtocol.DASH, playback.protocol)
+        assertNull(playback.diagnosticProvider)
         val drm = requireNotNull(playback.drm) { "expected DRM" }
         assertEquals(PlaybackDrmScheme.WIDEVINE, drm.scheme)
         assertEquals("https://license.invalid/widevine?content=101", drm.licenseUrl.toString())
@@ -201,12 +203,19 @@ class JioTvPlusPlaybackSourceTest {
         assertEquals("subscriber-secret", drm.headers["subscriberid"])
         assertEquals("subscriber-secret", drm.headers["crmid"])
         assertEquals("101", drm.headers["channelid"])
+        assertNull(playback.key)
         assertEquals("6008", drm.headers["versionCode"])
         assertEquals("tv", drm.headers["devicetype"])
         assertEquals("", drm.headers["playbackToken"])
         assertTrue(playback.headers.keys.none { it.equals("ssotoken", ignoreCase = true) })
         assertEquals("JioTV.Plus/6.0.8 (Linux;Android 12) AndroidXMedia3/1.4.1",
             playback.headers["User-Agent"])
+    }
+
+    @Test
+    fun `malformed DASH license falls through to valid HLS`() = runBlocking {
+        provider.reply(200, """{"code":200,"data":{"m3u8":{"auto":"https://cdn.invalid/live.m3u8"},"mpd":{"auto":"https://cdn.invalid/live.mpd"},"keyURL":"not a URL"}}""")
+        assertEquals(PlaybackProtocol.HLS, source.resolve(session(), "ex_101").protocol)
     }
 
     @Test
@@ -276,6 +285,9 @@ class JioTvPlusPlaybackSourceTest {
         provider.reply(200, """{"code":401,"message":"synthetic"}""")
         assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
 
+        provider.reply(419, """{"message":"synthetic"}""")
+        assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure())
+
         provider.reply(503, """{"message":"synthetic"}""")
         assertEquals(PlaybackFailure.UNAVAILABLE, resolveFailure())
 
@@ -289,6 +301,25 @@ class JioTvPlusPlaybackSourceTest {
 
         assertEquals(PlaybackFailure.UNAUTHORIZED, resolveFailure(catalogueOnly))
         assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test
+    fun `missing or empty playback extID leaves the AES key channel id empty`() = runBlocking {
+        provider.reply(
+            200,
+            """{"code":200,"data":{"m3u8":{"auto":"https://cdn.invalid/live.m3u8"},"mpd":{}}}""",
+        )
+        val missing = source.resolve(session(), "ex_101")
+        assertEquals("", missing.key?.headers?.get("channelId"))
+        assertEquals("/playback/v2/101", provider.requests.last().request.url.encodedPath)
+
+        provider.reply(
+            200,
+            """{"code":200,"data":{"extID":"","m3u8":{"auto":"https://cdn.invalid/live.m3u8"},"mpd":{}}}""",
+        )
+        val blank = source.resolve(session(), "ex_101")
+        assertEquals("", blank.key?.headers?.get("channelId"))
+        assertEquals("/playback/v2/101", provider.requests.last().request.url.encodedPath)
     }
 
     @Test
@@ -326,6 +357,45 @@ class JioTvPlusPlaybackSourceTest {
 
         assertNull(source.refresh(catalogueOnly))
         assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test
+    fun `short lived rotation uses the new access lifetime and opaque rotation clears old expiry`() = runBlocking {
+        val original = session().copy(issuedAtEpochMillis = now - 86_400_000L)
+        provider.reply(200, """{"authToken":"${jwt(now / 1_000 + 120)}","refreshToken":"new"}""")
+        val fresh = checkNotNull(source.refresh(original))
+        assertEquals(now, fresh.issuedAtEpochMillis)
+        assertFalse(tv.own.owntv.providers.playback.providerRenewalDue(fresh, now))
+        assertTrue(tv.own.owntv.providers.playback.providerRenewalDue(fresh, now + 90_000L))
+        provider.reply(200, """{"authToken":"opaque-replacement","refreshToken":"another"}""")
+        val opaque = checkNotNull(source.refresh(fresh))
+        assertNull(opaque.expiresAtEpochMillis)
+        assertFalse(tv.own.owntv.providers.playback.providerRenewalDue(opaque, now + 90_000L))
+    }
+
+    @Test
+    fun `an HTTP refresh rejection is classified as a failed refresh without retrying`() = runBlocking {
+        provider.reply(403, "synthetic denial")
+
+        assertNull(source.refresh(session()))
+        assertEquals(1, provider.requests.size)
+        assertEquals("/tokenservice/apis/v1.1/refreshtoken", provider.requests.single().request.url.encodedPath)
+    }
+
+    @Test
+    fun `a transient refresh failure remains retryable and is not a sign-in verdict`() = runBlocking {
+        provider.reply(503, "synthetic temporary outage")
+
+        val failure = try {
+            source.refresh(session())
+            fail("expected retryable refresh failure")
+            null
+        } catch (error: PlaybackResolutionException) {
+            error
+        }
+
+        assertEquals(PlaybackFailure.UNAVAILABLE, failure?.reason)
+        assertEquals(1, provider.requests.size)
     }
 
     @Test
@@ -373,6 +443,57 @@ class JioTvPlusPlaybackSourceTest {
             assertFalse(rendered.contains("stream-secret"))
             assertFalse(rendered.contains("ssotoken"))
         }
+    }
+
+    @Test
+    fun `both containers renew the provider media url on a denial without rotating the account`() = runBlocking {
+        provider.reply(
+            200,
+            """
+            {"code":200,"data":{"contentId":"101","extID":"external-501",
+             "m3u8":{"auto":"https://cdn.invalid/live.m3u8?__hdnea__=hls-token"},
+             "mpd":{},"keyURL":""}}
+            """.trimIndent(),
+        )
+
+        val hls = source.resolve(session(), "ex_101")
+
+        // A CDN denial renews this provider's URL; the Rust reference re-resolves the manifest
+        // (`get_drm_mpd`/`fetch_live`) instead of treating it as a dead login.
+        assertTrue(hls.renewMediaUrlOnDenial)
+        assertEquals("__hdnea__=hls-token", hls.headers["Cookie"])
+
+        provider.reply(
+            200,
+            """
+            {"code":200,"data":{"contentId":"101","extID":"external-501",
+             "m3u8":{},"mpd":{"auto":"https://cdn.invalid/live.mpd?__hdnea__=dash-token"},
+             "keyURL":"https://license.invalid/widevine?content=101"}}
+            """.trimIndent(),
+        )
+
+        val dash = source.resolve(session(), "ex_101")
+
+        assertTrue(dash.renewMediaUrlOnDenial)
+        assertEquals(PlaybackProtocol.DASH, dash.protocol)
+        // Media/segment headers stay UA + session cookie; the account headers live only on the
+        // licence request.
+        assertEquals(setOf("User-Agent", "Cookie"), dash.headers.keys)
+        assertEquals("__hdnea__=dash-token", dash.headers["Cookie"])
+        // The licence request carries exactly the Rust `license_headers` profile and nothing that
+        // belongs on a manifest or segment request.
+        assertEquals(
+            setOf(
+                "os", "playbackToken", "srno", "usergroup", "deviceid", "channelid",
+                "versionCode", "devicetype", "uniqueid", "ssotoken", "subscriberid", "crmid",
+            ),
+            dash.drm?.headers?.keys,
+        )
+        // Renewal is the resolver's job: a denial must never make this source rotate tokens.
+        assertEquals(
+            listOf("/playback/v2/101", "/playback/v2/101"),
+            provider.requests.map { it.request.url.encodedPath },
+        )
     }
 
     private companion object {

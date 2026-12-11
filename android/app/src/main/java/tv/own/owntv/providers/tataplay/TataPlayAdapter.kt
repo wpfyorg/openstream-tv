@@ -47,6 +47,12 @@ import tv.own.owntv.providers.ProviderSession
  * opaque adapter state. It is never persisted, never rendered, and never carries the OTP: the OTP
  * is a [verifyOtp] argument that the adapter does not keep after the request.
  *
+ * The synthetic device identity is per adapter instance, and verification binds it upstream inside
+ * `device_details`. The session therefore carries that same `device_id`, so the authenticated
+ * catalogue presents the identity the login bound instead of a second one (the Rust client keeps
+ * its `Device` in the store and presents it on each catalogue, playback and session request for
+ * the same reason).
+ *
  * Network I/O is bounded by [HTTP_TIMEOUT_SECONDS] and cancellable: cancelling the calling
  * coroutine cancels the in-flight OkHttp call. Each login reply is read off the wire up to
  * [MAX_BODY_BYTES] before it is buffered, so an oversized envelope is refused on both endpoints
@@ -270,7 +276,12 @@ class TataPlayAdapter(
         val sid = data.optJSONObject("userDetails")?.stringOrEmpty("sid")?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: data.stringOrEmpty("sid").trim()
-        val credentials = linkedMapOf("access_token" to accessToken)
+        val credentials = linkedMapOf(
+            "access_token" to accessToken,
+            // The device id this login bound in `device_details`; later provider requests that carry
+            // a device identity must present this one, not a freshly invented id.
+            CRED_DEVICE_ID to deviceId,
+        )
         data.stringOrEmpty("refreshToken").trim().takeIf { it.isNotEmpty() }
             ?.let { credentials["refresh_token"] = it }
         data.stringOrEmpty("subscriberId").trim().takeIf { it.isNotEmpty() }
@@ -437,6 +448,9 @@ class TataPlayAdapter(
         const val HEADER_PLATFORM = "platform"
         const val HEADER_DEVICE_DETAILS = "device_details"
         const val DEVICE_NAME = "OpenStream TV"
+
+        /** Credential key for the synthetic device id the login bound; non-secret identity. */
+        const val CRED_DEVICE_ID = "device_id"
         const val HTTP_TIMEOUT_SECONDS = 15L
 
         /** Login envelopes are small; anything larger is not this endpoint's reply. */

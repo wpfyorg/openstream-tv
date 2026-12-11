@@ -41,6 +41,13 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
 /** The URL that marks a Room source row as the projection of a native provider session. */
 internal const val PROVIDER_SOURCE_URL_PREFIX = "provider://"
 
+/** Selection sentinel: the chosen provider has no Room projection yet, so show no source rows. */
+internal const val SOURCE_SWITCH_PENDING_ID: Long = Long.MIN_VALUE
+
+internal fun shouldAdoptProviderDefault(defaultId: Long, sourceId: Long, providerSourceIds: Set<Long>): Boolean =
+    defaultId != sourceId &&
+        (defaultId == SOURCE_SWITCH_PENDING_ID || defaultId in providerSourceIds)
+
 /** Stable marker URL for [provider]'s Room source row. Never fetched: it only identifies the row. */
 internal fun providerSourceUrl(provider: ProviderId): String =
     PROVIDER_SOURCE_URL_PREFIX + provider.wireId
@@ -264,10 +271,9 @@ internal class ProviderRoomSync(
         val sourceId = ensureSourceRow(provider, activeRow)
         if (!current(provider, revision, profileId)) return
         linkProfile(sourceId, profileId)
-        // Only a provider-owned default follows a switch. "All playlists" and an ordinary/local
-        // playlist are the user's filter choice and must survive a restore, refresh or provider switch.
-        adoptProviderDefault(sourceId, providerSources)
-
+        // Keep the previous filter (or the no-rows pending sentinel) until the new provider has
+        // committed its first channel rows. This makes source inventory activation mean the target
+        // is actually browsable, and prevents transient rows from another source appearing.
         val snapshot = manager.activeProviderSession() ?: return
         if (snapshot.provider != provider || snapshot.revision != revision || !current(provider, revision, profileId)) return
 
@@ -282,6 +288,10 @@ internal class ProviderRoomSync(
             // the same snapshot. A failed or cancelled write never reaches this call.
             catalog.committed(channels)
         }
+        if (!current(provider, revision, profileId)) return
+        // Only a provider-owned default or our pending sentinel follows a switch. "All playlists"
+        // and an ordinary/local playlist are the user's filter choice and remain untouched.
+        adoptProviderDefault(sourceId, providerSources)
         if (current(provider, revision, profileId)) _publication.value++
 
         fillGuide(catalog, provider, revision, profileId, sourceId, channels)
@@ -294,13 +304,16 @@ internal class ProviderRoomSync(
      */
     private suspend fun adoptProviderDefault(sourceId: Long, providerSources: List<SourceEntity>) {
         val default = defaultSourceId.first()
-        if (default == sourceId) return
-        if (default > 0L && providerSources.any { it.id == default }) setDefaultSource(sourceId)
+        if (shouldAdoptProviderDefault(default, sourceId, providerSources.mapTo(HashSet()) { it.id })) {
+            setDefaultSource(sourceId)
+        }
     }
 
     private suspend fun clearStaleProviderDefault(providerSources: List<SourceEntity>) {
         val default = defaultSourceId.first()
-        if (providerSources.any { it.id == default }) setDefaultSource(NO_SOURCE_ID)
+        if (default == SOURCE_SWITCH_PENDING_ID || providerSources.any { it.id == default }) {
+            setDefaultSource(NO_SOURCE_ID)
+        }
         // Consumers refresh even when the default was already clear: a sign-out still changes which
         // rows are visible, and a publication is cheaper than each screen guessing at logout.
         _publication.value++

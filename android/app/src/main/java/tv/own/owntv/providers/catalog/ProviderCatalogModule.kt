@@ -12,9 +12,12 @@ import tv.own.owntv.providers.airtel.AirtelCatalogSource
 import tv.own.owntv.providers.fastway.FastwayCatalogSource
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalog
 import tv.own.owntv.providers.iptvorg.IptvOrgCatalogSource
+import tv.own.owntv.providers.iptvorg.IptvOrgCountries
 import tv.own.owntv.providers.iptvorg.IptvOrgFeed
 import tv.own.owntv.providers.iptvorg.IptvOrgSnapshotStore
 import tv.own.owntv.providers.jiotv.JioTvCatalogSource
+import tv.own.owntv.providers.jiotv.JioTvAvailabilityStore
+import tv.own.owntv.providers.jiotv.JioTvPlanReader
 import tv.own.owntv.providers.jiotvplus.JioTvPlusCatalogSource
 import tv.own.owntv.providers.playbox.PlayboxTvCatalogSource
 import tv.own.owntv.providers.tataplay.TataPlayCatalogSource
@@ -28,7 +31,12 @@ internal val providerCatalogModule = module {
     // playback resolver so a normal tune never re-reads the whole public index. The committed
     // snapshot is also kept in app-private no-backup storage so retained rows survive a restart.
     single { IptvOrgSnapshotStore.forApp(androidContext()) }
-    single<IptvOrgCatalog> { IptvOrgFeed(snapshotStore = get()) }
+    single { IptvOrgFeed(snapshotStore = get()) }
+    single<IptvOrgCatalog> { get<IptvOrgFeed>() }
+    // Live's country picker reads independently of the persisted feed snapshot.
+    single { IptvOrgCountries() }
+    single { JioTvAvailabilityStore.forApp(androidContext()) }
+    single { JioTvPlanReader(get(), get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV)) { JioTvCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.JIOTV_PLUS)) { JioTvPlusCatalogSource(get()) }
     single<ProviderCatalogSource>(named(ProviderId.FASTWAY)) { FastwayCatalogSource(get()) }

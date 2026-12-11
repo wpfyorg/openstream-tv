@@ -1,32 +1,21 @@
 package tv.own.owntv.providers.iptvorg
 
 import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.CookieJar
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okio.Buffer
-import okio.ForwardingSource
-import okio.Source
-import okio.buffer
 
 private const val IPTV_ORG_FEED_FAILED = "iptv-org feed read failed"
 private const val IPTV_ORG_FEED_FRESH_FOR_MILLIS = 60_000L
 private const val IPTV_ORG_FEED_RETRY_AFTER_MILLIS = 30_000L
 
 /**
- * The one network reader for the fixed official iptv-org index.
+ * The cache and parser for the fixed official iptv-org index.
  *
  * This deliberately does not reuse the app's panel-facing client. It starts from a clean
  * [OkHttpClient] (no cookie jar, interceptors, authenticator or provider headers), refuses
@@ -60,19 +49,13 @@ internal class IptvOrgFeed(
         require(retryAfterMillis >= 0)
     }
 
-    private val http: OkHttpClient = client.newBuilder()
-        .cookieJar(CookieJar.NO_COOKIES)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .callTimeout(REQUEST_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-        .build()
+    private val document = IptvOrgPublicDocument(client)
 
     private val gate = Mutex()
 
     /** The last snapshot whose Room rows committed; the only source for cached playback lookups. */
-    @Volatile
-    private var cache: List<IptvOrgCatalogEntry>? = null
+    private val cache = MutableStateFlow<List<IptvOrgCatalogEntry>?>(null)
+    val committedEntries = cache.asStateFlow()
 
     /** Whether the persisted snapshot has been read once in this process. */
     @Volatile
@@ -86,12 +69,12 @@ internal class IptvOrgFeed(
     private var lastFailure: IOException? = null
 
     override suspend fun entries(forceRefresh: Boolean): List<IptvOrgCatalogEntry> {
-        if (!forceRefresh) return cache ?: hydrate()
+        if (!forceRefresh) return cache.value ?: hydrate()
         return gate.withLock {
             val now = clock()
             // Read the committed snapshot under the same lock as publish(); a pre-lock read could
             // miss a just-published snapshot and refetch or return the stale one.
-            val published = cache
+            val published = cache.value
             val awaitingPublish = pending
             // A fetched snapshot remains the catalogue's answer while it is fresh: a retry after a
             // failed Room write must write that same snapshot, not download a different one.
@@ -139,7 +122,7 @@ internal class IptvOrgFeed(
         // never leave an older snapshot on disk than the one cached. Only a snapshot whose Room
         // rows committed reaches this call; a failed write keeps the previous file.
         gate.withLock {
-            cache = snapshot
+            cache.value = snapshot
             if (pending === snapshot) pending = null
             if (snapshot.isNotEmpty()) {
                 withContext(Dispatchers.IO) { snapshotStore?.save(snapshot) }
@@ -149,14 +132,14 @@ internal class IptvOrgFeed(
 
     /** Reads the committed file once, so a cold playback lookup performs no provider I/O. */
     private suspend fun hydrate(): List<IptvOrgCatalogEntry> {
-        if (hydrated) return cache ?: emptyList()
+        if (hydrated) return cache.value ?: emptyList()
         return gate.withLock {
             if (!hydrated) {
                 val stored = withContext(Dispatchers.IO) { snapshotStore?.load().orEmpty() }
-                if (cache == null && stored.isNotEmpty()) cache = stored
+                if (cache.value == null && stored.isNotEmpty()) cache.value = stored
                 hydrated = true
             }
-            cache ?: emptyList()
+            cache.value ?: emptyList()
         }
     }
 
@@ -164,71 +147,7 @@ internal class IptvOrgFeed(
         marker != null && now - marker in 0 until window
 
     private suspend fun readFeed(): List<IptvOrgCatalogEntry> =
-        suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(feedRequest())
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(IOException(IPTV_ORG_FEED_FAILED))
-                        }
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        val result: Result<List<IptvOrgCatalogEntry>> = try {
-                            Result.success(response.use { open -> parseResponse(open) })
-                        } catch (_: Exception) {
-                            // A transport, status, content-type or parse failure is reduced to one
-                            // fixed reason; no feed body, URL or remote message is forwarded.
-                            Result.failure(IOException(IPTV_ORG_FEED_FAILED))
-                        }
-                        if (continuation.isActive) {
-                            result.onSuccess { continuation.resume(it) }
-                            result.onFailure { continuation.resumeWithException(it) }
-                        }
-                    }
-                },
-            )
+        document.read(IptvOrgUrls.feedUrl, limits.maxBytes, IPTV_ORG_FEED_FAILED) { source ->
+            IptvOrgM3u.parse(generateSequence { source.readUtf8Line() }, limits)
         }
-
-    private fun parseResponse(response: Response): List<IptvOrgCatalogEntry> {
-        if (!response.isSuccessful) throw IOException(IPTV_ORG_FEED_FAILED)
-        val contentType = response.body.contentType()?.toString().orEmpty()
-        if (contentType.startsWith(HTML_CONTENT_TYPE, ignoreCase = true)) {
-            // An error page served with HTTP 200 is not an M3U document, even if its text happens
-            // to contain an EXTINF-looking line.
-            throw IOException(IPTV_ORG_FEED_FAILED)
-        }
-        val source = BoundedSource(response.body.source(), limits.maxBytes).buffer()
-        val lines = generateSequence { source.readUtf8Line() }
-        return IptvOrgM3u.parse(lines, limits)
-    }
-
-    private fun feedRequest(): Request = Request.Builder()
-        .url(IptvOrgUrls.feedUrl)
-        .get()
-        .build()
-
-    /** Counts every byte pulled from the network, not just the parsed line text. */
-    private class BoundedSource(
-        delegate: Source,
-        private val maxBytes: Long,
-    ) : ForwardingSource(delegate) {
-        private var total = 0L
-
-        override fun read(sink: Buffer, byteCount: Long): Long {
-            val read = super.read(sink, byteCount)
-            if (read > 0L) {
-                total += read
-                if (total > maxBytes) throw IOException(IPTV_ORG_FEED_FAILED)
-            }
-            return read
-        }
-    }
-
-    private companion object {
-        const val REQUEST_TIMEOUT_MILLIS = 30_000L
-        const val HTML_CONTENT_TYPE = "text/html"
-    }
 }

@@ -6,4 +6,5 @@ package tv.own.owntv.features.shell
  */
 object PendingShellRequest {
     var addEpg: Boolean = false
+    var addons: Boolean = false
 }

@@ -57,14 +57,10 @@ class FastwayPlaybackSourceTest {
     private fun envelope(vararg rows: String): Response =
         response("""{"status_code":0,"response_object":[${rows.joinToString(",")}]}""")
 
-    private fun source(http: ScriptedHttp): FastwayPlaybackSource = FastwayPlaybackSource(
-        CatalogHttp(
-            OkHttpClient.Builder()
-                .addInterceptor(http)
-                .callTimeout(5, TimeUnit.SECONDS)
-                .build(),
-        ),
-    )
+    private fun source(http: ScriptedHttp): FastwayPlaybackSource {
+        val client = OkHttpClient.Builder().addInterceptor(http).callTimeout(5, TimeUnit.SECONDS).build()
+        return FastwayPlaybackSource(CatalogHttp(client), FastwayAdapter(client, clock = { 1234L }))
+    }
 
     private fun session(token: String = "fixture-token"): ProviderSession = ProviderSession(
         provider = ProviderId.FASTWAY,
@@ -186,7 +182,7 @@ class FastwayPlaybackSourceTest {
 
         val failure = failureFor { source(http).resolve(session(), "fw_7") }
 
-        assertEquals(PlaybackFailure.UNAUTHORIZED, failure.reason)
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, failure.reason)
         assertFalse(http.requests.any { it.url.encodedPath.contains("pallycon") })
     }
 
@@ -205,7 +201,7 @@ class FastwayPlaybackSourceTest {
 
         val failure = failureFor { source(http).resolve(session(), "fw_42") }
 
-        assertEquals(PlaybackFailure.UNAUTHORIZED, failure.reason)
+        assertEquals(PlaybackFailure.CHANNEL_DENIED, failure.reason)
     }
 
     @Test
@@ -495,11 +491,44 @@ class FastwayPlaybackSourceTest {
         assertTrue(http.requests.isEmpty())
     }
 
-    @Test
-    fun `keeps the session when the account can only refresh by re-login`() = runBlocking {
-        val http = ScriptedHttp { response("{}", 500) }
+    private fun completeSession() = session().copy(credentials = ProviderCredentials.of(mapOf(
+        "username" to "fixture-user", "password" to "fixture-password",
+        "device_boxid" to "fixture-box", "device_mac" to "fixture-mac",
+        "access_token" to "fixture-token",
+    )))
 
+    @Test
+    fun `refresh reuses saved device and only posts to the fixed Fastway login`() = runBlocking {
+        val http = ScriptedHttp { envelope("""{"access_token":"renewed"}""") }
+        val renewed = checkNotNull(source(http).refresh(completeSession()))
+        assertEquals("renewed", renewed.credentials.value("access_token"))
+        assertEquals("fixture-box", renewed.credentials.value("device_boxid"))
+        assertEquals(1234L, renewed.issuedAtEpochMillis)
+        assertNull(renewed.expiresAtEpochMillis)
+        val request = http.requests.single()
+        assertEquals("http://fwlivetvapp.netplus.co.in:8080/apiv2/credentials/loginMini", request.url.toString())
+        assertEquals("POST", request.method)
+        val buf = okio.Buffer()
+        request.body!!.writeTo(buf)
+        val body = org.json.JSONObject(buf.readUtf8())
+        assertEquals("fixture-mac", body.getString("macaddress"))
+        assertTrue(body.getString("auth").contains("boxid=fixture-box;"))
+    }
+
+    @Test
+    fun `missing device or login does not send any password`() = runBlocking {
+        val http = ScriptedHttp { response("{}", 500) }
         assertNull(source(http).refresh(session()))
         assertTrue(http.requests.isEmpty())
+    }
+
+    @Test
+    fun `a rejected saved login is not retried and outages stay retryable`() = runBlocking {
+        val rejected = ScriptedHttp { response("{}", 401) }
+        assertNull(source(rejected).refresh(completeSession()))
+        assertEquals(1, rejected.requests.size)
+        val outage = ScriptedHttp { response("{}", 503) }
+        assertEquals(PlaybackFailure.UNAVAILABLE, failureFor { source(outage).refresh(completeSession()) }.reason)
+        assertEquals(1, outage.requests.size)
     }
 }

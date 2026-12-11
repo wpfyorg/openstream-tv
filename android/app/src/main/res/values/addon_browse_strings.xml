@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_addons_tv_channels">Add-on channels</string>
+    <string name="ost_addons_entertainment">Add-on entertainment</string>
+    <string name="ost_addons_entertainment_no_sources">No installed add-ons offer movie, series, or mixed catalogues. Add a source in Settings → Add-ons.</string>
+    <string name="ost_addons_tv_no_sources">No installed add-ons offer a Live TV catalogue. Add a TV source in Settings → Add-ons.</string>
+    <string name="ost_addons_catalog_genre">Genre</string>
+    <string name="ost_addons_catalog_all_genres">All genres</string>
+    <string name="ost_addons_catalog_choose_genre">Choose a genre</string>
+    <string name="ost_addons_catalog_required_search">Search this catalogue to see its items.</string>
+    <string name="ost_addons_catalog_page_range">%1$d–%2$d of %3$d</string>
+    <string name="ost_addons_catalog_previous_page">Previous page</string>
+    <string name="ost_addons_catalog_next_page">Next page</string>
+    <string name="ost_addons_combined_title">All add-on channels</string>
+    <string name="ost_addons_playlist_title">Add-on channels playlist</string>
+    <string name="ost_live_tv_sources_picker">Sources</string>
+    <string name="ost_addons_process_channels">Process channels</string>
+    <string name="ost_addons_process_progress">Checking catalogues: %1$d of %2$d</string>
+    <string name="ost_addons_playlist_hint">Process your installed TV add-ons to build one playlist. Streams are requested only when you select a channel.</string>
+    <string name="ost_addons_playlist_retained">The latest refresh was incomplete. Your previous playlist is still in use.</string>
+    <string name="ost_addons_combined_summary">Every installed source’s live channels in one list.</string>
+    <string name="ost_addons_combined_search_hint">Filter channels</string>
+    <string name="ost_addons_combined_empty">No add-on channels could be collected from the installed sources.</string>
+    <string name="ost_addons_combined_coverage">Sources included: %1$d of %2$d</string>
+    <string name="ost_addons_combined_partial">Partial list: %1$s</string>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_failed">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source failed</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources failed</item>
+    </plurals>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_capped">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source capped</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources capped</item>
+    </plurals>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_route_limited">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source with unavailable entries</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources with unavailable entries</item>
+    </plurals>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_unpageable">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source not fully paged</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources not fully paged</item>
+    </plurals>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_search">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source needs search</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources need search</item>
+    </plurals>
+    <plurals xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" name="ost_addons_combined_partial_unsupported">
+        <item quantity="one"><xliff:g id="count">%1$d</xliff:g> source with an unsupported filter</item>
+        <item quantity="other"><xliff:g id="count">%1$d</xliff:g> sources with an unsupported filter</item>
+    </plurals>
+    <string name="ost_addons_combined_sources">Sources</string>
+    <string name="ost_addons_combined_auto">Auto</string>
+    <string name="ost_addons_combined_auto_desc">Plays the first source that offers a playable stream.</string>
+    <string name="ost_addons_combined_other_route">via the mixed catalogue route</string>
+    <string name="ost_addons_combined_no_streams">No source returned a playable stream for this channel.</string>
+    <string name="ost_addons_library_unreadable">The add-on library could not be opened. Try again before resetting it.</string>
+    <string name="ost_addons_library_reset">Reset add-on library</string>
+    <string name="ost_addons_library_reset_title">Reset the add-on library?</string>
+    <string name="ost_addons_library_reset_message">This removes the saved add-ons from this device. You can add them again. Provider logins and regular playlists are not changed.</string>
+</resources>

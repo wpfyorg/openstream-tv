@@ -3,6 +3,7 @@ package tv.own.owntv.providers.airtel
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import okhttp3.Request
 import org.json.JSONObject
 import tv.own.owntv.providers.ProviderId
@@ -20,7 +21,8 @@ import tv.own.owntv.providers.catalog.ProviderProgramme
  * the signed-in account, so no additional package filtering is invented here. Every call carries
  * the same `appId`, account content properties and `x-atv-utkn` signature the app's interceptor
  * builds. The guide is one account-wide window, keyed by the upstream content id; rows are
- * converted to canonical `airtel_<id>` channel ids.
+ * converted to canonical `airtel_<id>` channel ids. A guide day is an India calendar day (IST),
+ * exactly like the Rust `web_epg` window arithmetic and the other India sources here.
  *
  * Only the verified hosts are used: catalogue and guide live on `epg.airtel.tv`. There is no
  * attempt to resolve logos or playable media, so no credential ever travels to an image or stream
@@ -60,44 +62,41 @@ internal class AirtelCatalogSource(
     ): List<ProviderProgramme> {
         if (channels.isEmpty()) return emptyList()
         val access = access(session)
-        val zone = ZoneId.systemDefault()
-        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val request = access.signedGet(
-            PATH_EPG,
-            listOf(
-                "startTime" to start.toString(),
-                "endTime" to end.toString(),
-            ),
-        )
-        val root = parse(http.read(request), "guide")
-        // A middleware refusal is a failure, even when it still carries an empty guide object;
-        // only a successful, guide-less body is an empty schedule.
-        if (!root.optBoolean("success", true)) throw unavailable("guide")
-        val guide = root.optJSONObject("programGuide") ?: return emptyList()
-        val programmes = ArrayList<ProviderProgramme>()
-        for (channel in channels) {
-            val upstreamId = upstreamId(channel) ?: continue
-            val rows = guide.optJSONArray(upstreamId) ?: continue
-            for (index in 0 until rows.length()) {
-                val row = rows.optJSONObject(index) ?: continue
-                // Malformed rows never become programmes: a blank title or a missing/zero/reversed
-                // interval would otherwise surface as a 0..0 or unlabelled entry.
-                val title = row.string("title").trim()
-                if (title.isEmpty()) continue
-                val start = epochMillis(row.optLong("startTime", 0L))
-                val end = epochMillis(row.optLong("endTime", 0L))
-                if (start <= 0L || end <= start) continue
-                programmes += ProviderProgramme(
-                    channelId = channel.id,
-                    title = title,
-                    startMillis = start,
-                    endMillis = end,
-                    description = row.optionalString("subtitle"),
-                )
+        // The guide UI selects a device-local calendar day. Fetch each IST provider window that
+        // overlaps that exact local interval; a single IST day would mark the local day covered
+        // while silently omitting its late-afternoon/evening portion outside India.
+        val windows = airtelGuideWindows(day, ZoneId.systemDefault())
+        val programmes = LinkedHashMap<String, ProviderProgramme>()
+        for ((start, end) in windows) {
+            val request = access.signedGet(
+                PATH_EPG,
+                listOf("startTime" to start.toString(), "endTime" to end.toString()),
+            )
+            val root = parse(http.read(request), "guide")
+            if (!root.optBoolean("success", true)) throw unavailable("guide")
+            val guide = root.optJSONObject("programGuide") ?: continue
+            for (channel in channels) {
+                val upstreamId = upstreamId(channel) ?: continue
+                val rows = guide.optJSONArray(upstreamId) ?: continue
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val title = row.string("title").trim()
+                    if (title.isEmpty()) continue
+                    val programmeStart = epochMillis(row.optLong("startTime", 0L))
+                    val programmeEnd = epochMillis(row.optLong("endTime", 0L))
+                    if (programmeStart <= 0L || programmeEnd <= programmeStart) continue
+                    val programme = ProviderProgramme(
+                        channelId = channel.id,
+                        title = title,
+                        startMillis = programmeStart,
+                        endMillis = programmeEnd,
+                        description = row.optionalString("subtitle"),
+                    )
+                    programmes.putIfAbsent("${channel.id}|$programmeStart|$programmeEnd|$title", programme)
+                }
             }
         }
-        return programmes
+        return programmes.values.toList()
     }
 
     private fun access(session: ProviderSession): AirtelAccess {
@@ -236,6 +235,28 @@ internal class AirtelCatalogSource(
             else -> null
         }
     }
+}
+
+/** IST (`epg::IST_OFFSET_MS` on the Rust side): Airtel's guide days are India calendar days. */
+internal val AIRTEL_GUIDE_ZONE: ZoneOffset = ZoneOffset.ofHoursMinutes(5, 30)
+
+/** IST midnight at the start of [day]: the window start the Rust `web_epg` requests. */
+internal fun airtelGuideDayStartMillis(day: LocalDate): Long =
+    day.atStartOfDay(AIRTEL_GUIDE_ZONE).toInstant().toEpochMilli()
+
+/** IST provider windows intersecting the selected device-local calendar day. */
+internal fun airtelGuideWindows(day: LocalDate, deviceZone: ZoneId): List<Pair<Long, Long>> {
+    val localStart = day.atStartOfDay(deviceZone).toInstant().toEpochMilli()
+    val localEnd = day.plusDays(1).atStartOfDay(deviceZone).toInstant().toEpochMilli()
+    val firstIstDay = java.time.Instant.ofEpochMilli(localStart).atZone(AIRTEL_GUIDE_ZONE).toLocalDate()
+    val lastIstDay = java.time.Instant.ofEpochMilli(localEnd - 1).atZone(AIRTEL_GUIDE_ZONE).toLocalDate()
+    return generateSequence(firstIstDay) { it.plusDays(1) }
+        .takeWhile { it <= lastIstDay }
+        .mapNotNull { providerDay ->
+            val start = maxOf(localStart, airtelGuideDayStartMillis(providerDay))
+            val end = minOf(localEnd, airtelGuideDayStartMillis(providerDay.plusDays(1)))
+            (start to end).takeIf { end > start }
+        }.toList()
 }
 
 private fun JSONObject.string(key: String): String = opt(key)?.let { it as? String }.orEmpty()

@@ -64,6 +64,9 @@ internal class JioTvCatalogSource(
         require(session.provider == provider) { "JioTV catalogue needs a JioTV session" }
         val builder = Request.Builder().url(CHANNELS_API_URL)
         jioAuthHeaders(session).forEach { (name, value) -> builder.header(name, value) }
+        // Plan evidence remains optional until the browse UI owns a cancellable refresh scope.
+        // Do not start an account-scoped request from this catalogue read: it would delay row
+        // publication and could outlive a provider/account switch.
         return parseChannels(http.read(builder.build()))
     }
 

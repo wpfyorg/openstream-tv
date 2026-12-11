@@ -19,6 +19,7 @@ import tv.own.owntv.core.epg.EpgSource
 import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.core.sync.work.EpgSyncState
+import tv.own.owntv.features.addons.AddonGuideSubscription
 
 /**
  * Settings → EPG Sources: standalone XMLTV feeds that fill the guide, independent of playlists.
@@ -29,9 +30,17 @@ import tv.own.owntv.core.sync.work.EpgSyncState
 fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnAdd: Boolean = false) {
     val vm: EpgSourcesViewModel = koinViewModel()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val presetRefreshFailure by vm.presetRefreshFailure.collectAsStateWithLifecycle()
+    val legacyResyncFailure by vm.legacyResyncFailure.collectAsStateWithLifecycle()
+    val activeProfileId: Long? by vm.activeProfileId.collectAsStateWithLifecycle(initialValue = null)
     val autoRefreshMap by vm.autoRefresh.collectAsStateWithLifecycle()
     val useLogosIds by vm.useLogos.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingIds.collectAsStateWithLifecycle()
+    val adultProfile = tv.own.owntv.features.addons.addonAdultProfileId()
+    val allPresets by vm.addonGuides.subscriptions.collectAsStateWithLifecycle()
+    val presets = allPresets.filter { it.key.profile == adultProfile }
+    var removePreset by remember(adultProfile) { mutableStateOf<AddonGuideSubscription?>(null) }
+    var refreshPreset by remember(adultProfile) { mutableStateOf<AddonGuideSubscription?>(null) }
 
     var editing by remember { mutableStateOf<EpgSource?>(null) }
     var adding by remember { mutableStateOf(startOnAdd) }
@@ -48,13 +57,13 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
     val firstRowFocus = remember { FocusRequester() }
 
     // Grab focus inside the list (not on "Add EPG") whenever the list view is showing.
-    LaunchedEffect(adding, editing, confirmDelete) {
-        if (adding || editing != null || confirmDelete != null) return@LaunchedEffect
+    LaunchedEffect(adding, editing, confirmDelete, removePreset, presets.isNotEmpty()) {
+        if (adding || editing != null || confirmDelete != null || removePreset != null) return@LaunchedEffect
         kotlinx.coroutines.delay(80)
         val targetId = contextId
         if (targetId != null && sources.any { it.id == targetId }) {
             runCatching { contextFocus.requestFocus() }
-        } else if (sources.isNotEmpty()) {
+        } else if (sources.isNotEmpty() || presets.isNotEmpty()) {
             runCatching { firstRowFocus.requestFocus() }
         } else {
             runCatching { addFocus.requestFocus() }
@@ -92,6 +101,12 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
                 else { vm.update(e, name, url, ua); vm.setAutoRefresh(e, autoRefresh); vm.setUseLogos(e, useLogos) }
                 adding = false; editing = null
             },
+            onActivatePreset = adultProfile?.takeIf { editing == null }?.let { profileId ->
+                { preset, name, refresh ->
+                    vm.activatePreset(preset, profileId, name, refresh)
+                    adding = false
+                }
+            },
             onCancel = { adding = false; editing = null },
             modifier = modifier,
         )
@@ -113,7 +128,7 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
             )
         },
     ) {
-        if (sources.isEmpty()) StageSettingsNote(stringResource(R.string.settings_epg_sources_empty), null)
+        if (sources.isEmpty() && presets.isEmpty()) StageSettingsNote(stringResource(R.string.settings_epg_sources_empty), null)
         sources.forEachIndexed { index, source ->
             // Keyed: Move up / Move down reorder the rows, and the moved guide keeps its panel.
             key(source.id) {
@@ -143,8 +158,41 @@ fun EpgSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier, startOnA
                     onEdit = { contextId = source.id; contextIndex = index; editing = source },
                     onDelete = { contextId = source.id; contextIndex = index; confirmDelete = source },
                 )
+                if (legacyResyncFailure == (activeProfileId to source.id)) {
+                    StageSettingsNote(stringResource(R.string.ost_preset_guide_resync_unavailable), null)
+                }
             }
         }
+        if (presets.isNotEmpty()) StageSettingsNote(stringResource(R.string.ost_preset_guide_heading), null)
+        presets.forEachIndexed { index, record ->
+            key(record.key) {
+                PresetEpgSourceRow(
+                    record, vm.addonGuides,
+                    firstRowFocus.takeIf { sources.isEmpty() && index == 0 },
+                    resync = { vm.resyncPreset(record) },
+                    cancel = { vm.cancelPreset(record) },
+                    onOptions = { refreshPreset = record },
+                    onRemove = { removePreset = record },
+                )
+                if (presetRefreshFailure == record.key) {
+                    StageSettingsNote(stringResource(R.string.ost_preset_guide_refresh_save_failed), null)
+                }
+            }
+        }
+    }
+
+    refreshPreset?.let { record ->
+        PresetEpgRefreshDialog(record.refresh, onChange = {
+            vm.setPresetRefresh(record, it); refreshPreset = null
+        }, onDismiss = { refreshPreset = null })
+    }
+    removePreset?.let { record ->
+        ConfirmDialog(
+            title = stringResource(R.string.settings_epg_sources_delete_title, record.name),
+            message = stringResource(R.string.settings_epg_sources_delete_message),
+            onConfirm = { vm.removePreset(record); removePreset = null },
+            onDismiss = { removePreset = null },
+        )
     }
 
     confirmDelete?.let { s ->

@@ -69,7 +69,7 @@ fun NavigationSettingsPopup(
         NavStyle.DOCKED to (R.string.settings_nav_docked to R.string.settings_nav_docked_desc),
     )
 
-    StagePopup(onDismiss = onDismiss, title = stringResource(R.string.settings_navigation), eyebrow = eyebrow) {
+    StagePopup(onDismiss = onDismiss, title = stringResource(R.string.settings_navigation), eyebrow = eyebrow, animateEntry = true) {
         styles.forEachIndexed { i, (value, text) ->
             StagePopupOption(
                 title = stringResource(text.first),

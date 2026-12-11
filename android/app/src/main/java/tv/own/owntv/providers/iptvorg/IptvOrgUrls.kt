@@ -40,6 +40,8 @@ internal object IptvOrgUrls {
     /** The official public M3U index published from `iptv-org/iptv` through GitHub Pages. */
     val feedUrl: HttpUrl = "https://iptv-org.github.io/iptv/index.m3u".toHttpUrl()
 
+    val countriesUrl: HttpUrl = "https://iptv-org.github.io/api/channels.json".toHttpUrl()
+
     private const val SCHEME_HTTPS = "https"
     private const val HLS_SUFFIX = ".m3u8"
     private const val DASH_SUFFIX = ".mpd"

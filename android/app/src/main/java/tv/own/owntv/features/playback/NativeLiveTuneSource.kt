@@ -19,7 +19,12 @@ internal data class NativeLiveSession(val provider: ProviderId, val revision: Lo
  * therefore invalidates an asynchronous resolution, while the resolver's own bounded credential
  * refresh is allowed to advance the revision and continue the same tune.
  */
-internal data class NativeLiveResolution(val playback: NativePlayback, val revision: Long)
+internal data class NativeLiveResolution(
+    val playback: NativePlayback,
+    val revision: Long,
+    /** Whether an access-credential refresh was attempted; SSO-only revision changes do not count. */
+    val authRefreshAttempted: Boolean = false,
+)
 
 /**
  * The player's narrow view of provider playback. Keeping it separate from the concrete resolver
@@ -28,6 +33,7 @@ internal data class NativeLiveResolution(val playback: NativePlayback, val revis
  */
 internal interface NativeLiveTuneSource {
     val sessions: StateFlow<ProviderSessionState>
+    val allowsAuthRefresh: Boolean get() = true
 
     fun supports(provider: ProviderId?): Boolean
 
@@ -37,13 +43,15 @@ internal interface NativeLiveTuneSource {
     /**
      * Resolves [channelId] for [provider] only while [revision] still identifies the live session.
      * With [recoverAuth], the caller's media pipeline already saw a 401/403 and this is the one
-     * permitted credential refresh for the tune.
+     * permitted credential refresh for the tune. With [renewMediaUrl], only the playback URL is
+     * re-resolved; the account session is not refreshed by this call.
      */
     suspend fun resolve(
         provider: ProviderId,
         revision: Long,
         channelId: String,
         recoverAuth: Boolean,
+        renewMediaUrl: Boolean = false,
     ): NativeLiveResolution
 
     /**
@@ -61,6 +69,7 @@ internal interface NativeLiveTuneSource {
 internal class ResolverNativeLiveTuneSource(
     private val manager: ProviderSessionManager,
     private val resolver: NativePlaybackResolver,
+    override val allowsAuthRefresh: Boolean = true,
 ) : NativeLiveTuneSource {
 
     override val sessions: StateFlow<ProviderSessionState> = manager.state
@@ -75,13 +84,17 @@ internal class ResolverNativeLiveTuneSource(
         revision: Long,
         channelId: String,
         recoverAuth: Boolean,
+        renewMediaUrl: Boolean,
     ): NativeLiveResolution {
-        val resolved = resolver.resolve(provider, revision, channelId, recoverAuth)
-        return NativeLiveResolution(resolved.playback, resolved.revision)
+        val resolved = resolver.resolve(
+            provider, revision, channelId, recoverAuth,
+            allowAuthRefresh = allowsAuthRefresh && !renewMediaUrl,
+        )
+        return NativeLiveResolution(resolved.playback, resolved.revision, resolved.authRefreshAttempted)
     }
 
     override suspend fun committedRefreshRevision(
         provider: ProviderId,
         failedRevision: Long,
-    ): Long? = resolver.committedRefreshRevision(provider, failedRevision)
+    ): Long? = if (allowsAuthRefresh) resolver.committedRefreshRevision(provider, failedRevision) else null
 }

@@ -26,6 +26,8 @@ import tv.own.owntv.providers.playback.PlaybackKeyRequest
 import tv.own.owntv.providers.playback.PlaybackProtocol
 import tv.own.owntv.providers.playback.PlaybackResolutionException
 import tv.own.owntv.providers.playback.ProviderPlaybackSource
+import tv.own.owntv.providers.playback.jiotvSsoRenewalDue
+import tv.own.owntv.providers.playback.providerAccessRenewalDue
 
 /**
  * Resolves a JioTV live channel to native playback, ported from `Television::live` and
@@ -39,19 +41,28 @@ import tv.own.owntv.providers.playback.ProviderPlaybackSource
  * the provider playback call, the AES-128 key request bound to the provider's key origin/path, and
  * the Widevine license request.
  *
- * A JioTV channel resolves HLS first, as the Rust live route does, and falls back to DASH only when
- * the response has no HLS URL. DASH is returned with a license only when the provider supplied one;
+ * Prefer an offered DASH presentation; HLS-only channels keep their adaptive HLS route. DASH is returned with a license only when the provider supplied one;
  * a response that claims DRM without a license fails as unsupported instead of being played clear.
  * Nothing here logs, and [NativePlayback] never renders its URL or headers.
  */
 internal class JioTvPlaybackSource(
     private val http: CatalogHttp,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val availability: JioTvAvailabilityStore? = null,
 ) : ProviderPlaybackSource {
 
     override val provider: ProviderId = ProviderId.JIOTV
 
     override suspend fun resolve(session: ProviderSession, channelId: String): NativePlayback {
+        return try {
+            resolveLive(session, channelId).also { availability?.record(session, channelId.trim(), true) }
+        } catch (failure: PlaybackResolutionException) {
+            if (failure.reason == PlaybackFailure.CHANNEL_DENIED) availability?.record(session, channelId.trim(), false)
+            throw failure
+        }
+    }
+
+    private suspend fun resolveLive(session: ProviderSession, channelId: String): NativePlayback {
         require(session.provider == provider) { "JioTV playback needs a JioTV session" }
         val channel = channelId.trim()
         if (channel.isEmpty()) throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
@@ -71,10 +82,32 @@ internal class JioTvPlaybackSource(
             throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
         val code = intValue(root.opt(KEY_CODE))
-        if (code == 401 || code == 403) {
+        if (code == 403) throw PlaybackResolutionException(PlaybackFailure.CHANNEL_DENIED)
+        if (code == 401) {
             throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
         }
         val links = parseLinks(root)
+
+        val dash = links.dashCandidate()
+        val rawLicense = links.licenseUrl()
+        val license = rawLicense.toHttpUrlOrNull()
+        if (dash.toHttpUrlOrNull() != null && (license != null || rawLicense.isEmpty() && !links.isDrm)) {
+            val manifest = absoluteHttpUrl(withCommonHdnea(dash, links.dashUrls))
+            val drm = license?.let {
+                PlaybackDrm(
+                    scheme = PlaybackDrmScheme.WIDEVINE,
+                    licenseUrl = it,
+                    headers = licenseHeaders(session, channel),
+                )
+            }
+            return NativePlayback(
+                manifestUrl = manifest,
+                protocol = PlaybackProtocol.DASH,
+                renewMediaUrlOnDenial = true,
+                headers = mediaHeaders(manifest),
+                drm = drm,
+            )
+        }
 
         val hls = links.hlsCandidate()
         if (hls.isNotEmpty()) {
@@ -83,6 +116,7 @@ internal class JioTvPlaybackSource(
                 manifestUrl = manifest,
                 protocol = PlaybackProtocol.HLS,
                 headers = mediaHeaders(manifest),
+                diagnosticProvider = provider,
                 // AES-128 manifests carry key URIs that reject a UA/cookie-only request, but the
                 // account profile must still stay off the manifest and segment requests. The key
                 // request is bound to the provider's fixed key origin and path.
@@ -90,34 +124,16 @@ internal class JioTvPlaybackSource(
             )
         }
 
-        val dash = links.dashCandidate()
-        if (dash.isNotEmpty()) {
-            val manifest = absoluteHttpUrl(withCommonHdnea(dash, links.dashUrls))
-            val license = links.licenseUrl()
-            val drm = when {
-                license.isNotEmpty() -> PlaybackDrm(
-                    scheme = PlaybackDrmScheme.WIDEVINE,
-                    licenseUrl = absoluteHttpUrl(license),
-                    headers = licenseHeaders(session, channel),
-                )
-                links.isDrm -> throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
-                else -> null
-            }
-            return NativePlayback(
-                manifestUrl = manifest,
-                protocol = PlaybackProtocol.DASH,
-                headers = mediaHeaders(manifest),
-                drm = drm,
-            )
+        // An incomplete protected DASH candidate doesn't invalidate a separately issued HLS
+        // candidate, but must never be played as clear DASH if there's no usable fallback.
+        if (dash.isNotEmpty() && links.isDrm && license == null) {
+            throw PlaybackResolutionException(PlaybackFailure.UNSUPPORTED)
         }
-
         throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
     }
 
     /**
-     * Refreshes the access token with the provider's verified refresh endpoint. The refresh token
-     * and per-install device id are both required; a session imported for catalogue only has
-     * neither, so it is returned unchanged (`null`) and no request is made.
+     * A playback API denial always goes to the access endpoint, not the SSO endpoint.
      */
     override suspend fun refresh(session: ProviderSession): ProviderSession? {
         require(session.provider == provider) { "JioTV refresh needs a JioTV session" }
@@ -142,14 +158,17 @@ internal class JioTvPlaybackSource(
             .build()
         val body = try {
             http.read(request)
-        } catch (_: IOException) {
-            return null
+        } catch (failure: IOException) {
+            if (isRejectedRefresh(failure)) return null
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
-        val token = try {
-            stringValue(JSONObject(body).opt(KEY_AUTH_TOKEN))
+        val parsed = try {
+            JSONObject(body)
         } catch (_: JSONException) {
-            null
-        } ?: return null
+            throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        }
+        val token = stringValue(parsed.opt(KEY_AUTH_TOKEN))
+            ?: return null // A successful response without authToken is a rejected refresh.
         if (token.isEmpty()) return null
 
         val now = clock()
@@ -158,13 +177,60 @@ internal class JioTvPlaybackSource(
         val updated = credentials.asMap().toMutableMap()
         updated[CRED_ACCESS_TOKEN] = token
         updated[CRED_LAST_ACCESS_REFRESH] = (now / MILLIS_PER_SECOND).toString()
-        val newExpiry = (expiry as? TokenExpiry.At)?.epochMillis
-            ?.takeIf { it >= session.issuedAtEpochMillis }
-            ?: session.expiresAtEpochMillis
         return session.copy(
             credentials = ProviderCredentials.of(updated),
-            expiresAtEpochMillis = newExpiry,
+            issuedAtEpochMillis = now,
+            expiresAtEpochMillis = (expiry as? TokenExpiry.At)?.epochMillis,
         )
+    }
+
+    override suspend fun refreshDue(session: ProviderSession, nowMillis: Long): ProviderSession? {
+        // Rotate only one credential per tune. If both are due, commit access first; SSO stays
+        // due for the next deliberate tune. Never lose a successful rotation to a second call.
+        if (providerAccessRenewalDue(session, nowMillis)) return refresh(session)
+        if (!jiotvSsoRenewalDue(session, nowMillis)) return null
+        val access = session.credentials.value(CRED_ACCESS_TOKEN).orEmpty()
+        val accessExpired = session.isExpiredAt(nowMillis) || tokenExpiry(access, nowMillis) == TokenExpiry.Expired
+        val sso = session.credentials.value(CRED_SSO_TOKEN).orEmpty()
+        val unique = session.credentials.value(CRED_UNIQUE_ID).orEmpty()
+        val deviceId = session.credentials.value(CRED_DEVICE_ID).orEmpty()
+        val ssoRequest = Request.Builder()
+            .url(SSO_REFRESH_URL)
+            .header("devicetype", DEVICE_TYPE_PHONE)
+            .header("versionCode", VERSION_CODE)
+            .header("os", OS_ANDROID)
+            .header(HEADER_USER_AGENT, LOGIN_USER_AGENT)
+            .header("ssoToken", sso)
+            .header("uniqueid", unique)
+            .header("deviceid", deviceId)
+            .get()
+            .build()
+        val ssoBody = try {
+            http.read(ssoRequest)
+        } catch (failure: IOException) {
+            // SSO renewal is not proof that playback access was refused. Keep a valid access
+            // token usable; only an explicit SSO 401 plus expired access warrants sign-in.
+            val status = (failure as? CatalogHttp.CatalogFailure)?.status
+            throw PlaybackResolutionException(
+                if (status == 401 && accessExpired) PlaybackFailure.UNAUTHORIZED
+                else PlaybackFailure.UNAVAILABLE,
+            )
+        }
+        val newSso = try {
+            stringValue(JSONObject(ssoBody).opt(KEY_SSO_TOKEN))
+        } catch (_: JSONException) {
+            null
+        } ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
+        if (newSso.isEmpty() || tokenExpiry(newSso, clock()) == TokenExpiry.Expired) {
+            throw PlaybackResolutionException(
+                if (accessExpired) PlaybackFailure.UNAUTHORIZED
+                else PlaybackFailure.UNAVAILABLE,
+            )
+        }
+        val ssoUpdated = session.credentials.asMap().toMutableMap()
+        ssoUpdated[CRED_SSO_TOKEN] = newSso
+        ssoUpdated[CRED_LAST_SSO_REFRESH] = (clock() / MILLIS_PER_SECOND).toString()
+        return session.copy(credentials = ProviderCredentials.of(ssoUpdated))
     }
 
     private fun liveRequest(
@@ -307,15 +373,20 @@ internal class JioTvPlaybackSource(
         )
     }
 
+    private fun isRejectedRefresh(failure: IOException): Boolean {
+        val status = (failure as? CatalogHttp.CatalogFailure)?.status
+        return status == 401 || status == 403
+    }
+
     private fun failureFor(failure: IOException): PlaybackFailure {
         val status = HTTP_STATUS.find(failure.message.orEmpty())
             ?.groupValues
             ?.getOrNull(1)
             ?.toIntOrNull()
-        return if (status == 401 || status == 403) {
-            PlaybackFailure.UNAUTHORIZED
-        } else {
-            PlaybackFailure.UNAVAILABLE
+        return when (status) {
+            401 -> PlaybackFailure.UNAUTHORIZED
+            403 -> PlaybackFailure.CHANNEL_DENIED
+            else -> PlaybackFailure.UNAVAILABLE
         }
     }
 
@@ -324,6 +395,8 @@ internal class JioTvPlaybackSource(
             "https://jiotvapi.media.jio.com/playback/apis/v1.1/geturl?langId=6"
         const val REFRESH_URL =
             "https://auth.media.jio.com/tokenservice/apis/v1/refreshtoken?langId=6"
+        const val SSO_REFRESH_URL =
+            "https://tv.media.jio.com/apis/v2.0/loginotp/refresh?langId=6"
         const val PLAYER_USER_AGENT =
             "plaYtv/7.1.8 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
         const val LOGIN_USER_AGENT = "okhttp/4.12.0"
@@ -371,6 +444,7 @@ internal class JioTvPlaybackSource(
         const val KEY_DEVICE_ID_VALUE = "deviceId"
         const val KEY_REFRESH_TOKEN_VALUE = "refreshToken"
         const val KEY_AUTH_TOKEN = "authToken"
+        const val KEY_SSO_TOKEN = "ssoToken"
 
         const val CRED_ACCESS_TOKEN = "accessToken"
         const val CRED_REFRESH_TOKEN = "refreshToken"
@@ -379,6 +453,7 @@ internal class JioTvPlaybackSource(
         const val CRED_UNIQUE_ID = "uniqueId"
         const val CRED_DEVICE_ID = "deviceId"
         const val CRED_LAST_ACCESS_REFRESH = "lastTokenRefreshTime"
+        const val CRED_LAST_SSO_REFRESH = "lastSSOTokenRefreshTime"
 
         const val QUERY_HDNEA = "hdnea"
         const val QUERY_HDNEA_LEGACY = "__hdnea__"
@@ -515,15 +590,13 @@ private class LiveLinks(
         )
 
     fun hlsCandidate(): String {
-        val bitrate = firstNonEmpty(
-            bitratesAuto,
-            bitratesHigh,
-            bitratesMedium,
-            bitratesLow,
+        // Prefer the provider's adaptive entry in either HLS map before a fixed
+        // rendition. A fixed low URL cannot upgrade even if bandwidth recovers.
+        val selected = firstNonEmpty(
+            bitratesAuto, m3u8Auto, bitratesHigh, m3u8High,
+            bitratesMedium, m3u8Medium, bitratesLow, m3u8Low,
         )
-        if (bitrate.isNotEmpty()) return bitrate
-        val m3u8 = firstNonEmpty(m3u8Auto, m3u8High, m3u8Medium, m3u8Low)
-        if (m3u8.isNotEmpty()) return m3u8
+        if (selected.isNotEmpty()) return selected
         if (hasPathSuffix(result, HLS_SUFFIX)) return result
         if (hasPathSuffix(mpdResult, HLS_SUFFIX)) return mpdResult
         return ""
@@ -531,14 +604,9 @@ private class LiveLinks(
 
     /** `Mpd::resolved_bitrates`: a nested bitrate wins, otherwise the top-level field. */
     fun dashCandidate(): String {
-        val bitrate = firstNonEmpty(
-            mpdBitratesAuto.ifEmpty { mpdAuto },
-            mpdBitratesHigh.ifEmpty { mpdHigh },
-            mpdBitratesMedium.ifEmpty { mpdMedium },
-            mpdBitratesLow.ifEmpty { mpdLow },
-        )
-        if (bitrate.isNotEmpty()) return bitrate
-        if (mpdResult.isNotEmpty()) return mpdResult
+        val bitrate = dashUrls.firstOrNull { it.toHttpUrlOrNull() != null }
+        if (bitrate != null) return bitrate
+        if (mpdResult.toHttpUrlOrNull() != null && !hasPathSuffix(mpdResult, HLS_SUFFIX)) return mpdResult
         return result.takeIf { hasPathSuffix(it, DASH_SUFFIX) }.orEmpty()
     }
 

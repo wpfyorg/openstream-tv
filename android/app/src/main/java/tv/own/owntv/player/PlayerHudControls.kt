@@ -5,27 +5,20 @@ import tv.own.owntv.ui.theme.hudAccent
 import tv.own.owntv.ui.theme.hudShade
 import tv.own.owntv.ui.theme.hudInk
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -56,10 +49,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.tv.material3.Text
@@ -69,7 +65,6 @@ import tv.own.owntv.ui.stage.StageSurface
 import tv.own.owntv.ui.components.OwnTVIcon
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import tv.own.owntv.ui.theme.animationsOn
 import tv.own.owntv.ui.theme.ownTvTween
 import tv.own.owntv.ui.format.localizedDecimal
 import tv.own.owntv.ui.format.rememberSystemTimeFormatter
@@ -94,16 +89,36 @@ internal fun mmss(sec: Int): String = tv.own.owntv.ui.components.formatTimestamp
 internal fun hudFocus(ring: Color) = tv.own.owntv.ui.theme.StageAccent(hudAccent, hudOnAccent, ring)
 
 @Composable
-internal fun CircleButton(icon: OwnTVIcon, size: Int, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
+internal fun CircleButton(
+    icon: OwnTVIcon,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    contentDescription: String? = null,
+    onClick: () -> Unit,
+) {
     // Focus fills the button with the accent and rings it in a white hairline. The glyph takes
     // onAccentOnVideo rather than a fixed dark, so a deep custom accent still gets a readable icon —
     // that role is already derived from the seed's luminance, which is the check this needs.
     StageSurface(
         onClick = onClick,
-        radius = (size / 2f).dp,
-        modifier = modifier.size(size.dp),
+        radius = size / 2,
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                },
+            ),
         focusStyle = StageFocus.FILLED,
-        idle = Modifier.background(if (primary) hudInk.copy(alpha = 0.95f) else hudInk.copy(alpha = 0.10f), CircleShape),
+        // The Final Player's floating chrome is Liquid Glass; the primary play core stays accent.
+        idle = if (primary) {
+            Modifier.background(hudInk.copy(alpha = 0.95f), CircleShape)
+        } else {
+            Modifier.playerGlass(size / 2, PlayerGlassKind.CONTROL)
+        },
         accent = hudFocus(ring = hudInk),
         contentAlignment = Alignment.Center,
     ) { focused ->
@@ -115,42 +130,9 @@ internal fun CircleButton(icon: OwnTVIcon, size: Int, modifier: Modifier = Modif
                 else -> hudInk
             },
             filled = true,
-            modifier = Modifier.size((size * 0.42f).dp),
+            modifier = Modifier.size(size * 0.46f),
         )
     }
-}
-
-/** The transport buttons live in one frosted capsule instead of floating loose over the video. */
-@Composable
-internal fun TransportCapsule(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(44.dp))
-            .background(hudShade(0.55f))
-            .border(1.dp, hudInk.copy(alpha = 0.10f), RoundedCornerShape(44.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .focusGroup(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
-}
-
-/**
- * The dock: one container holding band A (the instrument) over band B (the tools). Same fill and rim
- * as [TransportCapsule] at the dock's own 22 dp radius, so the two read as one material.
- */
-@Composable
-internal fun Dock(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    // No clip: the fill and rim already take the shape, and a clip cut off the seek bar's time bubble,
-    // which floats above band A — outside the dock.
-    Column(
-        modifier
-            .background(hudShade(0.55f), RoundedCornerShape(22.dp))
-            .border(1.dp, hudInk.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        content = content,
-    )
 }
 
 /** An end cap of band A: the elapsed or remaining time, in a fixed column so the bar never shifts. */
@@ -167,45 +149,23 @@ internal fun TimeCap(text: String, alignment: Alignment.Horizontal) {
     }
 }
 
-/**
- * The live state, as one object with two states: red with a pulsing dot at the edge, amber and static
- * with the offset while behind. Replaces the LIVE badge that used to sit in the top bar — live status
- * belongs beside the timeline that describes it.
- */
+/** Show an offset next to the timeline only when catching up. The top strip owns the LIVE badge. */
 @Composable
-internal fun LiveStateBadge(offsetSec: Int?) {
-    val behind = offsetSec != null && offsetSec > 1
-    val tint = if (behind) Color(0xFFE8A33D) else Color(0xFFDC3232)
-    // Only the live edge pulses; "behind" is a static statement of fact.
-    //
-    // NEVER hand ownTvTween() to infiniteRepeatable. With Animations = Off it is a 0 ms tween, and
-    // Compose's VectorizedInfiniteRepeatableSpec divides the play time by the iteration duration to
-    // find the current repeat — 0 ms means a divide-by-zero on the main thread on the very next frame.
-    // That shipped in 4.2.3 and crashed full-screen Live TV for every user with animations turned off.
-    // Reduce animations is honoured by skipping the transition entirely instead.
-    val pulse = if (behind || !animationsOn) {
-        1f
-    } else {
-        val transition = rememberInfiniteTransition(label = "liveDot")
-        transition.animateFloat(
-            initialValue = 1f, targetValue = 0.25f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "liveDotAlpha",
-        ).value
-    }
+internal fun BehindLiveBadge(offsetSec: Int) {
     Row(
-        Modifier.clip(RoundedCornerShape(7.dp)).background(tint.copy(alpha = 0.85f)).padding(horizontal = 9.dp, vertical = 3.dp),
+        Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0xFFE8A33D).copy(alpha = 0.85f))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         OwnTVIcon(
             OwnTVIcon.LIVE_DOT,
-            tint = Color.White.copy(alpha = if (behind) 1f else pulse),
+            tint = Color.White,
             filled = true,
             modifier = Modifier.size(10.dp),
         )
         Text(
-            if (behind) stringResource(R.string.player_live_offset, mmss(offsetSec)) else stringResource(R.string.player_live),
+            stringResource(R.string.player_live_offset, mmss(offsetSec)),
             style = tv.own.owntv.ui.theme.stageText(20, 500).copy(textDirection = TextDirection.Content),
             color = Color.White,
             fontWeight = FontWeight.Bold,
@@ -349,6 +309,7 @@ internal fun CtrlButton(
     value: String? = null,
     // OK held. Null = a hold is a press.
     onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     StageSurface(
@@ -356,7 +317,7 @@ internal fun CtrlButton(
         onLongClick = onLongClick,
         radius = 12.dp,
         // A square 44 dp while collapsed; focus lets it grow sideways to fit its label.
-        modifier = Modifier.height(44.dp).widthIn(min = 44.dp),
+        modifier = modifier.height(44.dp).widthIn(min = 44.dp),
         // Focus as light: the accent rim, a wash of it and a soft glow, all from the accent that reads over video.
         focusStyle = StageFocus.FX,
         accent = hudFocus(ring = hudAccent),

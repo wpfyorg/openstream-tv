@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from OwnTV Core (GPLv3); see override_core_brand.py. -->
+<resources>
+    <string name="app_icon_restart_message">You chose a new icon and logo. They take effect after OpenStream TV restarts.</string>
+    <string name="app_icon_restart_title">Restart OpenStream TV?</string>
+    <string name="local_sync_browser_body">This address is for the OpenStream TV app on your other device. Open Local sync there and pick this device from the list.</string>
+    <string name="local_sync_browser_title">OpenStream TV local sync</string>
+    <string name="local_sync_error_unreachable">This device could not be reached. On it, open OpenStream TV → More → Local sync and turn Sync mode on. Both devices must be on the same Wi-Fi.</string>
+    <string name="settings_app_icon_summary">Colour of the OpenStream TV icon and logo</string>
+    <string name="settings_help_bg_background">Stage draws OpenStream TV’s own soft colours. Picture shows a picture of yours behind every screen. Plain is a flat dark fill.</string>
+    <string name="settings_help_brand_accent">The OpenStream TV logo in the menu, About and setup shows its play triangle in your accent colour. The icon on the home screen keeps its own colours.</string>
+    <string name="settings_help_check_updates">Looks on GitHub for a newer OpenStream TV now and offers to install it. Your playlists, favourites and settings stay as they are.</string>
+    <string name="settings_help_startup">What OpenStream TV shows when it starts: Home, the channel you watched last, your favourites, or a channel you pick.</string>
+</resources>

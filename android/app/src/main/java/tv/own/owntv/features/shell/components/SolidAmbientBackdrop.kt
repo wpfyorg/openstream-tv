@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import tv.own.owntv.ui.theme.LocalGlass
+import tv.own.owntv.ui.theme.LocalLowSpecDevice
 import tv.own.owntv.ui.theme.drawRadialGlow
 
 /**
@@ -32,7 +33,8 @@ fun SolidAmbientBackdrop(
     if (!glowEnabled || glass.enabled || tv.own.owntv.ui.theme.LocalStagePalette.current.isLight) return
 
     val primary = tv.own.owntv.ui.theme.stageAccent.accent
-    val transition = if (pulseEnabled) rememberInfiniteTransition(label = "solidAmbientPulse") else null
+    // Keep the artwork, but don't schedule a full-window redraw on every idle frame on a 2 GiB box.
+    val transition = if (pulseEnabled && !LocalLowSpecDevice.current) rememberInfiniteTransition(label = "solidAmbientPulse") else null
     val ringScale = transition?.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.06f,

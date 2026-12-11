@@ -16,6 +16,7 @@ internal data class IptvOrgCatalogEntry(
     val channel: ProviderChannel,
     val manifestUrl: HttpUrl,
     val protocol: PlaybackProtocol,
+    val tvgId: String? = null,
 ) {
     override fun toString(): String =
         "IptvOrgCatalogEntry(id=${channel.id}, protocol=$protocol, manifestUrl=<redacted>)"

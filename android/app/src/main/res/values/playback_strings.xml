@@ -16,6 +16,7 @@
     <string name="native_playback_connecting">Connecting…</string>
 
     <string name="native_playback_error_title">Couldn’t play this channel</string>
+    <string name="native_playback_channel_denied">The provider refused this channel. Try another channel.</string>
     <string name="native_playback_error_unauthorized">Sign in to this provider again, then try once more.</string>
     <string name="native_playback_error_unavailable">The channel isn’t available right now. Try again in a moment.</string>
     <string name="native_playback_error_unsupported">This channel can’t play in the app.</string>

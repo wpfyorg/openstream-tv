@@ -1,5 +1,6 @@
 package tv.own.owntv
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +14,7 @@ import java.io.File
  * allow: the launcher identity and its two categories, unsigned/unverified self-update installation,
  * Android backup, externally reachable deep-link entry points, the retired LAN/sports startup hooks,
  * the routing that makes the imported OwnTV shell the destination, and the source-flow routing that
- * keeps the upstream M3U/Xtream/LAN/backup workflows unreachable while native provider sign-in is
+ * keeps the upstream LAN/backup workflows unreachable while native provider sign-in is
  * offered.
  */
 class ScaffoldContractTest {
@@ -171,11 +172,82 @@ class ScaffoldContractTest {
         // A re-login keeps the same source row, so only publication invalidates stale search results.
         assertTrue(search.contains("providerProjection.publication"))
         val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
-        assertTrue(
-            shell.contains(
-                "playlistInteractive = signedInProviders.size > 1 || visiblePlaylists.size > 1",
-            ),
-        )
+        assertTrue(shell.contains("playlistInteractive = selectableSources.size > 1 || canSelectAddon"))
+        assertTrue(shell.contains("val canSelectAddon = selectableSources.any"))
+    }
+
+    @Test
+    fun `entertainment sections open the isolated add-on browser without changing the active provider`() {
+        val path = "src/main/java/tv/own/owntv/features/"
+        // Live TV's add-on entry is the shared source picker (see the next test), not a second
+        // browse button on its channel list.
+        assertFalse(read(path + "live/LiveScreen.kt").contains("AddonBrowseSection"))
+        for (screen in listOf("movies/MoviesScreen.kt", "series/SeriesScreen.kt")) {
+            // Both the Cinematic and Separate panels toolbars expose the same browser.
+            assertEquals(2, Regex("AddonBrowseSection\\.ENTERTAINMENT").findAll(read(path + screen)).count())
+        }
+        val button = read(path + "addons/AddonBrowseButton.kt")
+        assertTrue(button.contains("val active = profile ?: return null"))
+        assertTrue(button.contains("active.id == it && !active.isKids"))
+        assertTrue(button.contains("key(selectedId, section)"))
+        assertFalse(button.contains("setActivePlaylist"))
+    }
+
+    @Test
+    fun `Live TV offers the virtual add-on playlist through the one source inventory`() {
+        val path = "src/main/java/tv/own/owntv/features/"
+        val menu = read(path + "shell/components/PlaylistPickerDialog.kt")
+        val shell = read(path + "shell/OwnTVShell.kt")
+        val button = read(path + "addons/AddonBrowseButton.kt")
+        assertTrue(menu.contains("SourceInventoryKind.ADDON"))
+        assertTrue(shell.contains("StageSourceInventoryMenu"))
+        assertTrue(shell.contains("shellVm.selectSource(ref)"))
+        assertTrue(shell.contains("if (showPlaylistPicker) shellVm.refreshAddonAvailability()"))
+        assertTrue(button.contains("if (addonAdultProfileId() == null) return"))
+        assertFalse(button.contains("setActivePlaylist"))
+        val live = read(path + "live/LiveViewModel.kt")
+        assertTrue(live.contains("addon.filtered(query, filters, topic)"))
+        assertTrue(live.contains("PagingData.from(visible)"))
+        val tune = live.substringAfter("private fun playAddonChannel(").substringBefore("internal fun watchAddonChoice(")
+        assertTrue(tune.contains("nativeHost.openAddon("))
+        assertTrue(tune.contains("title = row.name"))
+        assertTrue(tune.contains("automaticFallback = preferred == null"))
+    }
+
+    @Test
+    fun `Playlists confirms activation before exposing a clear route to Live TV`() {
+        val path = "src/main/java/tv/own/owntv/features/"
+        val settings = read(path + "settings/SettingsViewModel.kt")
+        val playlists = read(path + "settings/ManageSourcesScreen.kt")
+        val settingsPage = read(path + "shell/components/SettingsScreen.kt")
+        val shell = read(path + "shell/OwnTVShell.kt")
+
+        assertTrue(settings.contains("SourceActivation(ref, ActivationPhase.SWITCHING)"))
+        assertTrue(settings.contains("inventory.first { items -> items.any { it.ref == ref && it.active } }"))
+        assertTrue(settings.contains("ActivationPhase.CONFIRMED else ActivationPhase.FAILED"))
+        assertTrue(playlists.contains("R.string.ost_sources_switch_confirmed"))
+        assertTrue(playlists.contains("R.string.ost_sources_open_live_tv"))
+        assertTrue(playlists.contains("active && onOpenLiveTv != null"))
+        assertTrue(settingsPage.contains("onOpenLiveTv = onOpenLiveTv"))
+        assertTrue(shell.contains("onOpenLiveTv = { restoreFocus = false; onSelectSection(MainSection.LIVE_TV) }"))
+    }
+
+    @Test
+    fun `Live TV routes D-pad Up from the first channel to the browse strip with sources one step away`() {
+        val path = "src/main/java/tv/own/owntv/features/"
+        val list = read(path + "live/LiveScreen.kt")
+        val guide = read(path + "epg/EpgScreen.kt")
+        val shell = read(path + "shell/OwnTVShell.kt")
+        // The Guide still owns its tool row, so its Up goes straight to the source picker.
+        assertTrue(guide.contains("onClick = sourcesAction"))
+        assertTrue(guide.contains("sourcesAction != null && sourcesFocus.requestFocus()"))
+        // The list's first Up lands on the compact browse control; the same source picker is its
+        // Sources row, so the two views still reach the same place without a permanent tool row.
+        assertTrue(list.contains("runCatching { browseMenuFocus.requestFocus() }"))
+        assertTrue(list.contains("onSources = sourcesAction?.let"))
+        assertTrue(list.contains("onOpenSources.takeIf { lockedKey == null }"))
+        assertTrue(guide.contains("onOpenSources.takeIf { liveMode }"))
+        assertEquals(2, Regex("onOpenSources = if \\(playlistInteractive\\)").findAll(shell).count())
     }
 
     @Test
@@ -207,13 +279,15 @@ class ScaffoldContractTest {
         assertTrue(sportsSettings.contains("providerVisibleSources("))
         val sportsPlayback = read("src/main/java/tv/own/owntv/features/sports/SportsPlayback.kt")
         assertTrue(sportsPlayback.contains("providerVisibleSources("))
-        // The pill follows the visible filter, not merely the first signed-in provider.
+        // The pill and picker follow the one inventory, which is built from the same provider-filtered
+        // source flow as every other consumer; the first signed-in provider is never assumed.
         val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
-        assertTrue(shell.contains("val visiblePlaylists = playlists.filter"))
-        assertTrue(shell.contains("isProviderSourceVisible(it.url, activeProviderRow?.provider)"))
-        assertTrue(shell.contains("val activeVisiblePlaylist = visiblePlaylists.firstOrNull"))
+        assertTrue(shell.contains("val inventory by shellVm.inventory.collectAsStateWithLifecycle()"))
+        assertTrue(shell.contains("StageSourceInventoryMenu("))
+        assertTrue(shell.contains("activeInventory"))
         assertFalse(shell.contains("signedInProviders.first().provider"))
         val shellVm = read("src/main/java/tv/own/owntv/features/shell/ShellViewModel.kt")
+        assertTrue(shellVm.contains("isProviderSourceVisible(it.url, activeProvider)"))
         assertTrue(shellVm.contains("visibleActivePlaylistId(id, sources)"))
         val projection = read("src/main/java/tv/own/owntv/providers/sync/ProviderRoomSync.kt")
         assertTrue(projection.contains("adoptProviderDefault(sourceId, providerSources)"))
@@ -233,7 +307,9 @@ class ScaffoldContractTest {
         val live = read("src/main/java/tv/own/owntv/features/live/LiveViewModel.kt")
         assertTrue(live.contains("isProviderPlaybackAllowed("))
         assertTrue(live.contains("fun ensurePlaying(channel: ChannelEntity): Boolean"))
-        assertTrue(live.contains("suspend fun ensurePlayingByIdAsync(channelId: Long"))
+        val byId = live.substringAfter("suspend fun ensurePlayingByIdAsync(").substringBefore("private var historyJob")
+        assertTrue(byId.contains("channelDao.getById(channelId)"))
+        assertTrue(byId.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         // Both the synchronous entry point and the coroutine that actually tunes check again.
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return false"))
         assertTrue(live.contains("if (!isProviderPlayable(providerOf(channel))) return"))
@@ -259,12 +335,30 @@ class ScaffoldContractTest {
         val sealed = read("src/main/java/tv/own/owntv/features/shell/SealedPlaybackEffect.kt")
         assertTrue(sealed.contains("liveVm.nativeTune.value != null"))
         assertTrue(sealed.contains("liveVm.stopNativeTune()"))
-        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground() }"))
+        assertTrue(shell.contains("shellVm.afterSealCheck { liveVm.onNativeForeground(foregroundEpoch) }"))
         // A channel change keeps the viewer's provider-player volume and mute.
         val engine = read("src/main/java/tv/own/owntv/features/playback/Media3NativePlayerEngine.kt")
         assertTrue(engine.contains("initialVolume: Int = 100"))
         val native = read("src/main/java/tv/own/owntv/features/playback/NativeTunePlayback.kt")
-        assertTrue(native.contains("Media3NativePlayerEngine(context, client, lastVolume, lastAudibleVolume)"))
+        assertTrue(Regex("Media3NativePlayerEngine\\(\\s*context, client, if \\(silent\\) 0 else lastVolume, lastAudibleVolume,").containsMatchIn(native))
+    }
+
+    @Test
+    fun `shell provider playback has one audio focus owner while standalone Media3 retains focus handling`() {
+        val engine = read("src/main/java/tv/own/owntv/features/playback/Media3NativePlayerEngine.kt")
+        val native = read("src/main/java/tv/own/owntv/features/playback/NativeTunePlayback.kt")
+        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
+        val standalone = read("src/main/java/tv/own/owntv/features/playback/NativeLivePlayerScreen.kt")
+        assertTrue(engine.contains("audioManagedByPlaybackSession: Boolean = false"))
+        assertTrue(engine.contains("val ownsAudioFocus = !audioManagedByPlaybackSession && !silentPreview"))
+        assertTrue(engine.contains("setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, ownsAudioFocus)"))
+        assertTrue(engine.contains("setHandleAudioBecomingNoisy(!silentPreview)"))
+        assertTrue(engine.contains(".setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)"))
+        assertTrue(native.contains("audioManagedByPlaybackSession = !previewOnly"))
+        assertTrue(native.contains("val silent = previewOnly && previewMuted"))
+        assertTrue(shell.contains("playbackSession.attach("))
+        assertTrue(shell.contains("nativeTune != null -> nativeTune!!.player"))
+        assertTrue(standalone.contains("Media3NativePlayerEngine(context.applicationContext, client)"))
     }
 
     @Test
@@ -273,11 +367,12 @@ class ScaffoldContractTest {
         // provider:// placeholder cannot be recorded, so neither the menu nor the day page may offer
         // a Record that the recorder would silently drop. Existing rows stay cancellable.
         val guide = read("src/main/java/tv/own/owntv/features/epg/GuideStage.kt")
-        assertTrue(guide.contains("val recordable = tv.own.owntv.providers.sync.providerOfChannelStream(ch.streamUrl) == null"))
-        assertTrue(guide.contains("else -> if (upcoming && recordable) ({ vm.record(ch, p) }) else null"))
+        assertTrue(guide.contains("val recordable = !addon && tv.own.owntv.providers.sync.providerOfChannelStream(ch.streamUrl) == null"))
+        assertTrue(guide.contains("else -> if (!addon && upcoming && recordable) ({ vm.record(ch, p) }) else null"))
         // A pre-existing series rule stays stoppable on a provider channel; only a new rule is refused.
-        assertTrue(guide.contains("onSeries = if (upcoming && (recordable || seriesRule != null))"))
-        assertTrue(guide.contains("recording == null && recordable) ({ vm.record(ch, p) }) else null"))
+        // Add-on rows are always excluded, including the stop-existing-rule path.
+        assertTrue(guide.contains("onSeries = if (!addon && upcoming && (recordable || seriesRule != null))"))
+        assertTrue(guide.contains("!addon && !upcoming && canCatchup && recording == null && recordable) ({ vm.record(ch, p) }) else null"))
         // A Multiview tile runs a playlist engine, which cannot carry a provider tune: the grid
         // refuses the channel outright, and the picker hides the provider's folders and channels.
         val grid = read("src/main/java/tv/own/owntv/features/multiview/MultiviewState.kt")
@@ -382,24 +477,33 @@ class ScaffoldContractTest {
         assertFalse(activity.contains("selectPlaylist"))
         assertFalse(read("src/main/java/tv/own/owntv/features/shell/components/SettingsScreen.kt").contains("onOpenPlaylist"))
         assertFalse(read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt").contains("onOpenPlaylist"))
-        // Generic Room playlist switching is still present in the shell (the parity route the local
-        // combined playlist will extend), alongside the provider picker.
+        // One source inventory now serves the provider rows, the cached add-on channels and every
+        // ordinary playlist, with one selection authority for the pill and Settings.
         val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
-        assertTrue(shell.contains("StageRoomPlaylistMenu"))
-        assertTrue(shell.contains("shellVm::setActivePlaylist"))
+        assertTrue(shell.contains("StageSourceInventoryMenu"))
+        assertTrue(shell.contains("shellVm.selectSource(ref)"))
         // Provider sign-in is reached through OwnTV's own source chooser, not a parallel browse UI.
         val chooser = read("src/main/java/tv/own/owntv/features/setup/AddSourceChooserScreen.kt")
         assertTrue(chooser.contains("onProviders"))
     }
 
     @Test
-    fun `upstream source forms stay out of the onboarding and source chooser`() {
+    fun `source chooser restores local imports and add-ons without exposing the LAN listener`() {
         val chooser = read("src/main/java/tv/own/owntv/features/setup/AddSourceChooserScreen.kt")
-        // No M3U/Xtream/Stalker form and no LAN "from your phone" listener in the add-source surface.
-        assertFalse(chooser.contains("onStartM3u"))
-        assertTrue(chooser.contains("onManualPlaylist"))
-        assertTrue(chooser.contains("onTypeFromPairedPhone"))
+        val sources = read("src/main/java/tv/own/owntv/features/settings/ManageSourcesScreen.kt")
+        val app = read("src/main/java/tv/own/owntv/OwnTVApp.kt")
+        assertTrue(chooser.indexOf("onClick = onProviders") in 0 until chooser.indexOf("onClick = onAddons"))
+        assertTrue(chooser.indexOf("onClick = onAddons") in 0 until chooser.indexOf("onClick = onManualPlaylist"))
+        assertTrue(sources.contains("onManualPlaylist = { typeM3uFromPairedPhone = false; addMode = AddMode.MANUAL }"))
+        assertTrue(sources.contains("onTypeFromPairedPhone = if (activeAdultProfile)"))
+        assertTrue(sources.contains("typeM3uFromPairedPhone = true; addMode = AddMode.MANUAL"))
+        assertTrue(sources.contains("AddMode.MANUAL -> AddSourceScreen("))
+        assertTrue(sources.contains("vm.addM3u("))
+        assertTrue(sources.contains("vm.addXtream("))
+        assertTrue(sources.contains("features.addons.AddonsScreen("))
+        assertTrue(app.contains("addonsModule,"))
         assertFalse(chooser.contains("onRemote"))
+        assertFalse(sources.contains("addMode = AddMode.REMOTE"))
         val wizard = read("src/main/java/tv/own/owntv/features/setup/SetupWizard.kt")
         // The content step offers the provider session and linking existing playlists only.
         assertTrue(wizard.contains("onProviders = { step = Step.PROVIDERS }"))

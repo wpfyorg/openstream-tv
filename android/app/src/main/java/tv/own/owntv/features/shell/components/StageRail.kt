@@ -1,7 +1,6 @@
 package tv.own.owntv.features.shell.components
 
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.background
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -49,6 +49,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
@@ -73,6 +74,7 @@ import tv.own.owntv.ui.stage.drawBoxShadow
 import tv.own.owntv.ui.stage.stageGlass
 import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.mpx
+import tv.own.owntv.ui.theme.LocalLowSpecDevice
 import tv.own.owntv.ui.theme.ownTvTween
 import tv.own.owntv.ui.theme.stageAccent
 import tv.own.owntv.ui.theme.stageText
@@ -172,7 +174,8 @@ fun StageRail(
     // that opens from the capsule already on screen widens in place instead: sliding it in from off-screen
     // made the capsule vanish and come back, a visible double take.
     val slide = remember { Animatable(0f) }
-    val slideSpec: androidx.compose.animation.core.AnimationSpec<Float> = ownTvTween(320)
+    val lowSpec = LocalLowSpecDevice.current
+    val slideSpec = ownTvTween<Float>(if (lowSpec) 150 else 320)
     val capsuleWidth = 84.mpx
     val openWidth = size.openWidth.mpx
     // The width the names are laid out at. A compact rail that widens on focus is handed Compact again the
@@ -184,11 +187,12 @@ fun StageRail(
     val railWidth = remember { Animatable(if (open) openWidth else capsuleWidth, Dp.VectorConverter) }
     val widthSpec: androidx.compose.animation.core.AnimationSpec<Dp> = ownTvTween(320)
     var wasHidden by remember { mutableStateOf(hidden) }
-    LaunchedEffect(open, hidden, openWidth) {
+    LaunchedEffect(open, hidden, openWidth, slideSpec, widthSpec) {
         val target = if (open) openWidth else capsuleWidth
         // In or out of HIDDEN the rail only slides, at its final width, exactly as before: growing while
         // it slides in would be two motions at once.
-        if (hidden || wasHidden) railWidth.snapTo(target) else launch { railWidth.animateTo(target, widthSpec) }
+        // Low-end TVs get one final layout, not a remeasure of every rail row on every animation frame.
+        if (lowSpec || hidden || wasHidden) railWidth.snapTo(target) else launch { railWidth.animateTo(target, widthSpec) }
         wasHidden = hidden
         slide.animateTo(if (hidden) -1f else 0f, slideSpec)
     }
@@ -224,10 +228,11 @@ fun StageRail(
                 }
                 .graphicsLayer {
                     val travel = (railWidth.value + edge).toPx()
-                    translationX = slide.value * travel * (if (rtl) -1f else 1f)
+                    val fraction = slide.value
+                    translationX = fraction * travel * (if (rtl) -1f else 1f)
+                    // Read both properties in the same layer; leaving the screen need not recompose the rail.
+                    alpha = if (hidden) (1f + fraction).coerceIn(0f, 1f) else 1f
                 }
-                // Fades as it slides out, so its shadow never lingers at the edge once hidden.
-                .alpha(if (state == RailState.HIDDEN) (1f + slide.value).coerceIn(0f, 1f) else 1f)
                 .onFocusChanged {
                     // Every entry from the content lands on the selected section, not on whatever item
                     // happens to line up; moves inside the rail do not re-trigger this.
@@ -264,13 +269,18 @@ fun StageRail(
                     true
                 }
                 .focusGroup()
-                .stageGlass(if (shown) 34.mpx else 42.mpx, overContent = true)
+                // In compact mode the icons float over the scene. Keep the glass only
+                // behind expanded labels, where it protects their contrast.
+                .then(if (shown) Modifier.stageGlass(34.mpx, overContent = true) else Modifier)
                 // The open rail keeps the capsule's vertical sizes (16 padding, 58 rows, the same gaps), so
                 // opening and closing only change the width: the rail never grows or shrinks in height.
                 .padding(horizontal = if (shown) 16.mpx else 0.mpx, vertical = 16.mpx)
-                // While it widens, the rows are laid out at the open rail's width and clipped to the
-                // current one, so the icons are never squeezed in a rail still too narrow for them.
-                .clipToBounds()
+                // Reveal expanded labels horizontally without shaving off the bottom avatar's
+                // focus ring. The compact rail has no oversized labels to clip at all.
+                .then(if (shown) Modifier.drawWithContent {
+                    val halo = 24.mpx.toPx()
+                    clipRect(top = -halo, bottom = this.size.height + halo) { this@drawWithContent.drawContent() }
+                } else Modifier)
                 .layout { measurable, constraints ->
                     val innerWidth = if (shown) (namesWidth - 32.mpx).roundToPx().coerceAtLeast(0) else null
                     val placeable = measurable.measure(

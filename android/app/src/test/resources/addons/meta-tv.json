@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "id": "synth:channel:one",
+    "type": "tv",
+    "name": "Synthetic One",
+    "poster": "https://addon.example/assets/one.png",
+    "background": "https://addon.example/assets/one-bg.jpg",
+    "description": "A synthetic live channel used only by offline tests.",
+    "releaseInfo": "2026-",
+    "genres": ["News"],
+    "behaviorHints": { "isLive": true, "hasScheduledVideos": true },
+    "videos": [
+      {
+        "id": "synth:channel:one:programme:1",
+        "title": "Synthetic Bulletin",
+        "startTime": "2026-01-01T18:00:00.000Z",
+        "endTime": "2026-01-01T18:30:00.000Z",
+        "runtime": "30 min",
+        "overview": "A synthetic programme."
+      }
+    ]
+  }
+}

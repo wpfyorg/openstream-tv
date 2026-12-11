@@ -106,7 +106,7 @@ import tv.own.owntv.ui.theme.primary
 
 internal enum class TileTone { PRIMARY, SECONDARY, TERTIARY }
 
-private enum class SettingsTab { ROOT, LANGUAGE, SOURCES, PROVIDER_TRANSFER, EPG, BACKUP, LOCAL_SYNC, CUSTOMIZE, HOME, NETWORK, DNS, METADATA, OPEN_SUBTITLES, WEATHER, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, FONTS, BROWSING, SUBTITLE_STYLE, SPORTS }
+private enum class SettingsTab { ROOT, LANGUAGE, SOURCES, PROVIDER_TRANSFER, EPG, BACKUP, LOCAL_SYNC, CUSTOMIZE, HOME, NETWORK, DNS, METADATA, OPEN_SUBTITLES, WEATHER, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, FONTS, BROWSING, SUBTITLE_STYLE, SPORTS, ADDONS }
 
 @Composable
 private fun epgShiftLabel(minutes: Int): String {
@@ -150,9 +150,12 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     openEpgAdd: Boolean = false,
     onEpgAddConsumed: () -> Unit = {},
+    openAddons: Boolean = false,
+    onAddonsConsumed: () -> Unit = {},
     /** More › Settings: open at a root group, or with search open. */
     start: SettingsStart? = null,
     onStartConsumed: () -> Unit = {},
+    onOpenLiveTv: (() -> Unit)? = null,
     /** Settings → Sports → My teams: OK on a followed team opens its page in the Sports section. */
     onOpenSportsTeam: (tv.own.owntv.core.sports.FollowedTeam) -> Unit = {},
 ) {
@@ -396,6 +399,10 @@ fun SettingsScreen(
         if (openEpgAdd) { consumeEpgAdd = true; open(SettingsTab.EPG); onEpgAddConsumed() }
     }
 
+    LaunchedEffect(openAddons) {
+        if (openAddons) { open(SettingsTab.ADDONS); onAddonsConsumed() }
+    }
+
     // Sub-screens sit below the status cluster (StageContentTop), 6 dp in from the edges.
     val sub = modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp, top = StageContentTop)
     // A full page's search hands over to Settings search, keyboard up.
@@ -404,8 +411,27 @@ fun SettingsScreen(
     CompositionLocalProvider(tv.own.owntv.features.settings.LocalSettingsSearch provides openSearch) {
     when (tab) {
         SettingsTab.LANGUAGE -> { LanguageSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
-        SettingsTab.SOURCES -> { ManageSourcesScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
+        SettingsTab.SOURCES -> {
+            ManageSourcesScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, onOpenLiveTv = onOpenLiveTv)
+        }
         SettingsTab.PROVIDER_TRANSFER -> { tv.own.owntv.features.providers.ProviderTransferScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }
+        SettingsTab.ADDONS -> {
+            if (tv.own.owntv.features.addons.addonAdultProfileId() != null) {
+                tv.own.owntv.features.addons.AddonsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier)
+            } else {
+                tv.own.owntv.features.settings.StageFullPage(
+                    parents = listOf(stringResource(R.string.settings_group_content_metadata)),
+                    title = stringResource(R.string.ost_addons_title),
+                    count = "",
+                    onBack = { tab = SettingsTab.ROOT },
+                    modifier = modifier,
+                ) {
+                    tv.own.owntv.features.settings.StageSettingsNote(
+                        stringResource(R.string.ost_addons_adult_only), null,
+                    )
+                }
+            }
+        }
         SettingsTab.EPG -> { tv.own.owntv.features.settings.EpgSourcesScreen(onBack = { tab = SettingsTab.ROOT; consumeEpgAdd = false }, modifier = modifier, startOnAdd = consumeEpgAdd) }
         SettingsTab.BACKUP -> { BackupScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }
         SettingsTab.LOCAL_SYNC -> { LocalSyncScreen(onBack = { tab = SettingsTab.ROOT }, modifier = sub) }
@@ -718,6 +744,12 @@ fun SettingsScreen(
             onClick = { open(SettingsTab.METADATA) },
         ),
         RootRow(
+            tabRowKey(SettingsTab.ADDONS), TileTone.SECONDARY, OwnTVIcon.PLAYLIST,
+            title = stringResource(R.string.ost_addons_title), desc = stringResource(R.string.ost_addons_summary),
+            focus = rowFocus.getValue(SettingsTab.ADDONS),
+            onClick = { open(SettingsTab.ADDONS) },
+        ),
+        RootRow(
             tabRowKey(SettingsTab.OPEN_SUBTITLES), TileTone.PRIMARY, OwnTVIcon.SUBTITLE,
             title = stringResource(R.string.settings_open_subtitles), desc = stringResource(R.string.settings_open_subtitles_description),
             focus = rowFocus.getValue(SettingsTab.OPEN_SUBTITLES),
@@ -979,6 +1011,7 @@ fun SettingsScreen(
         SettingsSearchEntry(stringResource(R.string.settings_group_layout), stringResource(R.string.settings_browsing_lists), stringResource(R.string.settings_search_keywords_browsing), OwnTVIcon.LIST_GRID, TileTone.PRIMARY) { open(SettingsTab.BROWSING) },
             SettingsSearchEntry(stringResource(R.string.settings_group_layout), stringResource(R.string.settings_home_root), stringResource(R.string.settings_search_keywords_home), OwnTVIcon.HOME, TileTone.SECONDARY) { open(SettingsTab.HOME) },
             SettingsSearchEntry(stringResource(R.string.settings_group_content_metadata), stringResource(R.string.settings_metadata), stringResource(R.string.settings_search_keywords_metadata), OwnTVIcon.IMAGE, TileTone.PRIMARY) { open(SettingsTab.METADATA) },
+            SettingsSearchEntry(stringResource(R.string.settings_group_content_metadata), stringResource(R.string.ost_addons_title), stringResource(R.string.ost_addons_summary), OwnTVIcon.PLAYLIST, TileTone.SECONDARY) { open(SettingsTab.ADDONS) },
             // No entries for the download folder, Backup, Local sync or Clear history. They
             // are not in Settings any more, and a result for something that is not here is a lie
             // about where it lives. The no-results state deliberately says nothing else either.

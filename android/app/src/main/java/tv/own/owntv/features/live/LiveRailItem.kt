@@ -17,3 +17,17 @@ data class LiveRailItem(
     val locked: Boolean = false,
     val sealed: Boolean = false,
 )
+
+/**
+ * Favorites / Recently watched / Catch-up / All are renderable browse scopes; a provider folder or
+ * a user category is a channel set instead. Used by the filter strip so its scope shortcuts match
+ * the rail the user actually sees (Settings → Browsing can hide All and Catch-up).
+ */
+internal val LiveRailItem.isBuiltInScope: Boolean
+    get() = when (key) {
+        LiveKey.Favorites, LiveKey.History, LiveKey.Catchup, LiveKey.All -> true
+        is LiveKey.Folder, is LiveKey.Custom -> false
+    }
+
+/** The scope shortcuts the Live filter strip offers: exactly the built-ins the rendered rail shows. */
+internal fun liveScopeShortcuts(rail: List<LiveRailItem>): List<LiveRailItem> = rail.filter { it.isBuiltInScope }

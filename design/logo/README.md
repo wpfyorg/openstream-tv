@@ -95,9 +95,11 @@ routes:
 | `drawable-nodpi/openstream_lockup_ink.png`, `openstream_lockup_inverse.png` | `exports/openstream-lockup-1020.png` and `exports/openstream-lockup-inverse-1020.png` |
 | `drawable/owntv_splash_static_<colour>.xml`, `drawable/owntv_splash_<colour>.xml` | `openstream-mark-inverse.svg`, as outlined Android vectors |
 | `drawable-<density>-v4/owntv_splash_name_<colour>.png` | inverse lockup |
-| `drawable-xhdpi-v4/owntv_banner_<colour>.png` | inverse lockup on the existing TV-banner ground |
+| `drawable-xhdpi-v4/owntv_banner_<colour>.png` | inverse lockup on the variant’s TV-banner ground; the default `eggshell` TV banner uses Ink `#0B0F1A` |
 | `mipmap-<density>-v4/owntv_icon_<colour>[_foreground].png`, `mipmap-anydpi-v26/owntv_icon_<colour>.xml` | ink or inverse mark on the existing colour-variant ground |
 | `drawable/owntv_icon_monochrome.xml`, `drawable/owntv_notification.xml` | ring silhouette from `openstream-mark.svg` |
+
+The default TV banner is a 320 × 180 opaque PNG. Centre the existing inverse lockup at 268 px wide, preserving its aspect ratio. This banner ground is separate from the default app icon and splash colours.
 
 The ring is the `o` of the wordmark, so the app never draws the mark beside a separate
 `openstream` wordmark; it uses the whole lockup. `BrandMark` is the ring alone. The Tomato

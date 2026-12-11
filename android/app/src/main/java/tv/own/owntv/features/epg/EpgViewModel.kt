@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -86,6 +87,14 @@ data class EpgUiState(
     val message: EpgMessage? = null,
     /** False when the user hasn't added any EPG source yet → the screen shows an "Add EPG" prompt. */
     val hasEpgSources: Boolean = true,
+    /**
+     * The cached add-on channels are the selected source. They never have a provider/playlist
+     * guide, so the guide projects their own ephemeral rows and only the opted-in preset schedules
+     * that carry an exact channel binding.
+     */
+    val addonScope: Boolean = false,
+    /** The add-on selection is active, but its cached channel list is no longer usable. */
+    val addonUnavailable: Boolean = false,
 )
 
 /**
@@ -122,6 +131,10 @@ class EpgViewModel internal constructor(
     private val archiveGuide: tv.own.owntv.core.epg.ArchiveGuideFiller,
     private val providerSessions: tv.own.owntv.providers.ProviderSessionManager,
     private val providerRoomSync: tv.own.owntv.providers.sync.ProviderRoomSync,
+    private val sourceSelection: tv.own.owntv.features.sources.SourceSelectionStore,
+    /** The cached add-on projection and the opted-in preset schedules the Guide may show. */
+    private val addonPlaylists: tv.own.owntv.features.addons.AddonPlaylistRepository,
+    private val jioPlans: tv.own.owntv.providers.jiotv.JioTvPlanReader,
 ) : ViewModel() {
 
     /** The categories' search text, held here so it survives the player (see LiveViewModel). */
@@ -165,6 +178,8 @@ class EpgViewModel internal constructor(
      * all; [canRecord] is what stops the button being offered for it.
      */
     fun record(channel: ChannelEntity, programme: EpgProgrammeEntity) {
+        // Add-on rows are ephemeral and have no recorder, source or Room identity.
+        if (channel.isAddonGuideRow()) return
         // Provider rows carry a provider:// placeholder that only the native tune path can resolve.
         if (tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) != null) return
         viewModelScope.launch {
@@ -209,7 +224,8 @@ class EpgViewModel internal constructor(
      * within a catch-up channel's archive.
      */
     fun canRecord(channel: ChannelEntity, programme: EpgProgrammeEntity, now: Long): Boolean =
-        tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) == null &&
+        !channel.isAddonGuideRow() &&
+            tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) == null &&
             (programme.stopMs > now || canCatchup(channel, programme, now))
 
     fun stopRecording(recording: tv.own.owntv.core.database.entity.RecordingEntity) =
@@ -229,6 +245,7 @@ class EpgViewModel internal constructor(
 
     /** Record every future showing of this title on this channel. */
     fun recordSeries(channel: ChannelEntity, programme: EpgProgrammeEntity) {
+        if (channel.isAddonGuideRow()) return
         if (tv.own.owntv.providers.sync.providerOfChannelStream(channel.streamUrl) != null) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
@@ -370,13 +387,19 @@ class EpgViewModel internal constructor(
 
     private fun cachedRowCount(): Int = synchronized(rowCache) { rowCache.size }
 
+    /** The add-on projection currently on screen; replaced or cleared when the source changes. */
+    private val addonGuide = AddonGuideCache()
+
     /**
      * Ask for the past days a catch-up [channel]'s guide feed lacks, from its provider's archive. Called
      * for a row that stays on screen, so the past is there by the time the user scrolls back to it; the
      * queue, its pacing and the "once every few hours per channel" rule are core's
      * ([tv.own.owntv.core.epg.ArchiveGuideFiller]).
      */
-    fun requestArchiveGuide(channel: ChannelEntity) = archiveGuide.request(channel, custom.value)
+    fun requestArchiveGuide(channel: ChannelEntity) {
+        if (channel.isAddonGuideRow()) return
+        archiveGuide.request(channel, custom.value)
+    }
 
     /** The id of a channel whose past days just arrived from its provider's archive. */
     val archiveGuideAdded: kotlinx.coroutines.flow.SharedFlow<Long> get() = archiveGuide.added
@@ -397,6 +420,7 @@ class EpgViewModel internal constructor(
 
     /** The load in flight, so the next one can cancel it instead of racing it. */
     private var loadJob: kotlinx.coroutines.Job? = null
+    private var jioPlanRefresh: kotlinx.coroutines.Job? = null
     private val loadMutex = kotlinx.coroutines.sync.Mutex()
 
     @Volatile private var loadedSourceIds: List<Long> = emptyList()
@@ -408,13 +432,98 @@ class EpgViewModel internal constructor(
     private val _cacheRevision = MutableStateFlow(0)
     val cacheRevision: StateFlow<Int> = _cacheRevision.asStateFlow()
 
+    /**
+     * Guide rows allowed to answer while one source is selected. Null means "All playlists" (or a
+     * stale selection), where the merged read is correct. [scopeKnown] distinguishes "not read yet"
+     * from a cached null, so a row drawn before the first load can resolve it on demand.
+     */
+    @Volatile private var scopedGuideSources: Set<Long>? = null
+    @Volatile private var scopeKnown = false
+    @Volatile private var guideScopeRevision = 0L
+
+    private fun invalidateGuidePrefetch() {
+        guideScopeRevision++
+        prefetchJob?.cancel()
+    }
+
     /** Minutes this channel's guide is shifted by (per-channel override, else the global offset). */
     private fun shiftFor(channel: ChannelEntity): Int =
         tv.own.owntv.core.epg.EpgShift.minutesFor(custom.value, channel, epgOffset.value)
 
+    /** Recompute which stored guide rows may answer for the selected source. */
+    private suspend fun refreshGuideScope() {
+        val selectedId = settings.defaultSourceId.first()
+        val sourceIds = sourceDao.getAllOnce().map { it.id }
+        val epgIds = epgSourceStore.getAll().map { it.id }
+        val scope = scopedGuideSourceIds(selectedId, sourceIds, epgIds)
+        if (scopeKnown && scope != scopedGuideSources) {
+            invalidateGuidePrefetch()
+            clearRows()
+            _cacheRevision.value++
+        }
+        scopedGuideSources = scope
+        scopeKnown = true
+    }
+
+    private suspend fun currentGuideScope(): Set<Long>? {
+        if (!scopeKnown) refreshGuideScope()
+        return scopedGuideSources
+    }
+
+    /**
+     * One row's stored guide, narrowed to the selected source (and the explicitly added standalone
+     * XMLTV feeds). Reads the same index as core's [GuideReader] but filters by `sourceId` before
+     * priority/dedupe, so another playlist with the same XMLTV id cannot win a row and then be
+     * filtered out to leave a hole. The provider short-EPG fallback is kept exactly as core's.
+     */
+    private suspend fun scopedGuideRow(
+        channel: ChannelEntity,
+        from: Long,
+        to: Long,
+        withText: Boolean,
+    ): List<EpgProgrammeEntity> {
+        val selectedScope = currentGuideScope()
+        // The pending sentinel must suppress even custom matches and provider fallback: neither
+        // stale Room rows nor the previous provider's preview is valid before the new projection.
+        if (selectedScope?.isEmpty() == true) return emptyList()
+        val allowed = if (custom.value.epgMatchResolver.epgIdFor(channel) != null) null else selectedScope
+        if (allowed == null) {
+            return guideReader.row(channel, custom.value, epgOffset.value, from, to, withText)
+        }
+        val key = channel.epgChannelId
+            ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            ?: return guideReader.row(channel, custom.value, epgOffset.value, from, to, withText)
+        val shift = shiftFor(channel)
+        val read: suspend (String, Long, Long) -> List<EpgProgrammeEntity> =
+            if (withText) epgDao::programmesForChannel else epgDao::programmeSummariesForChannel
+        val stored = read(
+            key,
+            tv.own.owntv.core.epg.EpgShift.toStored(from, shift),
+            tv.own.owntv.core.epg.EpgShift.toStored(to, shift),
+        )
+            .filter { sourceAllowedInGuide(allowed, it.sourceId) }
+            .let { tv.own.owntv.core.epg.EpgShift.apply(it, shift) }
+        if (stored.isNotEmpty()) {
+            val collapsed = epgSourceStore.priority().resolve(stored)
+            val storedEnd = collapsed.maxOf { it.stopMs }
+            val tail = if (storedEnd < System.currentTimeMillis() && storedEnd < to) {
+                liveEpgReader.providerProgrammes(channel, custom.value, epgOffset.value)
+                    .filter { it.startMs >= storedEnd && it.stopMs > from && it.startMs < to }
+            } else {
+                emptyList()
+            }
+            return if (tail.isEmpty()) collapsed else collapsed + tail
+        }
+        return liveEpgReader.providerProgrammes(channel, custom.value, epgOffset.value)
+            .filter { it.stopMs > from && it.startMs < to }
+    }
+
     /** Synchronous cache peek — lets a re-composed row render instantly without a loading flash. */
-    fun cachedProgrammes(channel: ChannelEntity): List<EpgProgrammeEntity>? =
-        cachedRow(cacheKey(channel, shiftFor(channel)))
+    fun cachedProgrammes(channel: ChannelEntity): List<EpgProgrammeEntity>? = when {
+        scopeKnown && scopedGuideSources?.isEmpty() == true -> emptyList()
+        channel.isAddonGuideRow() -> addonGuide.programmes(channel)
+        else -> cachedRow(cacheKey(channel, shiftFor(channel)))
+    }
 
     /**
      * One row's programmes, read as the row scrolls into view.
@@ -422,19 +531,43 @@ class EpgViewModel internal constructor(
      * This is now the **only** way the grid gets programmes. It is one indexed query per channel, so
      * eight visible rows cost eight small reads instead of one read of the whole database — which is
      * what the deleted batch did, and what ran the television out of memory.
+     *
+     * Add-on rows are never read here: their schedules came from the opted-in preset snapshots in
+     * one batch during [runAddonLoad], and no provider or Room guide is consulted for them.
      */
     suspend fun programmesFor(channel: ChannelEntity): List<EpgProgrammeEntity> {
-        val s = _state.value
-        val shift = shiftFor(channel)
-        val key = cacheKey(channel, shift)
-        cachedRow(key)?.let { return it }
-        // The read itself — window, shift and all — is core's; only what to keep is this screen's.
-        val list = guideReader.row(channel, custom.value, epgOffset.value, s.windowStart, s.windowEnd)
-        // An empty answer is not kept: while many rows load at once the provider fallback can still be
-        // on its way, and a cached empty row stayed blank until something else re-read it.
-        if (list.isNotEmpty()) putRow(key, list)
-        prefetchAfter(channel)
-        return list
+        if (channel.isAddonGuideRow()) return addonGuide.programmes(channel)
+        var row = channel
+        repeat(2) { attempt ->
+            if (sourceSelection.addonProfileId.value != null) return emptyList()
+            val s = _state.value
+            val revision = guideScopeRevision
+            val key = cacheKey(row, shiftFor(row))
+            cachedRow(key)?.let { return it }
+            val list = scopedGuideRow(row, s.windowStart, s.windowEnd, withText = false)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (revision == guideScopeRevision && sourceSelection.addonProfileId.value == null) {
+                // Do not cache empty answers: provider fallback can still be on its way.
+                if (list.isNotEmpty()) putRow(key, list)
+                prefetchAfter(row)
+                return list
+            }
+            if (attempt != 0) return emptyList()
+            // A reload won the race. Give its scope/window a bounded chance to settle, then retry
+            // the current row once instead of briefly reporting an empty guide for a stale result.
+            val reload = loadJob
+            if (reload != null) {
+                val completed = withTimeoutOrNull(ROW_RELOAD_WAIT_MS) {
+                    reload.join()
+                    !reload.isCancelled
+                }
+                if (completed != true) return emptyList()
+            }
+            if (reload !== loadJob || sourceSelection.addonProfileId.value != null) return emptyList()
+            row = _state.value.channels.firstOrNull { it.id == channel.id && it.sourceId == channel.sourceId }
+                ?: return emptyList()
+        }
+        return emptyList()
     }
 
     /**
@@ -453,13 +586,16 @@ class EpgViewModel internal constructor(
         val next = channels.subList((from + 1).coerceAtMost(channels.size), (from + 1 + PREFETCH_AHEAD).coerceAtMost(channels.size))
         if (next.isEmpty()) return
         prefetchJob?.cancel()
+        val revision = guideScopeRevision
         prefetchJob = viewModelScope.launch {
             val s = _state.value
             for (ahead in next) {
                 val key = cacheKey(ahead, shiftFor(ahead))
                 if (cachedRow(key) != null) continue
-                guideReader.row(ahead, custom.value, epgOffset.value, s.windowStart, s.windowEnd)
-                    .takeIf { it.isNotEmpty() }?.let { putRow(key, it) }
+                val rows = scopedGuideRow(ahead, s.windowStart, s.windowEnd, withText = false)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (revision != guideScopeRevision) return@launch
+                if (rows.isNotEmpty()) putRow(key, rows)
             }
         }
     }
@@ -467,15 +603,39 @@ class EpgViewModel internal constructor(
     /** One channel's programmes from [dayStart] for a day, whole — synopsis and details — for the
      *  Program details page. Not cached: the page reads one day at a time, on demand. */
     suspend fun dayProgrammes(channel: ChannelEntity, dayStart: Long, dayEnd: Long = dayStart + DAY_MS): List<EpgProgrammeEntity> =
-        guideReader.row(channel, custom.value, epgOffset.value, dayStart, dayEnd, withText = true)
+        if (channel.isAddonGuideRow()) {
+            addonGuide.programmes(channel).filter { it.stopMs > dayStart && it.startMs < dayEnd }
+        } else {
+            scopedGuideRow(channel, dayStart, dayEnd, withText = true)
+        }
 
     /** The whole programme — synopsis and details — for the programme block (the grid load drops both). */
     suspend fun programmeFull(programmeId: Long): EpgProgrammeEntity? =
-        runCatching { epgDao.programmeById(programmeId) }.getOrNull()
+        if (programmeId < 0L) null else runCatching { epgDao.programmeById(programmeId) }.getOrNull()
 
     init {
+        jioPlans.store.revision.drop(1).onEach { load() }.launchIn(viewModelScope)
+        // A profile switch invalidates add-on rows immediately; don't leave one profile's guide
+        // visible while the replacement projection/schedules are being read.
+        settings.activeProfileId
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach {
+                val addonSelected = sourceSelection.addonProfileId.value != null
+                if (_state.value.addonScope || addonSelected) {
+                    addonGuide.replace(null)
+                    clearRows()
+                    _cacheRevision.value++
+                    loadedSourceIds = emptyList()
+                    lastStored = -1
+                    cachedWindow = null
+                    _state.value = EpgUiState(loading = true, addonScope = addonSelected)
+                }
+                load()
+            }
+            .launchIn(viewModelScope)
         providerSessions.state
-            .map { it.activeProvider }
+            .map { it.activeProvider to it.revision }
             .drop(1)
             .distinctUntilChanged()
             .onEach { load() }
@@ -518,6 +678,27 @@ class EpgViewModel internal constructor(
             .drop(1)
             .distinctUntilChanged()
             .onEach { load() }
+            .launchIn(viewModelScope)
+        // The selected source can be the cached add-on list, which has its own projected rows and
+        // opted-in preset schedules and must never leave the previous provider's guide on screen.
+        sourceSelection.addonSelected
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach { load() }
+            .launchIn(viewModelScope)
+        // A fresh processed add-on snapshot, a metadata release or an imported preset guide changes
+        // what the add-on rows show while the guide is open. These are local cache signals only.
+        addonPlaylists.published
+            .drop(1)
+            .onEach { if (sourceSelection.addonSelected.value) load() }
+            .launchIn(viewModelScope)
+        addonPlaylists.guides.changes
+            .drop(1)
+            .onEach { if (sourceSelection.addonSelected.value) load() }
+            .launchIn(viewModelScope)
+        addonPlaylists.channelData.data
+            .drop(1)
+            .onEach { if (sourceSelection.addonSelected.value) load() }
             .launchIn(viewModelScope)
         // Reload when the guide's own data changes underneath an open screen — a feed added,
         // re-synced or deleted. Leaving the Guide and coming back already picks it up (`load()` runs
@@ -674,7 +855,7 @@ class EpgViewModel internal constructor(
     /** True when a programme can be played from the archive: a catch-up channel, already started, and
      *  still inside the channel's archive window. The Guide gates its "Watch from start" button on this. */
     fun canCatchup(channel: ChannelEntity, programme: EpgProgrammeEntity, now: Long): Boolean {
-        if (!channel.catchup || programme.startMs > now) return false
+        if (channel.isAddonGuideRow() || !channel.catchup || programme.startMs > now) return false
         val windowMs = channel.catchupDays.coerceAtLeast(1) * 24L * 60 * 60 * 1000
         return now - programme.startMs <= windowMs
     }
@@ -687,6 +868,7 @@ class EpgViewModel internal constructor(
 
     /** Add/remove a channel from Favourites directly from the Guide (channel long-press / detail). */
     fun toggleFavoriteChannel(channel: ChannelEntity) {
+        if (channel.isAddonGuideRow()) return
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
             if (favoriteChannelIds.value.contains(channel.id)) {
@@ -716,6 +898,7 @@ class EpgViewModel internal constructor(
 
     /** Remind me — or, when this programme already has a reminder, take it away again. */
     fun toggleReminder(channel: ChannelEntity, programme: EpgProgrammeEntity) {
+        if (channel.isAddonGuideRow()) return
         viewModelScope.launch {
             reminderFor(channel, programme)?.let { reminderManager.dismiss(it.id); return@launch }
             val pid = currentProfileId() ?: return@launch
@@ -859,7 +1042,7 @@ class EpgViewModel internal constructor(
      * feed), match it by name, auto-apply high-confidence hits and queue the rest for review.
      */
     fun autoMatchEpg() {
-        if (_matching.value) return
+        if (_matching.value || sourceSelection.addonSelected.value) return
         viewModelScope.launch {
             _matching.value = true
             try {
@@ -900,7 +1083,7 @@ class EpgViewModel internal constructor(
      * than applying silently — or reports none found.
      */
     fun autoMatchOne(channel: ChannelEntity) {
-        if (_matching.value) return
+        if (_matching.value || channel.isAddonGuideRow()) return
         viewModelScope.launch {
             _matching.value = true
             try {
@@ -978,6 +1161,8 @@ class EpgViewModel internal constructor(
      * a race between six stale ones, and the mutex closes the gap while a cancelled load unwinds.
      */
     fun load() {
+        // Invalidate speculative rows immediately, before the serialized reload waits for an older load.
+        invalidateGuidePrefetch()
         val previous = loadJob
         loadJob = viewModelScope.launch {
             previous?.cancelAndJoin()
@@ -1012,7 +1197,16 @@ class EpgViewModel internal constructor(
             )
             return
         }
+        // The cached add-on list is a different source, not a playlist: it must not read provider
+        // source ids or the previous provider's guide while it is selected.
+        if (sourceSelection.addonSelected.value) {
+            runAddonLoad(pid)
+            return
+        }
+        // Leaving the add-ons drops their projection; nothing from it may answer a later provider row.
+        addonGuide.replace(null)
         val playlistIds = visibleLiveSourceIds(pid)
+        refreshGuideScope()
         val epgIds = epgSourceStore.getAll().map { it.id }
         // Channels come from the playlists; guide data is matched from BOTH the playlists' own EPG
         // (kept for compatibility) and the standalone EPG sources — by epgChannelId across all ids.
@@ -1042,6 +1236,16 @@ class EpgViewModel internal constructor(
         val q = _query.value.trim()
         val rawChannels = if (settings.guideShowEmpty.first()) channelDao.channelsForGuide(playlistIds, nameKeyOf(q), MAX_CHANNELS)
             else channelDao.channelsWithGuide(ids, nameKeyOf(q), MAX_CHANNELS)
+        val jioSource = sourceDao.getAllOnce().firstOrNull { it.id in playlistIds && tv.own.owntv.providers.sync.providerOfSourceUrl(it.url) == tv.own.owntv.providers.ProviderId.JIOTV }
+        val accountView = jioSource?.let { source -> providerSessions.activeProviderSession()?.takeIf { it.provider == tv.own.owntv.providers.ProviderId.JIOTV }?.let { active ->
+            val account = jioPlans.store.accountKey(active.session)
+            val nowMs = System.currentTimeMillis()
+            if (account.isNotBlank() && jioPlans.store.evidence(account, nowMs) == null && jioPlanRefresh?.isActive != true) {
+                // Plan evidence is optional; the store revision observer reloads after a save.
+                jioPlanRefresh = viewModelScope.launch { jioPlans.refresh(active.session) }
+            }
+            jioPlans.store.snapshot(account, pid, source.id, nowMs)
+        } }
         val favoriteIds = favoriteDao.observeFavoriteIds(pid, MediaType.LIVE).first().toSet()
         val sortGuideMode = settings.sortGuide.first()
         // Hidden categories keep their channels out of the guide too (parity with Live TV), and a
@@ -1088,7 +1292,7 @@ class EpgViewModel internal constructor(
                     memberIds != null || it.categoryId == null || it.categoryId !in hiddenCatIds
                 }
                 .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
-            val matched = applyEpgMatches(auto, cust, playlistIds, q)
+            val matched = applyEpgMatches(auto, cust, playlistIds, q).filter { accountView?.includes(it.sourceId, it.remoteId) != false }
             // The Order menu: Provider (also the old stored LIVE_TV value), A–Z,
             // Catch-up first, Favourites first. The last two only float those channels to the top.
             val byAlpha = compareBy<ChannelEntity> { it.name.lowercase() }
@@ -1156,6 +1360,9 @@ class EpgViewModel internal constructor(
             channels.isEmpty() -> EpgMessage.MismatchedIds
             else -> null
         }
+        // Loads are latest-scope-wins: a profile switch during Room/projection work must not
+        // publish rows for the profile that is no longer active.
+        if (currentProfileId() != pid || sourceSelection.addonSelected.value) return
         _state.value = EpgUiState(
             channels = channels, windowStart = windowStart, windowEnd = windowEnd, now = now,
             loading = false, message = message, hasEpgSources = hasEpg,
@@ -1172,6 +1379,77 @@ class EpgViewModel internal constructor(
         // A second background pass used to merge the older catch-up history in afterwards, because
         // the blocking pass could not afford the whole lookback. Both are gone: a row is read for
         // the full window in one query, so the history is simply there when the row is drawn.
+    }
+
+    /**
+     * The Guide with the cached add-on list selected.
+     *
+     * No provider, playlist, Room or live-EPG read happens here. The channels come from the
+     * encrypted add-on projection (negative ids, `sourceId = 0`), and programme rows come only from
+     * the opted-in preset snapshots whose exact channel bindings matched. A known row renders its
+     * schedule; an unknown row stays a row with no information instead of borrowing someone else's.
+     */
+    private suspend fun runAddonLoad(profileId: Long) {
+        clearRows()
+        loadedSourceIds = emptyList()
+        lastStored = -1
+        cachedWindow = null
+        scopedGuideSources = null
+        scopeKnown = true
+
+        val now = System.currentTimeMillis()
+        val nowAligned = now - (now % HALF_HOUR_MS)
+        val windowStart = nowAligned - ADDON_GUIDE_WINDOW_PAST_MS
+        val windowEnd = nowAligned + ADDON_GUIDE_FORWARD_MS
+        val query = _query.value
+        val timeline = withContext(Dispatchers.Default) {
+            try {
+                loadAddonGuideTimeline(
+                    profile = profileId,
+                    query = query,
+                    windowStart = windowStart,
+                    windowEnd = windowEnd,
+                    now = now,
+                    loadPlaylist = { profile ->
+                        addonPlaylists.load(profile)?.let { addonPlaylists.project(it) }
+                    },
+                    loadSchedules = { playlist, candidates, scheduleNow, nextWindowMs, scheduleWindowStart ->
+                        val data = addonPlaylists.channelData.load()
+                        // A metadata release and the projection must agree; a mismatched pair would
+                        // bind the wrong preset ids to rows.
+                        if (data.release != playlist.dataRelease) emptyMap()
+                        else addonPlaylists.guides.schedules(
+                            data, playlist.snapshot.profileId, candidates, scheduleNow, nextWindowMs, scheduleWindowStart,
+                        )
+                    },
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        // The selection or profile may have moved while the cache was read; that load owns the next state.
+        // activeAdultProfileId rechecks the kids gate and the current session, not merely the selection.
+        if (!sourceSelection.addonSelected.value || addonPlaylists.activeAdultProfileId() != profileId) return
+        addonGuide.replace(timeline)
+        // Visible rows re-read the projection: a late preset import or preset removal must not leave
+        // the previous cells on screen under the same channel ids.
+        _cacheRevision.value++
+        val channels = timeline?.channels.orEmpty()
+        val unavailable = timeline == null || (channels.isEmpty() && query.isBlank())
+        _state.value = EpgUiState(
+            channels = channels,
+            windowStart = windowStart,
+            windowEnd = windowEnd,
+            now = now,
+            loading = false,
+            message = if (channels.isEmpty() && query.isNotBlank()) EpgMessage.NoChannelsForQuery(query.trim()) else null,
+            // The add-on surface never consults the provider EPG store to decide what to render.
+            hasEpgSources = true,
+            addonScope = true,
+            addonUnavailable = unavailable,
+        )
     }
 
     /** Apply per-channel manual EPG overrides to the auto-matched guide list. */
@@ -1245,6 +1523,7 @@ class EpgViewModel internal constructor(
         // back never re-reads, and small enough that the grid's memory does not grow with the
         // catalogue. ~100 programmes a row, so a few megabytes at the cap.
         private const val MAX_CACHED_ROWS = 240
+        private const val ROW_RELOAD_WAIT_MS = 1_000L
         // Rows read ahead of the one that came into view. Roughly a screen's worth on a television,
         // measure before making it two screens; do not raise it on a hunch.
         private const val PREFETCH_AHEAD = 10

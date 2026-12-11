@@ -25,9 +25,121 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import tv.own.owntv.R
 import tv.own.owntv.core.database.entity.SourceEntity
+import tv.own.owntv.features.addons.AddonLivePlaylistMenuItem
 import tv.own.owntv.features.providers.ProviderRow
+import tv.own.owntv.features.providers.providerName
+import tv.own.owntv.features.sources.SourceInventoryItem
+import tv.own.owntv.features.sources.SourceInventoryKind
+import tv.own.owntv.features.sources.SourceSelectionRef
 import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.ui.components.trapAllFocusExit
+
+/**
+ * The one source switcher. It replaces the old mutually exclusive provider-only and Room-only
+ * menus with the same inventory Settings › Playlists shows: signed-in native providers, the cached
+ * add-on channels, each ordinary playlist by its own id, and All playlists.
+ */
+@Composable
+fun StageSourceInventoryMenu(
+    items: List<SourceInventoryItem>,
+    pillLabel: String,
+    pillBounds: androidx.compose.ui.geometry.Rect?,
+    onSelect: (SourceSelectionRef) -> Unit,
+    onResync: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val channelDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.ChannelDao>()
+    val playlists = remember(items) { items.mapNotNull { it.source } }
+    val counts by androidx.compose.runtime.produceState(emptyMap<Long, Int>(), playlists) {
+        value = playlists.associate { it.id to runCatching { channelDao.countForSourceOnce(it.id) }.getOrDefault(0) }
+    }
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val numbers = remember(locale) { java.text.NumberFormat.getIntegerInstance(locale) }
+    val selectedFocus = remember { FocusRequester() }
+    val focusTarget = items.firstOrNull { it.active } ?: items.firstOrNull()
+    LaunchedEffect(Unit) { runCatching { selectedFocus.requestFocus() } }
+    BackHandler { onDismiss() }
+
+    Box(Modifier.fillMaxSize().background(StageColors.Scrim)) {
+        if (pillBounds != null) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            with(density) {
+                tv.own.owntv.ui.stage.StagePill(
+                    text = pillLabel,
+                    icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
+                    trailingIcon = tv.own.owntv.ui.components.OwnTVIcon.CHEVRON_DOWN,
+                    onClick = {},
+                    enabled = false,
+                    highlighted = true,
+                    modifier = Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(pillBounds.left.toInt(), pillBounds.top.toInt()) }
+                        .width(pillBounds.width.toDp()),
+                )
+            }
+        }
+        tv.own.owntv.ui.stage.StageMenu(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 104.mpx, end = 100.mpx, bottom = 24.mpx)
+                .width(520.mpx)
+                .trapAllFocusExit()
+                .focusGroup(),
+        ) {
+            tv.own.owntv.ui.stage.StageMenuHeader(
+                title = stringResource(R.string.ost_live_tv_sources_picker),
+                subtitle = stringResource(R.string.ost_provider_picker_subtitle),
+            )
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                items.forEach { item ->
+                    val focus = if (item === focusTarget) Modifier.focusRequester(selectedFocus) else Modifier
+                    when (item.kind) {
+                        SourceInventoryKind.ALL -> tv.own.owntv.ui.stage.StageMenuItem(
+                            text = stringResource(R.string.content_all_playlists),
+                            icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
+                            checked = item.active,
+                            onClick = { onSelect(item.ref); onDismiss() },
+                            modifier = focus,
+                        )
+                        SourceInventoryKind.PROVIDER -> tv.own.owntv.ui.stage.StageMenuItem(
+                            text = item.provider?.let { providerName(it) } ?: item.provider?.name.orEmpty(),
+                            checked = item.active,
+                            onClick = { onSelect(item.ref); onDismiss() },
+                            modifier = focus,
+                            leading = {
+                                item.provider?.let { tv.own.owntv.features.providers.ProviderLogo(it, 24.mpx) }
+                            },
+                        )
+                        SourceInventoryKind.ADDON -> tv.own.owntv.ui.stage.StageMenuItem(
+                            text = stringResource(R.string.ost_addons_tv_channels),
+                            icon = tv.own.owntv.ui.components.OwnTVIcon.PLAYLIST,
+                            checked = item.active,
+                            onClick = { onSelect(item.ref); onDismiss() },
+                            modifier = focus,
+                        )
+                        SourceInventoryKind.PLAYLIST -> {
+                            val index = playlists.indexOfFirst { it.id == item.sourceId }
+                            tv.own.owntv.ui.stage.StageMenuItem(
+                                text = item.name.orEmpty(),
+                                leading = { tv.own.owntv.ui.stage.StagePlaylistMark(tv.own.owntv.ui.stage.PlaylistMark.of(item.name.orEmpty(), index.coerceAtLeast(0))) },
+                                value = if (item.active) null else item.sourceId?.let { counts[it] }?.let(numbers::format),
+                                checked = item.active,
+                                onClick = { onSelect(item.ref); onDismiss() },
+                                modifier = focus,
+                            )
+                        }
+                    }
+                }
+            }
+            tv.own.owntv.ui.stage.StageMenuItem(
+                text = stringResource(R.string.settings_sources_resync_now_full),
+                icon = tv.own.owntv.ui.components.OwnTVIcon.REFRESH,
+                value = items.firstOrNull { it.active && it.kind == SourceInventoryKind.PLAYLIST }?.name
+                    ?: stringResource(R.string.content_all_playlists),
+                onClick = { onResync(); onDismiss() },
+            )
+        }
+    }
+}
 
 /**
  * The Stage playlist switcher: the options-menu style, 520 wide under the playlist pill, over
@@ -44,6 +156,8 @@ fun StagePlaylistMenu(
     onSelect: (ProviderId) -> Unit,
     /** Room playlists this build still owns; shown when the profile also has ordinary playlists. */
     onOpenRoomPlaylists: (() -> Unit)? = null,
+    onOpenAddonPlaylist: (() -> Unit)? = null,
+    addonPlaylistSelected: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val selectedFocus = remember { FocusRequester() }
@@ -86,7 +200,7 @@ fun StagePlaylistMenu(
             // at about 17 playlists, and the rest could not be reached (#6).
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 providers.forEach { row ->
-                    val current = row.provider == activeProvider
+                    val current = !addonPlaylistSelected && row.provider == activeProvider
                     tv.own.owntv.ui.stage.StageMenuItem(
                         text = tv.own.owntv.features.providers.providerName(row.provider),
                         checked = current,
@@ -96,6 +210,7 @@ fun StagePlaylistMenu(
                     )
                 }
             }
+            if (onOpenAddonPlaylist != null) AddonLivePlaylistMenuItem(addonPlaylistSelected, onOpenAddonPlaylist, onDismiss)
             if (onOpenRoomPlaylists != null) {
                 tv.own.owntv.ui.stage.StageMenuItem(
                     text = stringResource(R.string.content_playlist_picker_title),
@@ -120,6 +235,8 @@ fun StageRoomPlaylistMenu(
     pillBounds: androidx.compose.ui.geometry.Rect?,
     onSelect: (Long) -> Unit,
     onResync: () -> Unit,
+    onOpenAddonPlaylist: (() -> Unit)? = null,
+    addonPlaylistSelected: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val channelDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.ChannelDao>()
@@ -167,12 +284,12 @@ fun StageRoomPlaylistMenu(
                 tv.own.owntv.ui.stage.StageMenuItem(
                     text = stringResource(R.string.content_all_playlists),
                     icon = tv.own.owntv.ui.components.OwnTVIcon.LAYERS,
-                    checked = activeId <= 0,
+                    checked = !addonPlaylistSelected && activeId <= 0,
                     onClick = { onSelect(-1L); onDismiss() },
                     modifier = if (activeId <= 0) Modifier.focusRequester(selectedFocus) else Modifier,
                 )
                 playlists.forEachIndexed { index, source ->
-                    val current = source.id == activeId
+                    val current = !addonPlaylistSelected && source.id == activeId
                     tv.own.owntv.ui.stage.StageMenuItem(
                         text = source.name,
                         leading = { tv.own.owntv.ui.stage.StagePlaylistMark(tv.own.owntv.ui.stage.PlaylistMark.of(source.name, index)) },
@@ -183,6 +300,7 @@ fun StageRoomPlaylistMenu(
                     )
                 }
             }
+            if (onOpenAddonPlaylist != null) AddonLivePlaylistMenuItem(addonPlaylistSelected, onOpenAddonPlaylist, onDismiss)
             tv.own.owntv.ui.stage.StageMenuItem(
                 text = stringResource(R.string.settings_sources_resync_now_full),
                 icon = tv.own.owntv.ui.components.OwnTVIcon.REFRESH,

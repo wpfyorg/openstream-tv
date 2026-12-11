@@ -45,6 +45,7 @@ import tv.own.owntv.ui.theme.BlurredBackdrop
 import tv.own.owntv.ui.theme.LocalBackground
 import tv.own.owntv.ui.theme.LocalBlurredBackdrop
 import tv.own.owntv.ui.theme.LocalGlass
+import tv.own.owntv.ui.theme.LocalLowSpecDevice
 import tv.own.owntv.ui.theme.LocalUiFontScaleFactor
 import tv.own.owntv.ui.theme.OwnTVTheme
 import tv.own.owntv.core.theme.UiFontScale
@@ -402,6 +403,7 @@ open class MainActivity : ComponentActivity() {
                     ),
                     LocalUiFontScaleFactor provides UiFontScale.factor(fontCustomization.sizePercent),
                     LocalGlass provides glassConfig,
+                    LocalLowSpecDevice provides remember { tv.own.owntv.core.player.PlayerBudget.of(applicationContext).lowSpec },
                     LocalBlurredBackdrop provides blurred,
                     LocalBackground provides background,
                 ) {

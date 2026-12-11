@@ -161,18 +161,49 @@ class AirtelCatalogSourceTest {
         assertEquals(1_700_003_600_000L, programmes[1].startMillis)
         assertNull(programmes[1].description)
 
-        val request = provider.requests.single()
-        assertEquals("/app/v3/content/epg", request.url.encodedPath)
-        val zone = ZoneId.systemDefault()
+        val windows = airtelGuideWindows(day, ZoneId.systemDefault())
+        assertEquals(windows.size, provider.requests.size)
+        provider.requests.zip(windows).forEach { (request, window) ->
+            assertEquals("/app/v3/content/epg", request.url.encodedPath)
+            assertEquals(window.first.toString(), request.url.queryParameter("startTime"))
+            assertEquals(window.second.toString(), request.url.queryParameter("endTime"))
+            assertEquals("MOBILITY", request.url.queryParameter("appId"))
+        }
+    }
+
+    @Test
+    fun `device-local guide date spans every overlapping IST window`() {
+        val day = LocalDate.of(2026, 12, 4)
+        val zone = ZoneId.of("America/Los_Angeles")
+        val windows = airtelGuideWindows(day, zone)
+        assertEquals(2, windows.size)
+        val localStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val localEnd = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals(localStart, windows.first().first)
+        assertEquals(localEnd, windows.last().second)
+        assertEquals(airtelGuideDayStartMillis(day.plusDays(1)), windows.first().second)
+        assertEquals(airtelGuideDayStartMillis(day.plusDays(1)), windows.last().first)
+    }
+
+    @Test
+    fun `guide day boundaries are IST midnights independent of the device zone`() {
+        // Literal IST values, so the assertion cannot be satisfied by any device-zone midnight:
+        // 2026-12-04T00:00+05:30 == 2026-12-03T18:30Z, 2026-12-05T00:00+05:30 == 2026-12-04T18:30Z.
         assertEquals(
-            day.atStartOfDay(zone).toInstant().toEpochMilli().toString(),
-            request.url.queryParameter("startTime"),
+            1_796_322_600_000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 4)),
         )
         assertEquals(
-            day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().toString(),
-            request.url.queryParameter("endTime"),
+            1_796_409_000_000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 5)),
         )
-        assertEquals("MOBILITY", request.url.queryParameter("appId"))
+        // One IST day, no DST: the end of a day is exactly 24h after its start.
+        assertEquals(
+            24L * 60L * 60L * 1000L,
+            airtelGuideDayStartMillis(LocalDate.of(2026, 12, 5)) -
+                airtelGuideDayStartMillis(LocalDate.of(2026, 12, 4)),
+        )
+        assertEquals("+05:30", AIRTEL_GUIDE_ZONE.id)
     }
 
     @Test
