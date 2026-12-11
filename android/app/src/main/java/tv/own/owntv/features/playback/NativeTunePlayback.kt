@@ -27,7 +27,7 @@ import tv.own.owntv.providers.ProviderId
 import tv.own.owntv.providers.ProviderSessionManager
 import tv.own.owntv.providers.playback.NativePlaybackResolver
 
-/** One channel as a provider tune's list needs it: the provider channel id and the name to show. */
+/** The one selected provider channel and its chrome; the shell owns the surrounding zap list. */
 data class NativeTuneChannel(val id: String, val name: String, val logoUrl: String? = null)
 
 /**
@@ -77,14 +77,8 @@ class NativeLiveTuneHost internal constructor(
     private var lastVolume = 100
     private var lastAudibleVolume = 100
 
-    /** Opens [startChannelId] of [channels] on the native engine, replacing any open tune. */
-    fun open(
-        provider: ProviderId,
-        channels: List<NativeTuneChannel>,
-        startChannelId: String,
-        previewMuted: Boolean = true,
-    ) {
-        if (channels.isEmpty()) { stop(); return }
+    /** Opens the selected channel on the native engine, replacing any open tune. */
+    fun open(provider: ProviderId, channel: NativeTuneChannel, previewMuted: Boolean = true) {
         closeAddon()
         val previous = open
         open = null
@@ -104,12 +98,11 @@ class NativeLiveTuneHost internal constructor(
             silentPreview = silent,
         )
         val controller = NativeLivePlayerController(tunes, engine, scope)
-        val initial = channels.firstOrNull { it.id == startChannelId } ?: channels.first()
         val tuneScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         val adapter = NativePlaybackEngineAdapter(
-            context, engine, initial.name, tuneScope,
+            context, engine, channel.name, tuneScope,
             controller.state.map { it?.phase }, controller.state.map { it?.failure },
-            controller::togglePlayPause, controller::retry, channelLogoUrl = initial.logoUrl,
+            controller::togglePlayPause, controller::retry, channelLogoUrl = channel.logoUrl,
         )
         val holder = OpenTune(controller, engine, adapter, tuneScope)
         open = holder
@@ -134,8 +127,8 @@ class NativeLiveTuneHost internal constructor(
         }
         controller.open(
             provider = provider,
-            channels = channels.map { NativeLiveChannel(it.id, it.name) },
-            startChannelId = startChannelId,
+            channels = listOf(NativeLiveChannel(channel.id, channel.name)),
+            startChannelId = channel.id,
         )
     }
 

@@ -53,6 +53,26 @@ import tv.own.owntv.providers.playback.PlaybackProtocol
  */
 class NativePlaybackPlanTest {
 
+    @Test
+    fun `media clear guard calls ExoPlayer only when a source was assigned`() {
+        val guard = NativePlayerMediaClearGuard()
+        var clearCalls = 0
+
+        guard.clearIfNeeded { clearCalls++ }
+        assertEquals(0, clearCalls)
+
+        guard.mediaAssigned()
+        guard.clearIfNeeded { clearCalls++ }
+        assertEquals(1, clearCalls)
+
+        guard.clearIfNeeded { clearCalls++ }
+        assertEquals(1, clearCalls)
+
+        guard.mediaAssigned()
+        guard.clearIfNeeded { clearCalls++ }
+        assertEquals(2, clearCalls)
+    }
+
     private fun playback(
         protocol: PlaybackProtocol = PlaybackProtocol.HLS,
         key: PlaybackKeyRequest? = null,

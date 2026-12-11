@@ -98,6 +98,7 @@ import tv.own.owntv.core.live.LiveTimeshift
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.live.LiveBuiltIns
 import tv.own.owntv.core.live.liveLandingKey
+import tv.own.owntv.features.playback.NativeTuneChannel
 import tv.own.owntv.features.search.positionOf
 import tv.own.owntv.core.live.isChannelVisible
 import tv.own.owntv.core.live.liveCountFlow
@@ -124,6 +125,8 @@ import tv.own.owntv.features.sources.SourceSelectionStore
 /** Search actions bind to the exact current projected row, never an equal stale row/name/id. */
 internal fun isCurrentAddonSearchResult(rows: List<ChannelEntity>, channel: ChannelEntity): Boolean =
     rows.any { it === channel }
+
+internal fun ChannelEntity.nativeTuneChannel() = NativeTuneChannel(remoteId ?: id.toString(), name, displayLogoUrl)
 
 class LiveViewModel internal constructor(
     private val appContext: Context,
@@ -635,26 +638,14 @@ class LiveViewModel internal constructor(
     /** True for a provider projection row; false for an ordinary playlist/local channel. */
     fun isProviderChannel(channel: ChannelEntity): Boolean = isAddonRow(channel) || providerOf(channel) != null
 
-    /**
-     * Opens [channel] on the native engine. The zap list the channel came from becomes the tune's
-     * channel list, so the controller's own stepping stays in step with the Room browse lists.
-     */
+    /** Shell CH+/− and the channel overlay use LiveZapList. The decoder needs only the chosen row. */
     private fun playNative(channel: ChannelEntity, provider: tv.own.owntv.providers.ProviderId) {
         // Nothing on the playlist engines may keep a connection open against the provider session.
         live.cancelTune()
         live.releaseForArchive()
         runCatching { previewEngine.stop() }
         runCatching { player.stop() }
-        // A mixed All/Favorites rail can contain ordinary playlist rows for the same profile. Only
-        // rows that belong to this provider may enter the native tune list: an ordinary row's id
-        // must never be resolved against the provider, and native ids must stay provider-scoped.
-        val providerList = zapList.channels.value.filter { providerOf(it) == provider }
-        val list = providerList.takeIf { channels -> channels.any { it.id == channel.id } } ?: listOf(channel)
-        nativeHost.open(
-            provider = provider,
-            channels = list.map { tv.own.owntv.features.playback.NativeTuneChannel(it.remoteId ?: it.id.toString(), it.name, it.displayLogoUrl) },
-            startChannelId = channel.remoteId ?: channel.id.toString(),
-        )
+        nativeHost.open(provider, channel.nativeTuneChannel())
     }
 
     /** Stops the open provider tune and releases its player. Idempotent. */
@@ -1781,11 +1772,7 @@ class LiveViewModel internal constructor(
             !livePreviewEnabled.value || nativeTune.value != null || paneChannel.value?.id != channel.id ||
             (channel.categoryId != null && channel.categoryId in hiddenCategoryIds.value)
         ) return
-        val remoteId = channel.remoteId ?: channel.id.toString()
-        nativePreviewHost.open(
-            provider, listOf(tv.own.owntv.features.playback.NativeTuneChannel(remoteId, channel.name, channel.displayLogoUrl)),
-            remoteId, previewMuted = muted,
-        )
+        nativePreviewHost.open(provider, channel.nativeTuneChannel(), previewMuted = muted)
         collectOwnedPreview(onTune)
     }
 

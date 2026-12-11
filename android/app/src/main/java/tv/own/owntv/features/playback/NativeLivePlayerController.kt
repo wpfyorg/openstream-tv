@@ -165,7 +165,8 @@ internal class NativeLivePlayerController(
         this.provider = provider
         this.channels = channels.toList()
         this.index = this.channels.indexOfFirst { it.id == startChannelId }.takeIf { it >= 0 } ?: 0
-        engine.clear()
+        // startTune clears synchronously before launching its resolver coroutine, so clearing here
+        // would stop/forget the same player twice on every open.
         _closed.value = false
         observeSessions()
         startTune(index, recoverAuth = false, expectedRevision = null)

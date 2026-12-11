@@ -45,6 +45,21 @@ internal object NativeLiveBufferPolicy {
     const val START_BUFFER_MS = 250
 }
 
+/** Avoid repeating ExoPlayer's synchronous stop/clear work when a tune is already media-empty. */
+internal class NativePlayerMediaClearGuard {
+    private var hasMedia = false
+
+    fun mediaAssigned() {
+        hasMedia = true
+    }
+
+    fun clearIfNeeded(clear: () -> Unit) {
+        if (!hasMedia) return
+        hasMedia = false
+        clear()
+    }
+}
+
 /**
  * The Media3/ExoPlayer engine of the native live player.
  *
@@ -126,6 +141,7 @@ internal class Media3NativePlayerEngine(
     }
 
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
+    private val mediaClearGuard = NativePlayerMediaClearGuard()
     private var firstFrameStartedAtMs: Long? = null
     private var activeHlsKeyUriAuthorization: HlsKeyUriAuthorization? = null
     private var activeHlsLoadErrorPolicy: JioTvPlusHlsLoadErrorPolicy? = null
@@ -410,6 +426,7 @@ internal class Media3NativePlayerEngine(
                 .createMediaSource(mediaItem)
         }
 
+        mediaClearGuard.mediaAssigned()
         player.setMediaSource(mediaSource)
         player.playWhenReady = true
         player.prepare()
@@ -443,6 +460,7 @@ internal class Media3NativePlayerEngine(
             .setDataSourceFactory(OkHttpDataSource.Factory(mediaClient))
             .setDrmSessionManagerProvider(drm)
             .createMediaSource(item)
+        mediaClearGuard.mediaAssigned()
         player.setMediaSource(source)
         player.playWhenReady = true
         player.prepare()
@@ -460,8 +478,10 @@ internal class Media3NativePlayerEngine(
         eventSink = null
         aspectRatio.clear()
         if (released) return
-        player.stop()
-        player.clearMediaItems()
+        mediaClearGuard.clearIfNeeded {
+            player.stop()
+            player.clearMediaItems()
+        }
     }
 
     override fun play() {
@@ -485,8 +505,10 @@ internal class Media3NativePlayerEngine(
         diagnosticsJob = null
         eventSink = null
         aspectRatio.clear()
-        player.stop()
-        player.clearMediaItems()
+        mediaClearGuard.clearIfNeeded {
+            player.stop()
+            player.clearMediaItems()
+        }
         player.clearVideoSurface()
         player.release()
         markers.cancel()

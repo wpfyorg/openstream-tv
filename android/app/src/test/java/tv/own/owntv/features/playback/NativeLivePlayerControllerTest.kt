@@ -229,6 +229,7 @@ class NativeLivePlayerControllerTest {
 
         assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
         assertEquals("ch-1", controller.state.value?.channel?.id)
+        assertEquals("open clears once before resolving/preparing", 1, engine.events.count { it == "clear" })
         val firstPrepare = engine.events.indexOf("prepare:ch-1.m3u8")
         assertTrue(firstPrepare >= 0)
 
