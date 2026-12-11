@@ -2332,6 +2332,10 @@ class LiveViewModel internal constructor(
                 pendingZapTuneJob?.cancel()
                 pendingZapTuneJob = null
                 zapList.directTune(current.id, tuned) { live.launch { playChannel(it) }.join() }
+            } else {
+                // The dial is the viewer's latest pick. A pending Add-on frame gate must not
+                // open its earlier channel over this already-playing one.
+                clearPendingAddonPick()
             }
             return DirectTuneResult.Found(DirectTuneChannelInfo(tuned.number, tuned.name, tuned.logoUrl, restarted = restart))
         } catch (cancelled: CancellationException) {
@@ -2355,6 +2359,9 @@ class LiveViewModel internal constructor(
             val context = zapList.channels.value
             val lineup = if (context.any { it.id == target.id }) context else playlist.channels
             if (!watchFullscreen(target, lineup)) return DirectTuneResult.Cancelled
+        } else {
+            // Accepting the dial supersedes an Add-on pick still waiting for its frame gate.
+            clearPendingAddonPick()
         }
         return DirectTuneResult.Found(DirectTuneChannelInfo(target.number, target.name, target.logoUrl, restarted = restart))
     }

@@ -319,6 +319,13 @@ class ScaffoldContractTest {
         assertTrue(live.contains("if (!stillCurrent() || current.sourceId !in selection.sourceIds) return DirectTuneResult.Cancelled"))
         assertTrue(live.contains("providerSessions.state.value.revision == generation"))
         assertTrue(live.contains("isVisibleToActiveProfile(row)"))
+        // A dialled channel that is already playing supersedes a pending Add-on frame gate.
+        val providerNumberTune = live.substringAfter("suspend fun tuneByNumber(number: Int)")
+            .substringBefore("private suspend fun tuneAddonByNumber")
+        val addonNumberTune = live.substringAfter("private suspend fun tuneAddonByNumber(")
+            .substringBefore("    /** The bounded provider-order window")
+        assertTrue(providerNumberTune.contains("clearPendingAddonPick()"))
+        assertTrue(addonNumberTune.contains("clearPendingAddonPick()"))
         // A provider:// placeholder cannot be handed to the recorder.
         assertTrue(live.contains("if (isProviderChannel(channel)) return"))
         assertTrue(live.contains("if (isProviderChannel(channel)) return null"))
