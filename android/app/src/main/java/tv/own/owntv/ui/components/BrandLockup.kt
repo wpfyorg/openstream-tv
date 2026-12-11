@@ -31,7 +31,12 @@ import tv.own.owntv.ui.theme.LocalStagePalette
 @Composable
 fun rememberAppliedIcon(): AppIcon {
     val context = LocalContext.current
-    return remember(context) { AppIconSwitcher.applied(context) }
+    return remember(context) {
+        // The shipped default is Pixel. Installs whose alias is still the legacy Eggshell component
+        // draw the Pixel mark, so the app never shows the retired cream tile.
+        val applied = AppIconSwitcher.applied(context)
+        if (applied == AppIcon.EGGSHELL) AppIcon.PIXEL else applied
+    }
 }
 
 /**
