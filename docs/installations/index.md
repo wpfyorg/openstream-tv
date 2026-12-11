@@ -16,7 +16,7 @@ OpenStream TV runs as a server on a computer, a router or a container. Pick the 
 | **macOS** | [Install on macOS](../installations-macos/index.md) | Apple silicon and Intel |
 | **Windows** | [Install on Windows](../installations-windows/index.md) | x64, x86, ARM64 |
 | **OpenWrt** | [Install on OpenWrt](../installations-openwrt/index.md) | apk/opkg package with a procd service |
-| **Android TV / phone** | [Android app](../installations-android-app/index.md) | runs the full server on the device |
+| **Android TV / Fire TV / phone** | [Android app](../installations-android-app/index.md) | native player; no server or external IPTV app |
 | **Android with Termux** | [Install with Termux](../installations-termux/index.md) | terminal install on the phone |
 | **Docker** | [Install with Docker](../installations-docker/index.md) | published GHCR image |
 | **Docker Compose** | [Compose setup](../installations-docker-compose/index.md) | reusable compose.yaml |

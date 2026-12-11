@@ -1,4 +1,5 @@
 <script>
+  import AndroidApp from '../sections/AndroidApp.svelte'
   import Cta from '../sections/Cta.svelte'
   import Faq from '../sections/Faq.svelte'
   import Features from '../sections/Features.svelte'
@@ -18,6 +19,7 @@
   <Proof />
   <Features />
   <Steps />
+  <AndroidApp />
   <Providers />
   <Install />
   <Faq />

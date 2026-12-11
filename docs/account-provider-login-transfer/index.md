@@ -11,7 +11,7 @@ OpenStream TV can move a still-valid **JioTV** or **JioTV+** login from one of y
 
 Settings locations:
 
-- Android TV, Fire TV and phone: **Settings › Providers › Import/export provider logins**.
+- Android TV, Fire TV and phone: **Settings › Providers & guide › Import/export provider logins**.
 - Rust server web UI: **Settings › Move provider login**.
 - Rust server CLI: there is no command-line passphrase option. A passphrase in an argument would be visible to other processes and shell history.
 

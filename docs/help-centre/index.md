@@ -7,7 +7,7 @@ keywords: [JioTV, help, manual, installation, live TV]
 
 # 📺 OpenStream TV Help Centre
 
-OpenStream TV is one Rust binary that serves live TV, a seven-day guide and an IPTV playlist from your own machine, with a web player and settings panel included. Sign in to your provider once, then watch from a browser, a TV box or any IPTV app on your network.
+OpenStream TV is one Rust binary that serves live TV, a seven-day guide and an IPTV playlist from your own machine, with a web player and settings panel included. Sign in to your provider once, then watch from a browser, a TV box or any IPTV app on your network. The separate native **Android TV, Fire TV and phone app** plays channels without a server.
 
 **New here?** [Getting Started in 5 Minutes](../getting-started-in-5-minutes/index.md) sets the admin password, connects a provider and gets you to the channel list.
 
@@ -19,6 +19,7 @@ OpenStream TV is one Rust binary that serves live TV, a seven-day guide and an I
 | :--- | :--- |
 | Get it running today | [Getting Started](../getting-started/index.md) |
 | Install on Linux, macOS, Windows, OpenWrt, an SBC, Termux or Docker | [Installation](../installations/index.md) |
+| Install on Android TV, Fire TV or a phone | [Android TV and phone app](../installations-android-app/index.md) |
 | Try the beta providers | [Install a beta build](../installations-beta/index.md) |
 | Understand what a provider account is | [Accounts](../account/index.md) |
 | Sign in to JioTV+ | [JioTV+ account](../account-extras/index.md) |
@@ -40,6 +41,7 @@ OpenStream TV is one Rust binary that serves live TV, a seven-day guide and an I
 | **Playlist** | `playlist.m3u` for VLC, Kodi, TiviMate and OTT Navigator. |
 | **Web UI** | Live TV home, channel grid, programme guide, player and settings. |
 | **Providers** | JioTV, JioTV+, Fastway stable; Airtel Xstream, Tata Play, PlayboxTV, VZY beta, in prerelease builds only. |
+| **Native Android app** | Android TV, Fire TV, Google TV and phones; provider sign-in, Live, Guide, recordings and downloads with no local server. |
 | **Remote access** | Optional TLS or a Cloudflare tunnel. |
 
 ---

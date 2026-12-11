@@ -24,6 +24,10 @@ A **JioTV account** provides the normal JioTV channel source. **JioTV+** is the 
 
 You also create a separate **admin password** to protect the OpenStream TV web interface. This password is not your JioTV mobile-number login.
 
+## Native Android app
+
+The **Android TV, Fire TV and phone app** is a separate native player. It does not run this server: it signs in to a provider on the device, shows Live and the programme guide, and plays channels in the app. It also records live TV and downloads movies and series. See [Android TV and phone app](../installations-android-app/index.md).
+
 ## What OpenStream TV does not guarantee
 
 Not every channel is playable on every browser. Protected streams may require a working DRM/Widevine environment and a secure HTTPS browser origin. OpenStream TV cannot grant subscriptions or bypass regional, account, provider or licensing restrictions.

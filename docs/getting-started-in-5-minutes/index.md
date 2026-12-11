@@ -9,6 +9,9 @@ keywords: [quick start, first run, JioTV account, OTP, watch channel, setup link
 
 The shortest path from a fresh installation to watching live TV. You need the **full** build (the one with the browser interface — the slim build is for IPTV clients only), a provider account, and a machine that can run the server. Five minutes is the hands-on time; downloads and OTP delivery take as long as they take.
 
+> [!TIP]
+> Watching on Android TV, Fire TV or an Android phone? You do not need this server. Install the [native Android app](../installations-android-app/index.md) and sign in there.
+
 ---
 
 ## 🧰 Before You Start
