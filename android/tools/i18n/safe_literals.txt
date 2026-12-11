@@ -594,12 +594,16 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	alternate_path_authorized=${details.alternatePathAuthorized}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	auth
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	available_max=${available.firstOrNull() ?: 0} selected=${selectedHeight?.takeIf { it > 0 } ?: 0}
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	clock_sync_loaded
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	cookie_source=${details.cookieSource.label}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	drm
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	drm_session_acquired
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	error reason=${reason.label} status=${httpStatus ?: "none"}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	external_identity_present=${details.externalIdentityPresent}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	first frame
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	first_frame
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	first_manifest_loaded
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	first_media_loaded
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	hls stage=${stage.label} status=$httpStatus
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	http
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_headers_present=${details.keyHeadersPresent}
@@ -609,6 +613,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_profile=${details.headerProfile.label}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_scheme_match=${details.keySchemeMatches}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_target_matches=${details.keyTargetMatches}
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	keys_ready
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	network
 3	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	none
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	play intent wanted=$wanted reason=$reason
@@ -624,6 +629,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stream protocol=${protocol.name} drm=${drm?.name ?: "none"}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unknown
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unsupported
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	video_decoder_ready
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	video_size=${width.takeIf { it > 0 } ?: 0}x${height.takeIf { it > 0 } ?: 0}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	video_tracks=${available.joinToString(",").ifEmpty { "none" }}
 2	protocol	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackPlan.kt	Cookie

@@ -25,6 +25,12 @@ internal enum class NativePlaybackMarker(val label: String) {
 internal enum class NativePlaybackTiming(val label: String) {
     RESOLUTION("resolution"),
     PREPARE_SETUP("prepare_setup"),
+    FIRST_MANIFEST("first_manifest_loaded"),
+    CLOCK_SYNC("clock_sync_loaded"),
+    FIRST_MEDIA_LOAD("first_media_loaded"),
+    DRM_SESSION("drm_session_acquired"),
+    KEYS_READY("keys_ready"),
+    DECODER_READY("video_decoder_ready"),
     FIRST_FRAME("first_frame"),
 }
 

@@ -2,6 +2,7 @@ package tv.own.owntv.features.playback
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -13,7 +14,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource
@@ -142,7 +142,7 @@ internal class Media3NativePlayerEngine(
 
     private var eventSink: ((NativePlayerEvent) -> Unit)? = null
     private val mediaClearGuard = NativePlayerMediaClearGuard()
-    private var firstFrameStartedAtMs: Long? = null
+    private val startupAnalytics = if (BuildConfig.DEBUG) NativeStartupAnalytics() else null
     private var activeHlsKeyUriAuthorization: HlsKeyUriAuthorization? = null
     private var activeHlsLoadErrorPolicy: JioTvPlusHlsLoadErrorPolicy? = null
     private var activeHlsPlaylistCookies: HlsPlaylistCookies? = null
@@ -214,18 +214,6 @@ internal class Media3NativePlayerEngine(
                 eventSink?.invoke(NativePlayerEvent.PausedExternally)
             }
 
-            override fun onRenderedFirstFrame() {
-                if (eventSink == null) return
-                NativePlaybackLog.marker(NativePlaybackMarker.FIRST_FRAME)
-                firstFrameStartedAtMs?.let { startedAt ->
-                    NativePlaybackLog.duration(
-                        NativePlaybackTiming.FIRST_FRAME,
-                        System.nanoTime() / 1_000_000L - startedAt,
-                    )
-                    firstFrameStartedAtMs = null
-                }
-            }
-
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 aspectRatio.onVideoSize(videoSize)
                 NativePlaybackLog.videoSize(videoSize.width, videoSize.height)
@@ -253,12 +241,7 @@ internal class Media3NativePlayerEngine(
                 sink.invoke(NativePlayerEvent.Failed(reason, status))
             }
         })
-        player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onDrmKeysLoaded(eventTime: AnalyticsListener.EventTime) {
-                if (eventSink == null) return
-                NativePlaybackLog.marker(NativePlaybackMarker.DRM_KEYS)
-            }
-        })
+        startupAnalytics?.let(player::addAnalyticsListener)
     }
 
     private var rollingDash: RollingDashMedia? = null
@@ -273,8 +256,7 @@ internal class Media3NativePlayerEngine(
     private fun prepareNative(playback: NativePlayback, renew: (suspend () -> NativePlayback?)?, onEvent: (NativePlayerEvent) -> Unit) {
         if (released) return
         clear()
-        val setupStartedAt = System.nanoTime() / 1_000_000L
-        firstFrameStartedAtMs = setupStartedAt
+        val setupStartedAt = SystemClock.elapsedRealtime()
         eventSink = onEvent
 
         val request = nativeMediaRequest(playback)
@@ -324,7 +306,7 @@ internal class Media3NativePlayerEngine(
             )
         }
 
-        val mediaItem = mediaItemOf(request)
+        val mediaItem = mediaItemOf(request, setupStartedAt)
         val mediaSource = if (key != null && request.mimeType == MimeTypes.APPLICATION_M3U8) {
             // Media3 asks an HlsDataSourceFactory for a data source per data type. The media
             // factory is used for the manifest and the segments; a separate, from-scratch key
@@ -432,7 +414,7 @@ internal class Media3NativePlayerEngine(
         player.prepare()
         NativePlaybackLog.duration(
             NativePlaybackTiming.PREPARE_SETUP,
-            System.nanoTime() / 1_000_000L - setupStartedAt,
+            SystemClock.elapsedRealtime() - setupStartedAt,
         )
         observePosition(playback.renewMediaUrlOnDenial)
         samplePlaybackForQa()
@@ -448,8 +430,10 @@ internal class Media3NativePlayerEngine(
     ) {
         if (released) return
         clear()
+        val setupStartedAt = SystemClock.elapsedRealtime()
         eventSink = onEvent
         val item = MediaItem.Builder()
+            .setTag(startupAnalytics?.begin(setupStartedAt))
             .setUri(Uri.parse(url.toString()))
             .apply { if (mimeType != null) setMimeType(mimeType) }
             .build()
@@ -464,13 +448,13 @@ internal class Media3NativePlayerEngine(
         player.setMediaSource(source)
         player.playWhenReady = true
         player.prepare()
+        NativePlaybackLog.duration(NativePlaybackTiming.PREPARE_SETUP, SystemClock.elapsedRealtime() - setupStartedAt)
         samplePlaybackForQa()
     }
 
     /** Stops playback and forgets the media, keeping the player and surface for the next tune. */
     override fun clear() {
         invalidateTuneRequests()
-        firstFrameStartedAtMs = null
         positionJob?.cancel()
         positionJob = null
         diagnosticsJob?.cancel()
@@ -515,6 +499,7 @@ internal class Media3NativePlayerEngine(
     }
 
     private fun invalidateTuneRequests() {
+        startupAnalytics?.clear()
         rollingDash?.close()
         rollingDash = null
         dashRefresh?.cancel()
@@ -549,8 +534,9 @@ internal class Media3NativePlayerEngine(
         return null
     }
 
-    private fun mediaItemOf(request: NativeMediaRequest): MediaItem {
+    private fun mediaItemOf(request: NativeMediaRequest, setupStartedAt: Long): MediaItem {
         val builder = MediaItem.Builder()
+            .setTag(startupAnalytics?.begin(setupStartedAt))
             .setUri(Uri.parse(request.manifestUrl))
             .setMimeType(request.mimeType)
         request.drm?.let { drm ->
