@@ -2008,7 +2008,16 @@ class LiveViewModel internal constructor(
         }
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
-        val ordered = if (catId == null) favoriteFirstProviderOrder(raw, ctx.value.sourceIds, favoriteIds.value) else raw
+        val ordered = when {
+            catId != null -> raw
+            sortMode.value == SettingsRepository.SortMode.ALPHA ->
+                raw.sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+            sortMode.value == SettingsRepository.SortMode.PLAYLIST ->
+                favoriteFirstProviderOrder(raw, ctx.value.sourceIds, favoriteIds.value)
+            // Other saved sorts have no provider-position equivalent here; keep the pre-PR
+            // provider fallback rather than floating favourites in that mode.
+            else -> providerChannelOrder(raw, ctx.value.sourceIds)
+        }
         return ordered
             .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && (it.categoryId == null || it.categoryId !in hiddenCats) }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }

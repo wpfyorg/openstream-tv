@@ -102,6 +102,12 @@ data class EpgUiState(
  * rolling window from the DB — as many days forward as Settings' "Guide days to keep" stores —
  * and can re-download the bulk XMLTV guide via [EpgRepository].
  */
+/** The sorts whose whole row order can change when one favourite is toggled. */
+internal fun favoriteChangeReordersGuide(sort: SettingsRepository.GuideSort): Boolean =
+    sort == SettingsRepository.GuideSort.FAVORITES ||
+        sort == SettingsRepository.GuideSort.PROVIDER ||
+        sort == SettingsRepository.GuideSort.LIVE_TV
+
 class EpgViewModel internal constructor(
     private val settings: SettingsRepository,
     private val channelDao: ChannelDao,
@@ -876,8 +882,9 @@ class EpgViewModel internal constructor(
             } else {
                 favoriteDao.add(tv.own.owntv.core.database.entity.FavoriteEntity(profileId = pid, mediaType = MediaType.LIVE, itemId = channel.id))
             }
-            // The "Favorites" guide sort shows only favourited channels — refresh it to match.
-            if (settings.sortGuide.first() == SettingsRepository.GuideSort.FAVORITES) load()
+            // Provider/LIVE_TV now float favourites first too. Refresh all three so the row
+            // position follows the star immediately, not on the next Guide entry.
+            if (favoriteChangeReordersGuide(settings.sortGuide.first())) load()
         }
     }
 

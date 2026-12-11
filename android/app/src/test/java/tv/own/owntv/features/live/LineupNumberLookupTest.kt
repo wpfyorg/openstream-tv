@@ -7,12 +7,13 @@ import org.junit.Test
 import tv.own.owntv.core.database.entity.ChannelEntity
 
 class LineupNumberLookupTest {
-    private fun channel(id: Long, source: Long = 1, name: String = "Channel $id") = ChannelEntity(
+    private fun channel(id: Long, source: Long = 1, name: String = "Channel $id", number: Int = 7) = ChannelEntity(
         id = id, sourceId = source, categoryId = null, name = name,
-        streamUrl = "https://fixture.invalid/$id", number = 7,
+        streamUrl = "https://fixture.invalid/$id", number = number,
     )
 
     private fun lookup(
+        number: Int = 7,
         current: Long = 1,
         sources: List<Long> = listOf(1, 2),
         candidates: Map<Long, List<ChannelEntity>>,
@@ -22,9 +23,9 @@ class LineupNumberLookupTest {
         lookupLineupNumber(
             currentSource = current,
             sources = sources,
-            number = 7,
+            number = number,
             zapContext = zap,
-            find = { ids, _ -> candidates.filterKeys { it in ids }.values.flatten() },
+            find = { ids, requested -> candidates.filterKeys { it in ids }.values.flatten().filter { it.number == requested } },
             visible = { it.id in visible },
         )
     }
@@ -55,5 +56,14 @@ class LineupNumberLookupTest {
         val row = channel(5, source = 9)
         assertEquals(LineupNumberMatch.None, lookup(current = 1, sources = listOf(1), candidates = mapOf(9L to listOf(row))))
         assertTrue(row.number == 7)
+    }
+
+    @Test fun `a different stored number is honoured and an absent number is not found`() {
+        val eleven = channel(11, number = 11)
+        val twelve = channel(12, source = 2, number = 12)
+        val candidates = mapOf(1L to listOf(eleven), 2L to listOf(twelve))
+        assertEquals(LineupNumberMatch.One(eleven), lookup(number = 11, candidates = candidates))
+        assertEquals(LineupNumberMatch.One(twelve), lookup(number = 12, candidates = candidates))
+        assertEquals(LineupNumberMatch.None, lookup(number = 9, candidates = candidates))
     }
 }

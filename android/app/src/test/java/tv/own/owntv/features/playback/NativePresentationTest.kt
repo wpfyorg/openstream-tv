@@ -27,6 +27,9 @@ class NativePresentationTest {
         assertTrue(feedback.pending.value)
         feedback.state(next, readyToPlay = true, onlyAudio = true)
         assertFalse(feedback.pending.value)
+        // Audio-only rebuffering has no video to present; it must not take over Play/Pause.
+        feedback.state(next, readyToPlay = false, onlyAudio = true)
+        assertFalse(feedback.pending.value)
         feedback.clear()
         feedback.state(next, readyToPlay = false, onlyAudio = false)
         assertFalse(feedback.pending.value)

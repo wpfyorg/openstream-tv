@@ -40,7 +40,7 @@ internal class NativePresentation {
         waiting.value = false
     }
 
-    private fun update() { waiting.value = !ready || (!presented && !audioOnly) }
+    private fun update() { waiting.value = !audioOnly && (!ready || !presented) }
 }
 
 internal fun nativeTransportLoading(phase: NativeLivePhase?, waitingForPresentation: Boolean): Boolean =
