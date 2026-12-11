@@ -11,7 +11,7 @@
     <string name="ost_setup_add_provider_title">Add a provider</string>
     <string name="ost_setup_add_provider_description">Sign in to a TV provider to add its channels and programmes.</string>
     <string name="ost_setup_disclaimer">OpenStream TV connects to providers using your account. Provider availability and channel access depend on your signed-in provider account.</string>
-    <string name="ost_providers_subtitle">Sign in to a provider or switch between your signed-in accounts.</string>
+    <string name="ost_providers_subtitle">Sign in to a live TV provider, or switch accounts.</string>
     <string name="ost_providers_subtitle_phone">Sign in or switch providers.</string>
     <string name="ost_providers_restore_failed">Saved provider sessions could not be read on this device. You can sign in again; nothing else was affected.</string>
     <string name="ost_providers_exit">Exit</string>
