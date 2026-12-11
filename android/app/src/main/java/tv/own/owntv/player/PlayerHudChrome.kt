@@ -95,14 +95,15 @@ internal fun TopBar(
         ?: meta.episodeNumber?.let { stringResource(R.string.player_episode_number, it) }
         ?: ""
     val localizedSubtitle = meta.localizedSubtitle()
+    val channelHeader = isLive || watchingMs != null
     // Films and series: the title art in place of the name, once it has arrived and loaded.
-    val titleArt = meta.titleLogoUrl.takeUnless { isLive }
+    val titleArt = meta.titleLogoUrl.takeUnless { channelHeader }
     var titleArtFailed by remember(titleArt) { mutableStateOf(false) }
     val showTitleArt = titleArt != null && !titleArtFailed
     // An episode carries its show's name as the subtitle; a film's name is the title.
     val episode = meta.seasonNumber != null || meta.episodeNumber != null
     val res by player.videoRes.collectAsStateWithLifecycle()
-    val vodSubtitle = if (isLive) {
+    val vodSubtitle = if (channelHeader) {
         meta.subtitle
     } else {
         buildList {
@@ -124,7 +125,7 @@ internal fun TopBar(
                 onClick = onBack,
             )
             Spacer(Modifier.width(18.mpx))
-            if (isLive) {
+            if (channelHeader) {
                 ChannelLogo(meta.logoUrl, displayTitle, size = 82)
                 Spacer(Modifier.width(18.mpx))
             }
@@ -134,11 +135,11 @@ internal fun TopBar(
                         // Films and episodes carry the tier badge here; live TV carries it in the status
                         // row under the channel name (design node R0fNp). Either way the badge IS the
                         // resolution, so the raw "1080p" chip is dropped rather than printed twice.
-                        if (!isLive) PlayerQualityBadge(videoRes = res)
+                        if (!channelHeader) PlayerQualityBadge(videoRes = res)
                         val durMin = (duration / 60000)
                         val parts = buildList {
                             meta.year?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            if (!isLive && durMin > 0) add(stringResource(R.string.player_duration_minutes, durMin))
+                            if (!channelHeader && durMin > 0) add(stringResource(R.string.player_duration_minutes, durMin))
                             // aspect · fps · audio (the resolution is the badge)
                             addAll(chips.filterNot { it == res })
                         }
@@ -148,7 +149,7 @@ internal fun TopBar(
                         }
                     }
                 }
-                if (isLive) {
+                if (channelHeader) {
                     chipRow()
                     Spacer(Modifier.height(4.mpx))
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -87,10 +87,12 @@ class PlayerQualityBadgeTest {
         // The one source of truth: the engine's own flow, collected in the top bar.
         assertTrue(chrome.contains("val res by player.videoRes.collectAsStateWithLifecycle()"))
         // Live: the design's Status Row, beside the live state.
+        assertTrue(chrome.contains("val channelHeader = isLive || watchingMs != null"))
+        assertTrue(chrome.contains("if (channelHeader) {\n                    chipRow()"))
         assertTrue(chrome.contains("LiveBadge(archive = watchingMs != null)"))
         assertTrue(chrome.contains("PlayerQualityBadge(videoRes = res)"))
         // Films and episodes: the metadata row, where the old gold 4K pill used to sit.
-        assertTrue(chrome.contains("if (!isLive) PlayerQualityBadge(videoRes = res)"))
+        assertTrue(chrome.contains("if (!channelHeader) PlayerQualityBadge(videoRes = res)"))
         assertTrue("the raw resolution chip is replaced by the badge", chrome.contains("chips.filterNot { it == res }"))
         assertTrue("the old gold pill is gone", !chrome.contains("UltraHdBadge"))
         // The badge itself resolves a tier from that value and never hard-codes one.
