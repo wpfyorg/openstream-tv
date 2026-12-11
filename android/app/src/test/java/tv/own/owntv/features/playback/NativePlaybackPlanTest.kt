@@ -1050,7 +1050,7 @@ class NativePlaybackPlanTest {
 
     @Test
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun `JioTV plus HLS defers playlist authorization failures to the controller without retrying`() {
+    fun `JioTV and JioTV plus HLS defer playlist authorization failures to the controller without retrying`() {
         val uri = SyntheticUri("https://playlist.fixture.invalid/variant.m3u8")
         val spec = DataSpec(uri)
         val load = LoadEventInfo.Builder(1, spec, 1).setUri(uri).build()
@@ -1060,8 +1060,8 @@ class NativePlaybackPlanTest {
             HttpDataSource.InvalidResponseCodeException(status, "", null, emptyMap(), spec, ByteArray(0)),
             2,
         )
-        val refusals = mutableListOf<Pair<JioTvPlusHlsLoadErrorPolicy, Int>>()
-        val policy = JioTvPlusHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
+        val refusals = mutableListOf<Pair<JioHlsLoadErrorPolicy, Int>>()
+        val policy = JioHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
         val defaults = DefaultLoadErrorHandlingPolicy()
         for (status in listOf(401, 403)) {
             for (type in listOf(C.DATA_TYPE_MEDIA, C.DATA_TYPE_DRM)) {
@@ -1090,7 +1090,7 @@ class NativePlaybackPlanTest {
         assertTrue(policy.isReporting(403))
         assertTrue(policy.isReporting(401))
         assertFalse(policy.isReporting(503))
-        val nextTune = JioTvPlusHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
+        val nextTune = JioHlsLoadErrorPolicy { owner, status -> refusals += owner to status }
         assertEquals(C.TIME_UNSET, nextTune.getRetryDelayMsFor(failure(401, C.DATA_TYPE_MANIFEST)))
         assertEquals(listOf(policy to 403, nextTune to 401), refusals)
     }
@@ -1597,6 +1597,10 @@ class NativePlaybackPlanTest {
 
     @Test
     fun `network, DRM and unsupported failures keep their sanitized categories`() {
+        assertEquals(
+            NativePlaybackErrorReason.LIVE_WINDOW,
+            playbackErrorReason(PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW, null),
+        )
         assertEquals(
             NativePlaybackErrorReason.NETWORK,
             playbackErrorReason(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, null),

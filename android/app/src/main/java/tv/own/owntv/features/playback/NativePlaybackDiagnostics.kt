@@ -8,7 +8,7 @@ import tv.own.owntv.providers.playback.PlaybackProtocol
 
 /**
  * The fixed set of diagnostics the native live player may emit under the `OSTNativePlayback` tag,
- * and only in debug builds. Allowlisted on purpose: [androidx.media3.common.MediaItem]s, errors and
+ * and only in debug or opt-in diagnostic builds. Allowlisted on purpose: [androidx.media3.common.MediaItem]s, errors and
  * DRM callbacks all carry URLs, headers, tokens, keys and account identifiers that must never reach
  * a log. Everything a marker may say is in the enum labels below, an enum name, a numeric HTTP
  * status or a numeric buffer count.
@@ -56,61 +56,64 @@ internal enum class NativePlaybackErrorReason(val label: String) {
     AUTH("auth"),
     HTTP("http"),
     NETWORK("network"),
+    LIVE_WINDOW("live_window"),
+    STALLED("stalled"),
     DRM("drm"),
     UNSUPPORTED("unsupported"),
     UNKNOWN("unknown"),
 }
 
-/** The debug-only marker channel of the native live player. */
+/** The opt-in marker channel of the native live player. */
 internal object NativePlaybackLog {
     const val TAG = "OSTNativePlayback"
+    val enabled = BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC_BUILD
 
     fun marker(marker: NativePlaybackMarker) {
-        if (BuildConfig.DEBUG) Log.d(TAG, marker.label)
+        if (enabled) Log.d(TAG, marker.label)
     }
 
     /** Coarse monotonic stage duration. [stage] is supplied only by fixed call sites. */
     fun duration(stage: NativePlaybackTiming, elapsedMillis: Long) {
-        if (BuildConfig.DEBUG) Log.d(TAG, nativePlaybackDurationMessage(stage, elapsedMillis))
+        if (enabled) Log.d(TAG, nativePlaybackDurationMessage(stage, elapsedMillis))
     }
 
     fun videoSize(width: Int, height: Int) {
-        if (BuildConfig.DEBUG) Log.d(TAG, nativeVideoSizeMessage(width, height))
+        if (enabled) Log.d(TAG, nativeVideoSizeMessage(width, height))
     }
 
     fun videoTracks(heights: Iterable<Int>, selectedHeight: Int?) {
-        if (BuildConfig.DEBUG) Log.d(TAG, nativeVideoTracksMessage(heights, selectedHeight))
+        if (enabled) Log.d(TAG, nativeVideoTracksMessage(heights, selectedHeight))
     }
 
     fun error(reason: NativePlaybackErrorReason, httpStatus: Int?) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "error reason=${reason.label} status=${httpStatus ?: "none"}")
+        if (enabled) Log.d(TAG, "error reason=${reason.label} status=${httpStatus ?: "none"}")
     }
 
     fun playerState(state: Int, playing: Boolean, wanted: Boolean, suppression: Int) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "player state=$state playing=$playing wanted=$wanted suppression=$suppression")
+        if (enabled) Log.d(TAG, "player state=$state playing=$playing wanted=$wanted suppression=$suppression")
     }
 
     fun playIntent(wanted: Boolean, reason: Int) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "play intent wanted=$wanted reason=$reason")
+        if (enabled) Log.d(TAG, "play intent wanted=$wanted reason=$reason")
     }
 
     fun playerGain(percent: Int) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "player gain percent=$percent")
+        if (enabled) Log.d(TAG, "player gain percent=$percent")
     }
 
     fun frameSample(intervalMs: Long, positionDeltaMs: Long, rendered: Int, dropped: Int, audio: Boolean) {
-        if (BuildConfig.DEBUG) Log.d(
+        if (enabled) Log.d(
             TAG, "player sample ms=$intervalMs position_delta_ms=$positionDeltaMs rendered=$rendered dropped=$dropped audio_track=$audio",
         )
     }
 
-    /** JioTV+ HLS resource refusal; [stage] is a fixed label and [httpStatus] is numeric only. */
+    /** Jio HLS resource refusal; [stage] is a fixed label and [httpStatus] is numeric only. */
     fun hlsFailure(
         stage: HlsDataSourceStage,
         httpStatus: Int,
         keyDiagnostics: HlsKeyFailureDiagnostics? = null,
     ) {
-        if (BuildConfig.DEBUG) {
+        if (enabled) {
             Log.d(TAG, hlsFailureMessage(stage, httpStatus, keyDiagnostics))
         }
     }
@@ -120,7 +123,7 @@ internal object NativePlaybackLog {
      * names: QA can tell an HLS fallback from a DASH/DRM tune without any provider URL or header.
      */
     fun stream(protocol: PlaybackProtocol, drm: PlaybackDrmScheme?) {
-        if (BuildConfig.DEBUG) {
+        if (enabled) {
             Log.d(TAG, "stream protocol=${protocol.name} drm=${drm?.name ?: "none"}")
         }
     }
@@ -131,7 +134,7 @@ internal object NativePlaybackLog {
      * (a surface/hardware-overlay symptom), and the count itself carries no provider material.
      */
     fun positionAdvancing(renderedVideoBuffers: Int) {
-        if (BuildConfig.DEBUG) {
+        if (enabled) {
             Log.d(
                 TAG,
                 "${NativePlaybackMarker.POSITION_ADVANCING.label} " +
@@ -179,6 +182,8 @@ internal fun playbackErrorReason(errorCode: Int, httpStatus: Int?): NativePlayba
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
         -> NativePlaybackErrorReason.HTTP
+
+        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> NativePlaybackErrorReason.LIVE_WINDOW
 
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

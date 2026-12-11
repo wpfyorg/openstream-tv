@@ -115,6 +115,8 @@ internal class JioTvPlaybackSource(
             return NativePlayback(
                 manifestUrl = manifest,
                 protocol = PlaybackProtocol.HLS,
+                // A signed playlist or segment can expire independently of the account.
+                renewMediaUrlOnDenial = true,
                 headers = mediaHeaders(manifest),
                 diagnosticProvider = provider,
                 // AES-128 manifests carry key URIs that reject a UA/cookie-only request, but the

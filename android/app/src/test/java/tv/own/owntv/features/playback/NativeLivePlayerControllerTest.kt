@@ -713,6 +713,81 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `JioTV HLS replaces denied media without spending or blaming the login`() {
+        val source = FakeTuneSource().apply {
+            makePlayback = { playback(it).copy(renewMediaUrlOnDenial = true) }
+        }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV, channels, "ch-1")
+
+        engine.emit(NativePlayerEvent.PlaylistRefused)
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        engine.emit(NativePlayerEvent.SteadyPlayback)
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 401))
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+
+        assertEquals(listOf(false, true, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.all { !it.recoverAuth && it.channelId == "ch-1" && it.revision == 1L })
+        assertEquals(NativeLiveFailure.UNAVAILABLE, controller.state.value?.failure)
+        controller.close()
+    }
+
+    @Test
+    fun `after playback a network failure gets one fresh URL until steady playback`() {
+        val source = FakeTuneSource(ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-2")
+        val timeout = NativePlayerEvent.Failed(NativePlaybackErrorReason.NETWORK, null)
+        engine.emit(timeout)
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        engine.emit(NativePlayerEvent.SteadyPlayback)
+        engine.emit(timeout)
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+        engine.emit(timeout)
+        assertEquals(listOf(false, true, true), source.calls.map { it.renewMediaUrl })
+        assertTrue(source.calls.all { !it.recoverAuth && it.channelId == "ch-2" })
+        assertEquals(NativeLiveFailure.UNAVAILABLE, controller.state.value?.failure)
+        controller.close()
+    }
+
+    @Test
+    fun `stalls and lost media share the denial budget but never retry DRM or a paused tune`() {
+        val stall = NativePlayerEvent.Failed(NativePlaybackErrorReason.STALLED, null)
+        val lostWindow = NativePlayerEvent.Failed(NativePlaybackErrorReason.LIVE_WINDOW, null)
+        val missing = NativePlayerEvent.Failed(NativePlaybackErrorReason.HTTP, 404)
+        val drm = NativePlayerEvent.Failed(NativePlaybackErrorReason.DRM, 403)
+        for (event in listOf(stall, lostWindow, missing, drm)) {
+            val source = FakeTuneSource(ProviderId.JIOTV_PLUS)
+            val engine = FakeEngine()
+            val controller = controller(source, engine)
+            controller.open(ProviderId.JIOTV_PLUS, channels, "ch-1")
+            engine.emit(event)
+            if (event != drm) {
+                assertEquals(listOf(false, true), source.calls.map { it.renewMediaUrl })
+                engine.emit(NativePlayerEvent.PlaylistRefused)
+            } else {
+                assertEquals(1, source.calls.size)
+            }
+            assertTrue(source.calls.none { it.recoverAuth })
+            assertEquals(NativeLiveFailure.UNAVAILABLE, controller.state.value?.failure)
+            controller.close()
+        }
+
+        val source = FakeTuneSource(ProviderId.JIOTV_PLUS)
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-1")
+        controller.togglePlayPause()
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.NETWORK, null))
+        assertEquals(1, source.calls.size)
+        assertFalse(engine.playing)
+        controller.close()
+    }
+
+    @Test
     fun `JioTV DASH can replace successive refused media URLs but never loops on a fresh denial`() {
         val source = FakeTuneSource().apply {
             makePlayback = { NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true) }

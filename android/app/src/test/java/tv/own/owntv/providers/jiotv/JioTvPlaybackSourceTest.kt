@@ -114,6 +114,7 @@ class JioTvPlaybackSourceTest {
 
         val playback = source.resolve(session(), " 154 ")
         assertEquals(ProviderId.JIOTV, playback.diagnosticProvider)
+        assertTrue(playback.renewMediaUrlOnDenial)
 
         assertEquals(PlaybackProtocol.HLS, playback.protocol)
         assertEquals("https://cdn.invalid/auto.m3u8?foo=bar", playback.manifestUrl.toString())

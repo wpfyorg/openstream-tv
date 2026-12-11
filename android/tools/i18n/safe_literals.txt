@@ -653,6 +653,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_scheme_match=${details.keySchemeMatches}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_target_matches=${details.keyTargetMatches}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	keys_ready
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	live_window
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	network
 3	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	none
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	play intent wanted=$wanted reason=$reason
@@ -665,6 +666,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	renderedVideoBuffers=$renderedVideoBuffers
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	request_parse_valid=${details.requestParseValid}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	resolution
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stalled
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stream protocol=${protocol.name} drm=${drm?.name ?: "none"}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unknown
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unsupported

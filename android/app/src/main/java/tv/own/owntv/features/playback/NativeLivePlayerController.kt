@@ -33,7 +33,7 @@ internal data class NativeLivePlayerState(
 internal sealed interface NativePlayerEvent {
     data object Ready : NativePlayerEvent
 
-    /** A JioTV+ HLS playlist was denied after Media3 exhausted fallback. */
+    /** A JioTV or JioTV+ HLS playlist was denied after Media3 exhausted fallback. */
     data object PlaylistRefused : NativePlayerEvent
 
     /** Real position advances, not just one ready frame, permit the next media-URL renewal. */
@@ -669,13 +669,22 @@ internal class NativeLivePlayerController(
 
             NativePlayerEvent.SteadyPlayback -> mediaRenewalUsed = false
 
-            NativePlayerEvent.PlaylistRefused -> renewDeniedMedia(current)
+            NativePlayerEvent.PlaylistRefused -> renewMedia(current)
 
             is NativePlayerEvent.Failed -> {
                 // Also handle Media3's ordinary terminal error here. Even if it races the playlist
                 // callback, a signed media URL denial must not rotate the login on its own.
-                if (event.reason == NativePlaybackErrorReason.AUTH && renewableMediaPrepared) {
-                    renewDeniedMedia(current)
+                // After playback starts, an exhausted network load or a lost live window
+                // can also be repaired by resolving at the live edge. Share the same budget.
+                val interrupted = current.phase == NativeLivePhase.PLAYING &&
+                    when (event.reason) {
+                        NativePlaybackErrorReason.NETWORK, NativePlaybackErrorReason.LIVE_WINDOW,
+                        NativePlaybackErrorReason.STALLED -> true
+                        NativePlaybackErrorReason.HTTP -> event.httpStatus == 404
+                        else -> false
+                    }
+                if (renewableMediaPrepared && (event.reason == NativePlaybackErrorReason.AUTH || interrupted)) {
+                    renewMedia(current)
                     return
                 }
                 // iptv-org is accountless: a public feed's 401/403 (usually geo-blocking) is a
@@ -703,12 +712,12 @@ internal class NativeLivePlayerController(
         }
     }
 
-    private fun renewDeniedMedia(current: NativeLivePlayerState) {
+    private fun renewMedia(current: NativeLivePlayerState) {
         if (renewableMediaPrepared && !mediaRenewalUsed) {
             mediaRenewalUsed = true
             startTune(index, recoverAuth = false, expectedRevision = screenRevision, renewMediaUrl = true)
         } else {
-            // Do not spin on a second CDN denial or present it as an invalid account.
+            // Repeated media failures are not evidence of a rejected account.
             enterFailure(current, NativeLiveFailure.UNAVAILABLE)
         }
     }
