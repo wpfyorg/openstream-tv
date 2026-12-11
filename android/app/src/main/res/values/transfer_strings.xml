@@ -44,7 +44,7 @@
     <string name="ost_transfer_replaces">Already saved here. Sign out first to replace it.</string>
     <string name="ost_transfer_device_bound">Created on another device; sign-in may be needed.</string>
     <string name="ost_transfer_back_to_menu">Back</string>
-    <string name="ost_transfer_error_weak">Use a 6-digit PIN, or 12+ characters that are not all digits.</string>
+    <string name="ost_transfer_error_weak">Use a 6-digit PIN, or 12+ characters that are not all digits (max 1024 bytes).</string>
     <string name="ost_transfer_error_decrypt">The file is damaged, or the PIN or passphrase is wrong.</string>
     <string name="ost_transfer_error_format">That is not an OpenStream provider login file.</string>
     <string name="ost_transfer_error_version">That login file uses an unsupported version.</string>

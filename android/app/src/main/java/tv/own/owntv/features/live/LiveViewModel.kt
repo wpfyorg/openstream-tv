@@ -2303,20 +2303,26 @@ class LiveViewModel internal constructor(
      * bounded window, and the CH+/- anchor that covers the gap — is [LiveZapList.directTune].
      */
     /**
-     * Direct-tune from a screen that is not already playing. [tuneByNumber] resolves relative to the
-     * currently playing channel; from the shell there may be none, so this looks the number up in
-     * the active lineup and starts that channel directly.
+     * Resolve a dialled channel number outside the player. Mirrors [tuneByNumber]'s lineup source,
+     * saved Jio account view and revalidation, but does not require a channel to already be playing;
+     * the caller opens playback with [watchFullscreen] so zap navigation is initialised too.
      */
-    suspend fun tuneByNumberFromBrowse(number: Int): DirectTuneResult {
+    suspend fun channelByNumber(number: Int): ChannelEntity? {
+        if (sourceSelection.addonSelected.value) return null
         val selection = ctx.value
-        if (selection.sourceIds.isEmpty()) return DirectTuneResult.NotFound(number)
+        if (selection.sourceIds.isEmpty()) return null
+        val generation = providerSessions.state.value.revision
         val rows = withContext(Dispatchers.IO) {
             channelDao.findByNumber(selection.sourceIds, number)
         }
-        val row = rows.firstOrNull { isVisibleToActiveProfile(it) && isProviderPlayable(providerOf(it)) }
-            ?: return DirectTuneResult.NotFound(number)
-        if (!ensurePlaying(row)) return DirectTuneResult.Failed(number)
-        return DirectTuneResult.Found(DirectTuneChannelInfo(row.number, row.name, row.logoUrl))
+        // A dialled number is explicit: the saved Jio account view filters browsing, but an imported
+        // session's snapshot can lag the catalogue, and silently refusing a dial reads as a dead remote.
+        val row = rows.firstOrNull { candidate ->
+            isVisibleToActiveProfile(candidate) && isProviderPlayable(providerOf(candidate))
+        } ?: return null
+        if (ctx.value != selection || providerSessions.state.value.revision != generation) return null
+        if (row.sourceId !in ctx.value.sourceIds) return null
+        return row
     }
 
     suspend fun tuneByNumber(number: Int): DirectTuneResult {
@@ -2333,7 +2339,8 @@ class LiveViewModel internal constructor(
             val lookup = withContext(Dispatchers.IO) {
                 // Use the same saved view as Live/Guide, even when the browse pager isn't collected.
                 // This reads local derived evidence only; dialling a number makes no plan request.
-                val jio = selection.jioSourceId?.let { source ->
+                val requireAccountView = jioView.value?.view == tv.own.owntv.providers.jiotv.JioTvChannelView.AVAILABLE
+        val jio = selection.jioSourceId?.let { source ->
                     val active = providerSessions.activeProviderSession()?.takeIf { it.revision == generation &&
                         it.provider == tv.own.owntv.providers.ProviderId.JIOTV } ?: return@let null
                     val store = jioPlans.store

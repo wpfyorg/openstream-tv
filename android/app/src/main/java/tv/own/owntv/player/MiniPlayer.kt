@@ -69,6 +69,8 @@ fun MiniPlayer(
     entryFocusRequester: FocusRequester? = null,
     /** Back while the mini player holds focus — the shell returns focus to wherever it came from. */
     onBack: (() -> Unit)? = null,
+    /** Settings, search or an exit dialog owns Back: do not intercept it while that is on screen. */
+    shellOwnsBack: Boolean = false,
 ) {
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val meta by player.currentMeta.collectAsStateWithLifecycle()
@@ -88,7 +90,9 @@ fun MiniPlayer(
     val titleAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniTitle")
     // Back leaves focus first, then closes the mini player: an unfocused Back is how you get out of
     // PiP without hunting for a control that only appears once the window already has focus.
-    BackHandler { if (focused) (onBack ?: onClose).invoke() else onClose() }
+    BackHandler(enabled = !shellOwnsBack || focused) {
+        if (focused) (onBack ?: onClose).invoke() else onClose()
+    }
     // Small windows show the four verbs that matter and park the window ones behind the "more" tile.
     var windowCluster by remember { mutableStateOf(false) }
     val accent = hudAccent

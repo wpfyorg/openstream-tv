@@ -27,6 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -149,12 +152,26 @@ fun StreamInfoDialog(player: PlaybackEngine, onDismiss: () -> Unit, onReport: ((
                 Spacer(Modifier.width(2.dp))
                 val rowsFocus = remember { androidx.compose.ui.focus.FocusRequester() }
                 LaunchedEffect(Unit) { runCatching { rowsFocus.requestFocus() } }
+                val rowsScroll = rememberScrollState()
                 Column(
                     Modifier
                         .heightIn(max = 520.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(rowsScroll)
                         .focusRequester(rowsFocus)
-                        .focusable(),
+                        .focusable()
+                        .onPreviewKeyEvent { key ->
+                            if (key.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                                false
+                            } else when (key.key) {
+                                androidx.compose.ui.input.key.Key.DirectionUp -> {
+                                    rowsScroll.dispatchRawDelta(-96f); true
+                                }
+                                androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                    rowsScroll.dispatchRawDelta(96f); true
+                                }
+                                else -> false
+                            }
+                        },
                 ) {
                 if (engineRows.isEmpty()) {
                     fallback.filter { it.second.orEmpty().isNotBlank() }.forEach { (label, value) ->

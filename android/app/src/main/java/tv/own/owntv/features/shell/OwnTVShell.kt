@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package tv.own.owntv.features.shell
 
 import androidx.activity.compose.BackHandler
@@ -5,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -168,6 +170,7 @@ fun OwnTVShell(
     var showAvatarChooser by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
     // Direct tune from anywhere: digits accumulate, then the last number tunes after a pause.
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     var tuneDigits by remember { mutableStateOf("") }
     var tuneTimer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
@@ -1118,6 +1121,15 @@ fun OwnTVShell(
     var shortcutKeyCode by remember { mutableStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
     var shortcutLongFired by remember { mutableStateOf(false) }
     var shortcutHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(selectedSection, showExit, showAvatarPicker, showAvatarChooser, showPlaylistPicker, playerMode) {
+        if (selectedSection == MainSection.SETTINGS || showExit || showAvatarPicker ||
+            showAvatarChooser || showPlaylistPicker || playerMode != PlayerMode.NONE
+        ) {
+            tuneTimer?.cancel()
+            tuneTimer = null
+            tuneDigits = ""
+        }
+    }
     val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
         !showPlaylistPicker
     // Media keys (the third way in) act on the docked window wherever focus is — but only if nothing nearer
@@ -1144,6 +1156,8 @@ fun OwnTVShell(
                 if (e.type == KeyEventType.KeyDown && playerMode == PlayerMode.NONE &&
                     selectedSection != MainSection.SETTINGS &&
                     !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker &&
+                    !imeVisible &&
+                    tv.own.owntv.player.numberKeysTune(directTuneEnabled, playerRemoteOptions) &&
                     e.key != Key.Back
                 ) {
                     val typed = e.nativeKeyEvent.unicodeChar.toChar()
@@ -1154,9 +1168,16 @@ fun OwnTVShell(
                             kotlinx.coroutines.delay(1200)
                             val number = tuneDigits.toIntOrNull()
                             tuneDigits = ""
-                            if (number != null && number > 0) {
-                                val tuned = runCatching { liveVm.tuneByNumberFromBrowse(number) }.getOrNull()
-                                if (tuned is tv.own.owntv.player.DirectTuneResult.Found) {
+                            val eligible = playerMode == PlayerMode.NONE &&
+                                selectedSection != MainSection.SETTINGS &&
+                                !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker
+                            if (number != null && number > 0 && eligible) {
+                                val channel = runCatching { liveVm.channelByNumber(number) }.getOrNull()
+                                if (channel != null &&
+                                    liveVm.watchFullscreen(channel, emptyList()) &&
+                                    (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel)) &&
+                                    selectedSection != MainSection.SETTINGS
+                                ) {
                                     openFullscreen(MainSection.LIVE_TV)
                                 }
                             }
@@ -2272,6 +2293,8 @@ fun OwnTVShell(
                     player = dockedEngine,
                     onExpand = expandPlayer,
                     onClose = exitPlayer,
+                    shellOwnsBack = selectedSection == MainSection.SETTINGS || showExit ||
+                        showAvatarPicker || showAvatarChooser || showPlaylistPicker,
                     onCycleSize = { scope.launch { settingsRepo.setMiniPlayerSizePct(tv.own.owntv.core.player.MiniPlayerSize.next(miniSizePct)) } },
                     onCyclePosition = { scope.launch { settingsRepo.setMiniPlayerPosition(miniPos.next().name) } },
                     onAudioMode = toAudioMode,
