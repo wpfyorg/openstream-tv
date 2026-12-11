@@ -45,6 +45,13 @@ data class ActiveProviderSession(
         "ActiveProviderSession(provider=$provider, revision=$revision, session=$session)"
 }
 
+/** One repository-confirmed session view for transfer discovery, export, or occupancy checks. */
+internal sealed interface ProviderTransferSessionRead {
+    data class Loaded(val sessions: Map<ProviderId, ProviderSession>) : ProviderTransferSessionRead
+
+    data class Unreadable(val failure: SessionReadFailure) : ProviderTransferSessionRead
+}
+
 enum class ProviderSessionMutationFailure {
     /** No session is stored for the provider the mutation targets. */
     NO_SESSION,
@@ -57,6 +64,18 @@ enum class ProviderSessionMutationFailure {
 
     /** The provider requires an account choice and the pending flow's selection does not match. */
     ACCOUNT_MISMATCH,
+
+    /** An import file was empty, duplicated a provider, or carried no applicable session. */
+    INVALID_SESSION,
+
+    /** A session already exists and the caller did not explicitly ask to replace it. */
+    EXISTING_SESSION,
+
+    /** An imported session expired between preview and the atomic store write. */
+    EXPIRED_SESSION,
+
+    /** The transfer clock is before the Unix epoch and cannot safely validate expiry. */
+    INVALID_CLOCK,
 }
 
 /** The outcome of a session mutation. Memory changes only after the store accepted the write. */
@@ -74,9 +93,10 @@ sealed interface ProviderSessionMutation {
  * at most one active provider, and the pending-login flows that lead to sessions.
  *
  * Consistency rules, all under one lock and one atomic store:
- * - a mutation persists first and updates memory only when the store accepted the write, so a
- *   process restart after a failed write sees exactly what the manager still shows;
- * - after a failed write, memory is reconciled against whatever actually reached the store;
+ * - a mutation persists first; after a refused write, memory is reconciled from store read-back when
+ *   possible, but an unreadable read leaves commit status unconfirmed;
+ * - after a failed write, the manager reads the store back and reconciles memory when the read is
+ *   conclusive; an unreadable read cannot confirm whether the attempted snapshot committed;
  * - logging out the active provider leaves no active provider (there is no implicit fallback);
  * - pending logins are memory-only and are cleared when their provider authenticates or logs out.
  *
@@ -116,6 +136,25 @@ class ProviderSessionManager(
     /** The full session, credentials included; adapters only. */
     suspend fun session(provider: ProviderId): ProviderSession? =
         readLocked { snapshot.sessions[provider] }
+
+    /**
+     * Reads a fresh, coherent repository snapshot for a transfer operation. Unlike ordinary
+     * session reads, this never treats an unreadable store as an empty store or uses a stale
+     * snapshot to decide transfer occupancy. The read and in-memory reconciliation are serialized
+     * with all manager operations.
+     */
+    internal suspend fun readSessionsForTransfer(providers: Set<ProviderId>): ProviderTransferSessionRead =
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                when (val read = loadRepositoryLocked()) {
+                    is ProviderSessionRead.Loaded -> ProviderTransferSessionRead.Loaded(
+                        read.snapshot.sessions.filterKeys { it in providers },
+                    )
+                    ProviderSessionRead.Empty -> ProviderTransferSessionRead.Loaded(emptyMap())
+                    is ProviderSessionRead.Unreadable -> ProviderTransferSessionRead.Unreadable(read.failure)
+                }
+            }
+        }
 
     /**
      * The active provider and its session, with the matching generation, read atomically. A caller
@@ -199,6 +238,55 @@ class ProviderSessionManager(
                 val next = ProviderSessionSnapshot(
                     activeProvider = nextActive,
                     sessions = snapshot.sessions + (session.provider to session),
+                )
+                applyMutationLocked(next) { }
+            }
+        }
+
+    /**
+     * Commits several imported sessions in one atomic store write. The active provider is never
+     * changed and an existing session is never overwritten unless [replaceExisting] is explicitly
+     * true. A duplicate provider, an empty list or a refused write leaves memory and disk exactly
+     * as they were.
+     */
+    suspend fun importSessions(
+        sessions: List<ProviderSession>,
+        replaceExisting: Boolean = false,
+        nowEpochMillis: (() -> Long)? = null,
+    ): ProviderSessionMutation =
+        withContext(ioDispatcher) {
+            if (sessions.isEmpty() || sessions.map { it.provider }.toSet().size != sessions.size) {
+                return@withContext ProviderSessionMutation.Rejected(
+                    ProviderSessionMutationFailure.INVALID_SESSION,
+                )
+            }
+            mutex.withLock {
+                ensureLoadedLocked()
+                unresolvedReadRejectionLocked()?.let { return@withLock it }
+                // Revalidate while holding the same mutex as the atomic write. An import that
+                // expired while waiting for persistence must not overwrite or partially commit.
+                val commitTime = nowEpochMillis?.invoke()
+                if (commitTime != null && commitTime < 0L) {
+                    return@withLock ProviderSessionMutation.Rejected(
+                        ProviderSessionMutationFailure.INVALID_CLOCK,
+                    )
+                }
+                if (commitTime != null && sessions.any { it.isExpiredAt(commitTime) }) {
+                    return@withLock ProviderSessionMutation.Rejected(
+                        ProviderSessionMutationFailure.EXPIRED_SESSION,
+                    )
+                }
+                if (!replaceExisting &&
+                    sessions.any { snapshot.sessions.containsKey(it.provider) }
+                ) {
+                    return@withLock ProviderSessionMutation.Rejected(
+                        ProviderSessionMutationFailure.EXISTING_SESSION,
+                    )
+                }
+                val imported = sessions.associateBy { it.provider }
+                val next = ProviderSessionSnapshot(
+                    activeProvider = snapshot.activeProvider,
+                    sessions = snapshot.sessions + imported,
                 )
                 applyMutationLocked(next) { }
             }
@@ -364,15 +452,36 @@ class ProviderSessionManager(
             ProviderSessionMutation.Applied(currentStateLocked())
         }
         is ProviderSessionWrite.Failed -> {
-            // A partially applied write cannot be assumed away: reconcile memory with whatever
-            // actually reached the store, so what the process shows is what a restart would load.
-            reconcileAfterFailedWriteLocked()
-            ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.WRITE_FAILED, write.failure)
+            // A partially applied write cannot be assumed away: read back and reconcile if the
+            // result is conclusive. If the store is unreadable, report refusal because commit status
+            // is unknown; callers must not claim that nothing was persisted.
+            val read = reconcileAfterFailedWriteLocked()
+            val persisted = when (read) {
+                is ProviderSessionRead.Loaded ->
+                    read.snapshot.sessions == next.sessions &&
+                        read.snapshot.activeProvider == next.activeProvider
+                // A genuinely empty record proves an empty intended state. An unreadable record is
+                // not evidence of anything, even when reconciliation maps it to empty memory.
+                ProviderSessionRead.Empty ->
+                    next.sessions.isEmpty() && next.activeProvider == null
+                is ProviderSessionRead.Unreadable -> false
+            }
+            if (persisted) {
+                // The read-back proves the intended snapshot is what a restart would load, even
+                // though the write reported a failure. Report the persisted outcome, not a
+                // "nothing was saved" error that would invite a conflicting retry.
+                onSuccess()
+                publishLocked()
+                ProviderSessionMutation.Applied(currentStateLocked())
+            } else {
+                ProviderSessionMutation.Rejected(ProviderSessionMutationFailure.WRITE_FAILED, write.failure)
+            }
         }
     }
 
-    private fun reconcileAfterFailedWriteLocked() {
-        when (val read = repository.read()) {
+    private fun reconcileAfterFailedWriteLocked(): ProviderSessionRead {
+        val read = repository.read()
+        when (read) {
             is ProviderSessionRead.Loaded -> {
                 replaceSnapshotLocked(read.snapshot)
                 restoreFailure = null
@@ -398,6 +507,7 @@ class ProviderSessionManager(
             }
         }
         publishLocked()
+        return read
     }
 
     /**
@@ -434,8 +544,12 @@ class ProviderSessionManager(
     }
 
     private fun ensureLoadedLocked() {
-        if (loaded) return
-        when (val read = repository.read()) {
+        if (!loaded) loadRepositoryLocked()
+    }
+
+    private fun loadRepositoryLocked(): ProviderSessionRead {
+        val read = repository.read()
+        when (read) {
             is ProviderSessionRead.Loaded -> {
                 loaded = true
                 replaceSnapshotLocked(read.snapshot)
@@ -454,6 +568,7 @@ class ProviderSessionManager(
             }
         }
         publishLocked()
+        return read
     }
 
     private fun unresolvedReadRejectionLocked(): ProviderSessionMutation.Rejected? {

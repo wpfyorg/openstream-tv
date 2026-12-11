@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_add_playlist_title">Add a playlist</string>
+    <string name="ost_profile_name_required">Name (required)</string>
+    <string name="ost_profile_name_instruction">Enter a profile name to enable Create profile.</string>
+    <string name="ost_profile_pin_instruction">Leave the optional PIN blank or enter 4–6 digits.</string>
+</resources>

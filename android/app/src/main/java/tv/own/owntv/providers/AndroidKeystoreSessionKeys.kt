@@ -21,15 +21,17 @@ import javax.crypto.SecretKey
  * failure produces — keeps the existing alias and reports the key unavailable, because a key
  * lookup that failed for an unknown reason must never cause a new key to overwrite it.
  */
-internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
+internal class AndroidKeystoreSessionKeys(
+    private val keyAlias: String = KEY_ALIAS,
+) : SessionKeyProvider {
 
     override fun lookupKey(): SessionKeyLookup = try {
         val store = keyStore()
-        if (!store.containsAlias(KEY_ALIAS)) {
+        if (!store.containsAlias(keyAlias)) {
             // Verified absence: the only "no key" outcome that safely permits creating one.
             SessionKeyLookup.Absent
         } else {
-            val key = store.getKey(KEY_ALIAS, null) as? SecretKey
+            val key = store.getKey(keyAlias, null) as? SecretKey
             if (key == null) {
                 // The alias exists but its entry could not be read as a secret key: the state is
                 // unknown, so never treat this as an absent alias.
@@ -75,7 +77,7 @@ internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
     private fun deleteAlias() {
         try {
             val store = keyStore()
-            if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+            if (store.containsAlias(keyAlias)) store.deleteEntry(keyAlias)
         } catch (e: GeneralSecurityException) {
             // Nothing else to forget; a later key lookup reports the keystore failure.
         } catch (e: IOException) {
@@ -87,7 +89,7 @@ internal class AndroidKeystoreSessionKeys : SessionKeyProvider {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

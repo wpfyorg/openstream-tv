@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_add_playlist_local_import_note">Enter playlist details on TV, or choose an M3U file from local storage. Add an optional EPG address in the form.</string>
+</resources>

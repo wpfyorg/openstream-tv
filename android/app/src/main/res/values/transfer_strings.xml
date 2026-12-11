@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Provider-login transfer (Settings › Providers › Import/export provider logins). English lives
+  here; translations arrive after merge. This surface is deliberately separate from settings
+  backup, which is why its wording never calls the file a backup.
+-->
+<resources>
+    <string name="ost_transfer_title">Import/export provider logins</string>
+    <string name="ost_transfer_settings_title">Import/export provider logins</string>
+    <string name="ost_transfer_settings_summary">Move a still-valid JioTV or JioTV+ login with an encrypted file</string>
+    <string name="ost_transfer_intro">Export a signed-in provider from this device and import it on another OpenStream TV device, without another OTP when the provider accepts the session. This is not a settings backup.</string>
+    <string name="ost_transfer_warning">Anyone with this file and its PIN or passphrase can use the transferred logins until the provider expires or revokes them. A six-digit PIN is easier to guess offline than a long passphrase, so keep the export private.</string>
+    <string name="ost_transfer_export">Export a login</string>
+    <string name="ost_transfer_import">Import a login</string>
+    <string name="ost_transfer_export_heading">Choose what to export</string>
+    <string name="ost_transfer_export_empty">No provider login is available to export. Review each provider’s status below.</string>
+    <string name="ost_transfer_provider_unavailable">%1$s: %2$s</string>
+    <string name="ost_transfer_unavailable_signed_out">No saved login. Sign in to this provider to export it.</string>
+    <string name="ost_transfer_unavailable_expired">This login has expired. Try playing a channel from this provider, then check again. If playback asks you to sign in, sign in again.</string>
+    <string name="ost_transfer_unavailable_incomplete">This login is missing data needed for transfer. Sign in again before exporting.</string>
+    <string name="ost_transfer_unavailable_invalid_data">This login contains data this build can’t transfer. Sign in again and check whether export is available.</string>
+    <string name="ost_transfer_passphrase">Passphrase or PIN</string>
+    <string name="ost_transfer_passphrase_placeholder">6-digit PIN or 12+ characters</string>
+    <string name="ost_transfer_passphrase_confirm">Repeat PIN or passphrase</string>
+    <string name="ost_transfer_export_validation_hint">Use a 6-digit PIN or a passphrase of at least 12 characters that is not only digits. Passphrases can use up to 1024 UTF-8 bytes.</string>
+    <string name="ost_transfer_export_action">Create encrypted file</string>
+    <string name="ost_transfer_export_working">Encrypting…</string>
+    <string name="ost_transfer_export_done">Encrypted login file created. Keep it and its PIN or passphrase private.</string>
+    <string name="ost_transfer_import_heading">Choose an encrypted login file</string>
+    <string name="ost_transfer_import_pick">Choose file</string>
+    <string name="ost_transfer_import_pick_system">Choose from system files</string>
+    <string name="ost_transfer_reading">Reading file…</string>
+    <string name="ost_transfer_import_selected">Selected: %1$s</string>
+    <string name="ost_transfer_preview_action">Preview import</string>
+    <string name="ost_transfer_preview_checking">Checking…</string>
+    <string name="ost_transfer_preview_heading">Review before importing</string>
+    <string name="ost_transfer_confirm_action">Import selected</string>
+    <string name="ost_transfer_import_working">Importing…</string>
+    <string name="ost_transfer_import_done">Provider login imported. The provider still decides whether it accepts the session; if it rejects the tokens, sign in again.</string>
+    <string name="ost_transfer_import_no_selection">Choose at least one provider to import.</string>
+    <string name="ost_transfer_expires">Expires %1$s</string>
+    <string name="ost_transfer_expired">Expired; sign in again</string>
+    <string name="ost_transfer_no_expiry">No published expiry</string>
+    <string name="ost_transfer_replaces">An existing saved login will not be overwritten; sign out first</string>
+    <string name="ost_transfer_device_bound">Issued on another installation; the provider may require sign-in again</string>
+    <string name="ost_transfer_back_to_menu">Back</string>
+    <string name="ost_transfer_error_weak">Use a 6-digit PIN or a passphrase with at least 12 characters that is not only digits. Passphrases can use up to 1024 UTF-8 bytes.</string>
+    <string name="ost_transfer_error_decrypt">The file is damaged or the PIN/passphrase is wrong.</string>
+    <string name="ost_transfer_error_format">That is not an OpenStream provider login file.</string>
+    <string name="ost_transfer_error_version">That login file uses an unsupported version.</string>
+    <string name="ost_transfer_error_parameters">That login file uses unsupported security parameters.</string>
+    <string name="ost_transfer_error_too_large">That login file is larger than a provider login transfer can be.</string>
+    <string name="ost_transfer_error_truncated">That login file is incomplete.</string>
+    <string name="ost_transfer_error_provider">That login file contains a provider this build cannot import.</string>
+    <string name="ost_transfer_error_session">That login file contains an invalid provider session.</string>
+    <string name="ost_transfer_error_clock">The device clock is before January 1, 1970. Correct the date and time, then try again.</string>
+    <string name="ost_transfer_error_empty">Choose at least one provider to transfer.</string>
+    <string name="ost_transfer_error_expired">A login in that file has expired. Sign in again on the provider instead.</string>
+    <string name="ost_transfer_error_nonportable">That provider login is incomplete and cannot be transferred. Sign in again on the provider instead.</string>
+    <string name="ost_transfer_error_existing">This device already has a saved login for that provider. Sign out first, then import.</string>
+    <string name="ost_transfer_error_installation_id">This device could not confirm its saved installation identity. Check device storage and try again.</string>
+    <string name="ost_transfer_error_store_read">Saved provider logins could not be read. Check device storage, then retry.</string>
+    <string name="ost_transfer_error_store_write">The save could not be confirmed. Check the provider sessions before retrying to avoid importing twice.</string>
+    <string name="ost_transfer_error_busy">This transfer attempt was refused because another transfer or file save is still running. Wait for it to finish, then retry.</string>
+    <string name="ost_transfer_retry_discovery">Retry loading provider logins</string>
+    <string name="ost_transfer_loading_logins">Loading saved provider logins…</string>
+    <string name="ost_transfer_file_selected">File selected</string>
+    <string name="ost_transfer_export_saving">Saving…</string>
+    <string name="ost_transfer_export_no_picker">This device has no system file picker</string>
+    <string name="ost_transfer_export_local_note">You can save the encrypted file in Android/data/%1$s/files/OwnTV instead. Nothing is saved unless you confirm.</string>
+    <string name="ost_transfer_export_save_local">Save in app folder</string>
+    <string name="ost_transfer_export_local_done">Encrypted login saved to Android/data/%1$s/files/OwnTV/%2$s</string>
+    <string name="ost_transfer_import_pick_local">Choose an .ostv file from this device</string>
+    <string name="ost_transfer_import_browse_local">Browse local files</string>
+    <string name="ost_transfer_import_no_local_files">No app-accessible folder is available. Copy the .ostv file into OpenStream TV\'s own folder, or use another device.</string>
+    <string name="ost_transfer_import_local_note">Only folders OpenStream TV can access are shown. Copy the .ostv file into one of these folders, or use another device.</string>
+    <string name="ost_transfer_import_only_ostv">That file is not an .ostv provider login file.</string>
+    <string name="ost_transfer_error_encode">The encrypted login file could not be created.</string>
+    <string name="ost_transfer_error_file_too_large">That file is too large to be a provider login transfer.</string>
+    <string name="ost_transfer_error_read">The selected file could not be read.</string>
+    <string name="ost_transfer_error_write">The encrypted file could not be saved to that location.</string>
+    <string name="ost_transfer_error_match">The PINs or passphrases do not match.</string>
+    <string name="ost_transfer_error_choose_provider">Choose at least one signed-in provider.</string>
+</resources>

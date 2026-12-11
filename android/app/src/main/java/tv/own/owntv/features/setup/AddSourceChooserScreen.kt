@@ -22,6 +22,8 @@ fun AddSourceChooserScreen(
     onProviders: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onManualPlaylist: () -> Unit = onProviders,
+    onTypeFromPairedPhone: (() -> Unit)? = null,
 ) {
     val rowsFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { rowsFocus.requestFocus() } }
@@ -39,8 +41,7 @@ fun AddSourceChooserScreen(
         rowsFocus = rowsFocus,
         settingsRoot = false,
     ) {
-        // The only source this build can add is a native provider session. The upstream M3U,
-        // Xtream and Stalker forms and the LAN "from your phone" listener stay unreachable.
+        // Native providers remain available; manual/local playlist setup is an explicit fallback.
         val providers = stringResource(R.string.ost_providers_title)
         StageSettingRow(
             icon = OwnTVIcon.LIVE_TV,
@@ -50,5 +51,27 @@ fun AddSourceChooserScreen(
             onClick = onProviders,
             help = SettingHelp(providers, stringResource(R.string.ost_providers_subtitle), hints = hints),
         )
+        val playlistsTitle = stringResource(R.string.ost_add_playlist_title)
+        val playlistsHelp = stringResource(R.string.ost_add_playlist_local_import_note)
+        StageSettingRow(
+            icon = OwnTVIcon.PLAYLIST,
+            title = playlistsTitle,
+            desc = playlistsHelp,
+            value = SettingValue.Opens(null),
+            onClick = onManualPlaylist,
+            help = SettingHelp(playlistsTitle, playlistsHelp, hints = hints),
+        )
+        if (onTypeFromPairedPhone != null) {
+            val phoneTitle = stringResource(R.string.ost_type_from_paired_phone)
+            val phoneHelp = stringResource(R.string.ost_type_from_paired_phone_note)
+            StageSettingRow(
+                icon = OwnTVIcon.PHONE,
+                title = phoneTitle,
+                desc = phoneHelp,
+                value = SettingValue.Opens(null),
+                onClick = onTypeFromPairedPhone,
+                help = SettingHelp(phoneTitle, phoneHelp, hints = hints),
+            )
+        }
     }
 }

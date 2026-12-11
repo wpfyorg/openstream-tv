@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ost_type_from_paired_phone">Type from paired phone</string>
+    <string name="ost_type_from_paired_phone_note">Opens the M3U URL field. A paired Android TV remote keyboard may let you type on your phone; availability depends on the TV, remote app, and input method. No network form is started.</string>
+    <string name="ost_playlist_epg_url_optional">EPG URL (optional)</string>
+</resources>

@@ -470,13 +470,18 @@ private fun ProfileStep(onCreate: (name: String, avatarId: Int, isKids: Boolean,
     var choosingPicture by remember { mutableStateOf(false) }
     val nameFocus = rememberFirstFocus()
     val valid = name.isNotBlank() && (pin.isEmpty() || pin.length >= 4)
-    val nameLabel = stringResource(R.string.profiles_name)
+    val nameLabel = stringResource(R.string.ost_profile_name_required)
+    val instruction = stringResource(when {
+        name.isBlank() -> R.string.ost_profile_name_instruction
+        pin.isNotEmpty() && pin.length < 4 -> R.string.ost_profile_pin_instruction
+        else -> R.string.setup_profile_sub
+    })
     val pinLabel = stringResource(R.string.profiles_optional_pin)
     val fieldHelp = stringResource(R.string.settings_form_field_help)
     WizardFrame(
         step = WizardStep.PROFILE,
         title = stringResource(R.string.profiles_gate_title),
-        sub = stringResource(R.string.setup_profile_sub),
+        sub = instruction,
         back = WizardAction(stringResource(R.string.common_back), onBack),
         next = WizardAction(stringResource(R.string.setup_create_profile), { if (valid) onCreate(name, avatarId, isKids, pin.takeIf { it.isNotBlank() }, picture) }, enabled = valid),
     ) {
