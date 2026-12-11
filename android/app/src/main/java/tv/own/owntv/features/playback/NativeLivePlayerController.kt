@@ -540,7 +540,9 @@ internal class NativeLivePlayerController(
             prepared = true
             renewableMediaPrepared = resolution.playback.renewMediaUrlOnDenial
             val notify: (NativePlayerEvent) -> Unit = { event -> onEngineEvent(id, event) }
-            if (openProvider == ProviderId.JIOTV && resolution.playback.protocol == PlaybackProtocol.DASH &&
+            val rollingDash = openProvider == ProviderId.JIOTV ||
+                (openProvider == ProviderId.JIOTV_PLUS && tunes.allowsAuthRefresh)
+            if (rollingDash && resolution.playback.protocol == PlaybackProtocol.DASH &&
                 resolution.playback.renewMediaUrlOnDenial && resolution.playback.manifestUrl.isHttps
             ) {
                 val revision = resolution.revision
@@ -560,6 +562,9 @@ internal class NativeLivePlayerController(
                                     enterFailure(it, failureFor(PlaybackFailure.CHANNEL_DENIED))
                                 }
                                 PlaybackFailure.UNAUTHORIZED -> {
+                                    // A speculative TV+ request must not tear down a working stream.
+                                    // An actual media refusal still runs the bounded recovery above.
+                                    if (openProvider == ProviderId.JIOTV_PLUS) return@renew null
                                     if (tunes.allowsAuthRefresh && !recoveryUsed) {
                                         recoveryUsed = true
                                         startTune(index, recoverAuth = true, expectedRevision = revision)

@@ -855,6 +855,35 @@ class NativeLivePlayerControllerTest {
     }
 
     @Test
+    fun `JioTV plus rolls DASH without restarting and only a real interruption can cost a refresh`() = runBlocking {
+        val source = FakeTuneSource(ProviderId.JIOTV_PLUS).apply {
+            makePlayback = {
+                NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true)
+            }
+        }
+        val engine = FakeEngine()
+        val controller = controller(source, engine)
+        controller.open(ProviderId.JIOTV_PLUS, channels, "ch-1")
+        val renew = requireNotNull(engine.renewManifest)
+        repeat(3) { assertNotNull(renew()) }
+        source.failure = {
+            source.calls.last().takeIf { it.renewMediaUrl }?.let {
+                PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED, producingRevision = it.revision)
+            }
+        }
+        assertNull(renew())
+        assertEquals(1, engine.prepareCount)
+        assertTrue(source.calls.none { it.recoverAuth })
+        assertEquals(NativeLivePhase.PLAYING, controller.state.value?.phase)
+
+        engine.emit(NativePlayerEvent.Failed(NativePlaybackErrorReason.AUTH, 403))
+        assertEquals(1, source.calls.count { it.recoverAuth })
+        assertEquals(2, engine.prepareCount)
+        assertNull(renew()) // the replaced prepare cannot renew a second time
+        controller.close()
+    }
+
+    @Test
     fun `manifest renewal preserves the player and cannot apply after a source change`() = runBlocking {
         val source = FakeTuneSource().apply {
             makePlayback = { NativePlayback("https://media.example.test/live.mpd".toHttpUrl(), PlaybackProtocol.DASH, renewMediaUrlOnDenial = true) }
