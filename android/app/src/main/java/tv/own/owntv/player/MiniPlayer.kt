@@ -83,9 +83,9 @@ fun MiniPlayer(
     // mini-player lands focus on a button and reveals them.
     var focused by remember { mutableStateOf(false) }
     val controlsAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniControls")
-    // Back from inside the window hands focus back to the control the user came from — without this
-    // entering the mini player stranded you, which is half of why it was unreachable in the first place.
-    if (focused && onBack != null) BackHandler { onBack() }
+    // Back leaves focus first, then closes the mini player: an unfocused Back is how you get out of
+    // PiP without hunting for a control that only appears once the window already has focus.
+    BackHandler { if (focused) (onBack ?: onClose).invoke() else onClose() }
     // Small windows show the four verbs that matter and park the window ones behind the "more" tile.
     var windowCluster by remember { mutableStateOf(false) }
     val accent = hudAccent
@@ -98,6 +98,16 @@ fun MiniPlayer(
         // The window itself is the focus indicator: an accent rim the moment it holds focus.
         if (focused) {
             Box(Modifier.matchParentSize().border(2.dp, accent, RoundedCornerShape(14.dp)))
+        }
+
+        // Always-visible exit pair: fullscreen and close stay on screen even when the window is not
+        // focused, so leaving PiP never depends on discovering the focus-only control pill.
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MiniBtn(OwnTVIcon.EXPAND, onClick = onExpand)
+            MiniBtn(OwnTVIcon.CLOSE, onClick = onClose)
         }
 
         // Progress along the TOP edge — the bottom belongs to the pill and its shadow. Live streams
