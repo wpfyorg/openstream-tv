@@ -326,6 +326,9 @@ class ScaffoldContractTest {
             .substringBefore("    /** The bounded provider-order window")
         assertTrue(providerNumberTune.contains("clearPendingAddonPick()"))
         assertTrue(addonNumberTune.contains("clearPendingAddonPick()"))
+        // Clearing the gate must also restore a channel that was stopped in the background.
+        assertTrue(providerNumberTune.contains("nativeHost.foreground()"))
+        assertTrue(addonNumberTune.contains("nativeHost.foreground()"))
         // A provider:// placeholder cannot be handed to the recorder.
         assertTrue(live.contains("if (isProviderChannel(channel)) return"))
         assertTrue(live.contains("if (isProviderChannel(channel)) return null"))

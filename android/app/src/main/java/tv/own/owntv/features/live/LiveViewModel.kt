@@ -2334,8 +2334,10 @@ class LiveViewModel internal constructor(
                 zapList.directTune(current.id, tuned) { live.launch { playChannel(it) }.join() }
             } else {
                 // The dial is the viewer's latest pick. A pending Add-on frame gate must not
-                // open its earlier channel over this already-playing one.
+                // open its earlier channel over this one, and a background stop must not leave
+                // the accepted channel silent. Foreground is a no-op when it was still visible.
                 clearPendingAddonPick()
+                nativeHost.foreground()
             }
             return DirectTuneResult.Found(DirectTuneChannelInfo(tuned.number, tuned.name, tuned.logoUrl, restarted = restart))
         } catch (cancelled: CancellationException) {
@@ -2361,7 +2363,10 @@ class LiveViewModel internal constructor(
             if (!watchFullscreen(target, lineup)) return DirectTuneResult.Cancelled
         } else {
             // Accepting the dial supersedes an Add-on pick still waiting for its frame gate.
+            // If background stopped this channel, foreground restarts its media now; when it
+            // was never backgrounded, AddonDirectNativeTune.foreground() returns immediately.
             clearPendingAddonPick()
+            nativeHost.foreground()
         }
         return DirectTuneResult.Found(DirectTuneChannelInfo(target.number, target.name, target.logoUrl, restarted = restart))
     }
