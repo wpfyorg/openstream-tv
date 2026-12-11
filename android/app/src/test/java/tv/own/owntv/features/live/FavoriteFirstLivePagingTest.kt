@@ -25,4 +25,27 @@ class FavoriteFirstLivePagingTest {
         val args = favoriteFirstLiveArgs(listOf(2, 1), 7)
         assertFalse(args == favoriteFirstLiveArgs(listOf(2, 1), 8))
     }
+
+    @Test fun `refresh translates a retained anchor through page keys instead of returning the presented index`() {
+        val pages = listOf(
+            FavoriteFirstRefreshPage(size = 80, prevKey = null, nextKey = 80),
+            FavoriteFirstRefreshPage(size = 80, prevKey = 0, nextKey = 160),
+        )
+        assertEquals(0, favoriteFirstRefreshOffset(pages, 70))
+        assertEquals(80, favoriteFirstRefreshOffset(pages, 90))
+        assertEquals(null, favoriteFirstRefreshOffset(emptyList(), 0))
+    }
+
+    @Test fun `dropped early pages still refresh at the retained global offset`() {
+        val retained = listOf(FavoriteFirstRefreshPage(size = 80, prevKey = 80, nextKey = 240))
+        assertEquals(160, favoriteFirstRefreshOffset(retained, 5))
+        assertEquals(null, favoriteFirstRefreshOffset(retained, 80))
+    }
+
+    @Test fun `a final short page uses its prevKey and a stale unaligned page snaps back to a boundary`() {
+        val last = FavoriteFirstRefreshPage(size = 20, prevKey = 80, nextKey = null)
+        assertEquals(160, favoriteFirstRefreshOffset(listOf(last), 5))
+        val unaligned = FavoriteFirstRefreshPage(size = 80, prevKey = 10, nextKey = 170)
+        assertEquals(80, favoriteFirstRefreshOffset(listOf(unaligned), 5))
+    }
 }

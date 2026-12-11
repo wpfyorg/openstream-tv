@@ -17,6 +17,42 @@ import tv.own.owntv.core.database.entity.ChannelEntity
  * Explicit A-Z, Catch-up and search keep their existing query. Manual folder/custom/favourite order
  * is also untouched: this only replaces the no-search All query in PLAYLIST mode.
  */
+/** One source page for offset-key refresh tests; no UI or database state. */
+internal data class FavoriteFirstRefreshPage(val size: Int, val prevKey: Int?, val nextKey: Int?)
+
+/**
+ * The offset page size. It matches the pager's pageSize so every returned page, refresh or
+ * prepend has the same boundary; initialLoadSize (120) is a request, not a promise, and returning
+ * a smaller first page is valid. A fixed boundary is what makes prevKey exact after a refresh.
+ */
+internal const val FAVORITE_FIRST_PAGE_SIZE = 80
+
+/**
+ * The database offset of the page containing [anchorPosition], or null for an empty page list.
+ * Paging presents only retained pages after maxSize drops earlier ones; its anchor is relative to
+ * those pages, never to the SQL result. Start from the retained keys, then keep the returned key on
+ * a page boundary so every later prepend joins the following page without a gap.
+ */
+internal fun favoriteFirstRefreshOffset(
+    pages: List<FavoriteFirstRefreshPage>,
+    anchorPosition: Int?,
+): Int? {
+    val anchor = anchorPosition ?: return null
+    if (pages.isEmpty() || anchor < 0) return null
+    var seen = 0
+    for (page in pages) {
+        if (page.size <= 0) continue
+        if (anchor < seen + page.size) {
+            val start = page.nextKey?.minus(page.size)
+                ?: page.prevKey?.plus(FAVORITE_FIRST_PAGE_SIZE)
+                ?: 0
+            return start - (start % FAVORITE_FIRST_PAGE_SIZE)
+        }
+        seen += page.size
+    }
+    return null
+}
+
 internal class FavoriteFirstLivePagingSource(
     private val database: RoomDatabase,
     private val sourceOrder: List<Long>,
@@ -34,15 +70,15 @@ internal class FavoriteFirstLivePagingSource(
         registerInvalidatedCallback { database.invalidationTracker.removeObserver(observer) }
     }
 
-    override fun getRefreshKey(state: PagingState<Int, ChannelEntity>): Int? {
-        // Paging keys are source offsets, so the focused row's global position is the exact
-        // refresh offset. It does not need a second full-table COUNT to resolve a page.
-        return state.anchorPosition
-    }
+    override fun getRefreshKey(state: PagingState<Int, ChannelEntity>): Int? =
+        favoriteFirstRefreshOffset(
+            state.pages.map { FavoriteFirstRefreshPage(it.data.size, it.prevKey, it.nextKey) },
+            state.anchorPosition,
+        )
 
     override suspend fun load(params: LoadParams<Int>): PagingSource.LoadResult<Int, ChannelEntity> {
         val offset = params.key ?: 0
-        val limit = params.loadSize
+        val limit = FAVORITE_FIRST_PAGE_SIZE
         return try {
             val rows = withContext(Dispatchers.IO) {
                 val sql = query + " LIMIT ? OFFSET ?"
@@ -50,8 +86,8 @@ internal class FavoriteFirstLivePagingSource(
                 database.query(sql, args).use { cursor -> readChannels(cursor) }
             }
             if (invalid) return PagingSource.LoadResult.Invalid()
-            val previous = (offset - limit).takeIf { it >= 0 }
-            val next = (offset + rows.size).takeIf { rows.size == limit }
+            val previous = (offset - FAVORITE_FIRST_PAGE_SIZE).takeIf { it >= 0 }
+            val next = (offset + rows.size).takeIf { rows.size == FAVORITE_FIRST_PAGE_SIZE }
             PagingSource.LoadResult.Page(rows, previous, next)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
