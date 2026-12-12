@@ -33,6 +33,16 @@
     <string name="ost_update_no_native_release">No signed native Android release is published yet. You are running the newest available build.</string>
     <string name="ost_update_installing">Waiting for Android to confirm the install…</string>
     <string name="ost_update_cancel_install">Cancel install</string>
+    <!-- The per-app "install unknown apps" grant is a settings screen, not a permission dialog, and
+         no install path works without it. Ask for it before the download, not after a refusal. -->
+    <string name="ost_update_permission_body">Android only installs updates from apps you allow. Allow OpenStream TV, then the update installs.</string>
+    <string name="ost_update_allow_installs">Allow installs</string>
+    <!-- The fallback for TV boxes with no system installer UI: another app on the device installs it. -->
+    <string name="ost_update_installer_opened">%1$s is installing the update. Finish it there; OpenStream TV restarts with the new version.</string>
+    <string name="ost_update_installer_open_short">Android’s installer is open. Finish the update there.</string>
+    <string name="ost_update_installer_fallback_name">Android’s installer</string>
+    <string name="ost_update_use_device_installer">Device installer</string>
+    <string name="ost_update_no_installer">This device has no app that can install an APK. Download the release from GitHub, or install it with ADB from a computer.</string>
     <string name="ost_update_install_debug_build">This is a test build, so it will not install a signed release over itself. Install the signed release from GitHub once, then updates can be offered.</string>
     <string name="ost_update_install_debuggable">This installed build is debuggable, so Android will not replace it with a signed release.</string>
     <string name="ost_update_install_incompatible_sdk">This release needs a newer version of Android than this device runs.</string>

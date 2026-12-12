@@ -68,6 +68,13 @@
             <action android:name="android.intent.action.CREATE_DOCUMENT" />
             <data android:mimeType="*/*" />
         </intent>
+        <!-- The in-app update hands its APK to whichever app installs packages here. Without this the
+             installer is invisible to resolveActivity on Android 11+, even when startActivity reaches
+             it; the launch is what matters, the declaration is what lets the dialog name it. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
     </queries>
 
     <application

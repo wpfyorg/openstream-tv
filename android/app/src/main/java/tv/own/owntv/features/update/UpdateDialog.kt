@@ -27,6 +27,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
@@ -55,9 +56,17 @@ import kotlinx.coroutines.launch
 fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
     val manager: AppUpdateManager = koinInject()
     val state by manager.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val focus = remember { FocusRequester() }
     val notesScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    // Closing while Android still waits for the install grant must not pin the permission text to
+    // the update card: put the request aside so the release stays available and asking again checks
+    // the grant first. No-op in every other state.
+    val dismiss: () -> Unit = {
+        manager.deferInstallPermission()
+        onDismiss()
+    }
 
     LaunchedEffect(Unit) {
         if (checkOnOpen) manager.check()
@@ -65,7 +74,8 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
     LaunchedEffect(state) {
         if (state is AppUpdateManager.State.Available || state is AppUpdateManager.State.UpToDate ||
             state is AppUpdateManager.State.NoNativeRelease || state is AppUpdateManager.State.Failed ||
-            state is AppUpdateManager.State.Installing
+            state is AppUpdateManager.State.Installing || state is AppUpdateManager.State.NeedsInstallPermission ||
+            state is AppUpdateManager.State.InstallerOpened
         ) {
             runCatching { focus.requestFocus() }
         }
@@ -76,7 +86,7 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
     tv.own.owntv.ui.stage.StagePopup(
         // While installing, Back/outside must not hide the only Cancel escape. The button remains
         // the explicit way out; a terminal callback closes the dialog through its state.
-        onDismiss = { if (!installing) onDismiss() },
+        onDismiss = { if (!installing) dismiss() },
         dismissOnBackPress = !installing,
         title = stringResource(R.string.update_title),
         width = 900.mpx,
@@ -95,17 +105,27 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
         buttons = if (busy) null else ({
             when (val s = state) {
                 AppUpdateManager.State.UpToDate ->
-                    StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
+                    StageButton(stringResource(R.string.settings_close), onClick = dismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 AppUpdateManager.State.NoNativeRelease ->
-                    StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
+                    StageButton(stringResource(R.string.settings_close), onClick = dismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 is AppUpdateManager.State.Available -> {
-                    StageButton(stringResource(R.string.update_later), onClick = onDismiss, height = 56.mpx, textSize = 19)
+                    StageButton(stringResource(R.string.update_later), onClick = dismiss, height = 56.mpx, textSize = 19)
                     StageButton(stringResource(R.string.update_now), onClick = { manager.downloadAndInstall() }, icon = OwnTVIcon.DOWNLOADS, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 }
                 is AppUpdateManager.State.Failed -> {
-                    StageButton(stringResource(R.string.settings_close), onClick = onDismiss, height = 56.mpx, textSize = 19)
+                    StageButton(stringResource(R.string.settings_close), onClick = dismiss, height = 56.mpx, textSize = 19)
+                    // Offered only when the APK is still staged: the session failed, the download did not.
+                    if (manager.hasStagedUpdate()) {
+                        StageButton(stringResource(R.string.ost_update_use_device_installer), onClick = { manager.useDeviceInstaller() }, icon = OwnTVIcon.EXTERNAL, height = 56.mpx, textSize = 19)
+                    }
                     StageButton(stringResource(R.string.update_try_again), onClick = { manager.retry() }, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 }
+                is AppUpdateManager.State.NeedsInstallPermission -> {
+                    StageButton(stringResource(R.string.update_later), onClick = dismiss, height = 56.mpx, textSize = 19)
+                    StageButton(stringResource(R.string.ost_update_allow_installs), onClick = { UpdateInstaller.openPermissionSettings(context) }, icon = OwnTVIcon.SETTINGS, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
+                }
+                is AppUpdateManager.State.InstallerOpened ->
+                    StageButton(stringResource(R.string.settings_close), onClick = dismiss, height = 56.mpx, textSize = 19, tinted = true, modifier = Modifier.focusRequester(focus))
                 is AppUpdateManager.State.Installing ->
                     StageButton(stringResource(R.string.ost_update_cancel_install), onClick = { manager.cancelInstall() }, height = 56.mpx, textSize = 19, modifier = Modifier.focusRequester(focus))
                 else -> Unit
@@ -154,6 +174,16 @@ fun UpdateDialog(onDismiss: () -> Unit, checkOnOpen: Boolean = false) {
                 }
                 Text(stringResource(R.string.update_installer), style = body, color = StageColors.Muted, modifier = Modifier.padding(top = 10.mpx))
             }
+            is AppUpdateManager.State.NeedsInstallPermission -> Text(
+                stringResource(R.string.ost_update_permission_body), style = body, color = StageColors.Muted,
+            )
+            is AppUpdateManager.State.InstallerOpened -> Text(
+                stringResource(
+                    R.string.ost_update_installer_opened,
+                    s.installerLabel ?: stringResource(R.string.ost_update_installer_fallback_name),
+                ),
+                style = body, color = StageColors.Muted,
+            )
             is AppUpdateManager.State.Failed -> Text(updateFailureText(s.failure), style = body, color = StageColors.Muted)
         }
     }

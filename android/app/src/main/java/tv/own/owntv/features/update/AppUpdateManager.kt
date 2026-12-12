@@ -51,6 +51,11 @@ import tv.own.owntv.core.settings.SettingsRepository
  *    minSdk from the downloaded APK before opening a PackageInstaller session; and
  *  - forces Android's user-confirmation install flow. Nothing installs quietly.
  *
+ * A TV box with no system installer UI cannot finish a PackageInstaller confirmation, so that path
+ * has two fallbacks: the per-app "install unknown apps" grant is requested before the download,
+ * and a session that cannot confirm hands the same APK to whichever app installs packages on the
+ * device ([UpdateInstaller]). Both keep Android's own confirmation and signature check.
+ *
  * It never touches providers, OTPs, ADB or a user-supplied URL.
  */
 internal class AppUpdateManager(
@@ -70,6 +75,8 @@ internal class AppUpdateManager(
         data object DamagedDownload : Failure
         data object DownloadTooLarge : Failure
         data object Install : Failure
+        /** No install path exists on this device: no session service and nothing that opens an APK. */
+        data object NoInstaller : Failure
         data class InstallRejected(val message: String?) : Failure
         data class UnsafeInstall(val reason: UnsafeInstallReason) : Failure
     }
@@ -81,6 +88,10 @@ internal class AppUpdateManager(
         data object NoNativeRelease : State
         data class Available(val info: NativeRelease) : State
         data class Downloading(val percent: Int) : State
+        /** Android has not been told this app may install its own updates yet. */
+        data class NeedsInstallPermission(val info: NativeRelease) : State
+        /** Another app owns the install now; this process waits to be replaced by it. */
+        data class InstallerOpened(val info: NativeRelease, val installerLabel: String?) : State
         data class Installing(val info: NativeRelease) : State
         data class Failed(val failure: Failure, val retryInfo: NativeRelease? = null) : State
     }
@@ -97,6 +108,15 @@ internal class AppUpdateManager(
      */
     private val _confirmation = MutableStateFlow<Intent?>(null)
     val confirmation: StateFlow<Intent?> = _confirmation.asStateFlow()
+
+    /**
+     * The downloaded APK waiting to be handed to the device's own installer app, for a foreground
+     * Activity to open. Like [confirmation] it is launched by the Activity, never from the
+     * Application context: Android 14+ drops a background installer launch without a word, and a
+     * dropped launch is exactly what left the session path stuck.
+     */
+    private val _handOff = MutableStateFlow<File?>(null)
+    val handOff: StateFlow<File?> = _handOff.asStateFlow()
 
     /** Bounds how long a confirmation can wait for the app to come back before it is abandoned. */
     private var confirmationTimeout: Job? = null
@@ -134,6 +154,13 @@ internal class AppUpdateManager(
     @Volatile
     private var pendingRelease: NativeRelease? = null
 
+    /**
+     * The downloaded APK while an install path can still need it. Kept across a hand-off (the other
+     * app reads it after this process is out of the way) and deleted once nothing can use it.
+     */
+    @Volatile
+    private var pendingApk: File? = null
+
     init {
         // A process that died mid-install can leave a staged APK in the cache; never reuse it.
         cleanupStaleUpdateFiles()
@@ -141,7 +168,9 @@ internal class AppUpdateManager(
 
     fun check() {
         val current = _state.value
-        if (current is State.Checking || current is State.Downloading || current is State.Installing) return
+        if (current is State.Checking || current is State.Downloading || current is State.Installing ||
+            current is State.InstallerOpened || current is State.NeedsInstallPermission
+        ) return
         if (pendingSessionId != null) return
         if (!_state.compareAndSet(current, State.Checking)) return
         scope.launch { actionLock.withLock { runCheck() } }
@@ -174,6 +203,12 @@ internal class AppUpdateManager(
 
     fun downloadAndInstall() {
         val current = _state.value as? State.Available ?: return
+        // Ask for the per-app install grant before any download, not after Android refuses the
+        // session: the grant is a settings screen, and 60 MB spent before it is spent twice.
+        if (needsInstallPermission()) {
+            _state.value = State.NeedsInstallPermission(current.info)
+            return
+        }
         if (!_state.compareAndSet(current, State.Downloading(0))) return
         val info = current.info
         val generation = synchronized(installLock) { ++installGeneration }
@@ -221,7 +256,10 @@ internal class AppUpdateManager(
                 _state.value = State.Failed(failureFor(error, checking = false), info)
             }
         } finally {
-            downloaded?.delete()
+            // Keep the APK only when an install path can still use it: the device-installer retry,
+            // or a hand-off the Activity has not opened yet. Everything else goes now, not at the
+            // next launch.
+            if (pendingApk !== downloaded) downloaded?.delete()
         }
     }
 
@@ -238,7 +276,7 @@ internal class AppUpdateManager(
 
     fun reset() {
         when (_state.value) {
-            is State.Checking, is State.Downloading, is State.Installing -> return
+            is State.Checking, is State.Downloading, is State.Installing, is State.InstallerOpened -> return
             else -> _state.value = State.Idle
         }
     }
@@ -261,33 +299,140 @@ internal class AppUpdateManager(
     }
 
     /**
+     * Called when the app comes back to the foreground. Two transitions belong here: after the
+     * "install unknown apps" screen it continues the install the user already asked for, and after
+     * a hand-off to another installer app it turns the card back into an available update. A
+     * completed install never reaches this point — Android restarts the process with the new APK.
+     */
+    fun onForeground() {
+        when (val state = _state.value) {
+            is State.NeedsInstallPermission -> {
+                if (needsInstallPermission()) return
+                _state.value = State.Available(state.info)
+                downloadAndInstall()
+            }
+            is State.InstallerOpened -> _state.value = State.Available(state.info)
+            else -> Unit
+        }
+    }
+
+    /**
+     * True when the failure still holds both the APK and the release it belongs to, so the same
+     * download can be handed to the device installer instead of being fetched again.
+     */
+    fun hasStagedUpdate(): Boolean {
+        val failed = _state.value as? State.Failed ?: return false
+        return failed.retryInfo != null && pendingApk?.isFile == true
+    }
+
+    /**
+     * Puts the permission request aside without losing the update: closing the dialog while Android
+     * still waits to be told this app may install must not pin the permission text to the update
+     * card for the rest of the process. The release returns to Available, and asking again checks
+     * the grant first.
+     */
+    fun deferInstallPermission() {
+        synchronized(installLock) {
+            val state = _state.value as? State.NeedsInstallPermission ?: return
+            _state.value = State.Available(state.info)
+        }
+    }
+
+    /**
+     * Retries the pending update through the device's own installer app — the path that works on
+     * boxes whose PackageInstaller confirmation UI is missing. The staged APK is reused, so this
+     * does not download the release again.
+     */
+    fun useDeviceInstaller() {
+        synchronized(installLock) {
+            val failed = _state.value as? State.Failed ?: return
+            val info = failed.retryInfo ?: return
+            if (pendingApk?.isFile != true) return
+            requestHandOffLocked(info)
+        }
+    }
+
+    /**
+     * Result of the foreground Activity's hand-off, or of any app at all when [opened] is null.
+     * Only that case is a dead end: the device has neither a session service nor an app that opens
+     * an APK, so the failure says so instead of leaving a spinner behind.
+     */
+    fun onHandOffFinished(opened: ExternalInstaller?) {
+        synchronized(installLock) {
+            // A cancel or a newer attempt owns the state when it already took the request back.
+            if (_handOff.value == null) return
+            _handOff.value = null
+            val info = pendingRelease
+            if (opened != null && info != null) {
+                Log.i(TAG, "update handed to ${opened.packageName ?: "the device installer"}")
+                _state.value = State.InstallerOpened(info, opened.label)
+                return
+            }
+            failWith(Failure.NoInstaller)
+        }
+    }
+
+    /**
+     * Publishes the staged APK for the foreground Activity to hand to the device's installer, and
+     * gives up the PackageInstaller session: the device cannot open its confirmation activity, so
+     * the callback this process waits for will never arrive.
+     */
+    private fun requestHandOff(info: NativeRelease?): Boolean =
+        synchronized(installLock) { requestHandOffLocked(info) }
+
+    /**
+     * [info] is passed explicitly because a failed session clears [pendingRelease] before asking for
+     * the hand-off; reading it here would publish a request the Activity can open but cannot report
+     * on, and [onHandOffFinished] would then delete the APK the installer is reading.
+     */
+    private fun requestHandOffLocked(info: NativeRelease?): Boolean {
+        val release = info ?: pendingRelease
+        val apk = pendingApk?.takeIf { it.isFile }
+        if (!UpdateInstallerPolicy.canHandOff(apk != null, release != null)) return false
+        pendingSessionId?.let(::abandonSession)
+        pendingSessionId = null
+        pendingRelease = release
+        confirmationTimeout?.cancel()
+        confirmationTimeout = null
+        _confirmation.value = null
+        _handOff.value = apk
+        return true
+    }
+
+    /**
      * Called by the foreground Activity after it launched [confirmation] (or failed to). A successful
      * launch replaces the pre-launch timer with a bounded post-launch watchdog; the system installer
      * owns the session, but a dropped terminal callback must not leave [State.Installing] forever.
+     *
+     * A failed launch is the stripped-box case: no installer activity exists to confirm the
+     * session, so the APK goes to the device's own installer app instead of failing outright.
      */
     fun onConfirmationLaunched(launched: Boolean) {
         synchronized(installLock) {
             val pending = _confirmation.value ?: return
+            if (!_confirmation.compareAndSet(pending, null)) return
             if (!launched) {
-                if (_confirmation.compareAndSet(pending, null)) failInstall(null)
+                if (requestHandOffLocked(pendingRelease)) {
+                    Log.i(TAG, "no installer confirmation activity; using the device installer")
+                } else {
+                    failInstall(null)
+                }
                 return
             }
-            if (_confirmation.compareAndSet(pending, null)) {
-                confirmationTimeout?.cancel()
-                val sessionId = pendingSessionId
-                if (sessionId == null) {
-                    failInstall(null)
-                } else {
-                    // A launched installer is not proof of a terminal callback. Keep a bounded
-                    // post-launch watchdog so a dropped STATUS_SUCCESS/ABORTED (or an installer
-                    // Activity dismissed by the OEM) cannot leave Installing stuck for the process.
-                    confirmationTimeout = scope.launch {
-                        delay(INSTALL_WATCHDOG_MS)
-                        expireInstall(
-                            sessionId,
-                            "install result did not arrive after the confirmation was opened",
-                        )
-                    }
+            confirmationTimeout?.cancel()
+            val sessionId = pendingSessionId
+            if (sessionId == null) {
+                failInstall(null)
+            } else {
+                // A launched installer is not proof of a terminal callback. Keep a bounded
+                // post-launch watchdog so a dropped STATUS_SUCCESS/ABORTED (or an installer
+                // Activity dismissed by the OEM) cannot leave Installing stuck for the process.
+                confirmationTimeout = scope.launch {
+                    delay(INSTALL_WATCHDOG_MS)
+                    expireInstall(
+                        sessionId,
+                        "install result did not arrive after the confirmation was opened",
+                    )
                 }
             }
         }
@@ -322,7 +467,8 @@ internal class AppUpdateManager(
             }
             else -> {
                 Log.w(TAG, "install refused status=$status")
-                failInstall(message)
+                // Keep the APK: the same release can still be installed by the device installer.
+                failInstall(message, keepApk = true)
             }
         }
     }
@@ -370,7 +516,7 @@ internal class AppUpdateManager(
             Log.w(TAG, reason)
             pendingSessionId?.let(::abandonSession)
             val info = pendingRelease
-            clearPending()
+            clearPending(keepApk = true)
             _state.value = State.Failed(Failure.InstallRejected(null), info)
         }
     }
@@ -380,17 +526,29 @@ internal class AppUpdateManager(
         if (cancelled) throw InstallCancelledException()
     }
 
-    private fun failInstall(message: String?) {
+    private fun failInstall(message: String?, keepApk: Boolean = false) = failWith(
+        Failure.InstallRejected(message?.takeIf { it.isNotBlank() }),
+        keepApk,
+    )
+
+    private fun failWith(failure: Failure, keepApk: Boolean = false) {
         synchronized(installLock) {
             pendingSessionId?.let(::abandonSession)
             val info = pendingRelease
-            clearPending()
-            _state.value = State.Failed(
-                Failure.InstallRejected(message?.takeIf { it.isNotBlank() }),
-                info,
-            )
+            clearPending(keepApk)
+            _state.value = State.Failed(failure, info)
         }
     }
+
+    /**
+     * Android 8+ gates installs per source app. Without the grant every install path — session or
+     * hand-off — fails with a permission error that names nothing the user can act on, so the
+     * updater asks for the grant first.
+     */
+    private fun needsInstallPermission(): Boolean = UpdateInstallerPolicy.needsInstallPermission(
+        Build.VERSION.SDK_INT,
+        UpdateInstaller.canRequestPackageInstalls(context),
+    )
 
     private fun readReleaseJson(): String {
         val request = Request.Builder()
@@ -547,7 +705,20 @@ internal class AppUpdateManager(
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
 
-        val sessionId = installer.createSession(params)
+        synchronized(installLock) {
+            if (installGeneration != generation) throw InstallCancelledException()
+            pendingApk = apk
+        }
+        val sessionId = try {
+            installer.createSession(params)
+        } catch (error: Exception) {
+            // Some TV boxes ship no working session service at all: same breakage as a missing
+            // confirmation activity, so take the device-installer path before failing the download.
+            Log.w(TAG, "install session unavailable: ${error.javaClass.simpleName}")
+            if (requestHandOff(info)) return
+            deleteStagedApk()
+            throw InstallException()
+        }
         // A cancel that landed while the session was being created owns the outcome: abandon this
         // session before it can be written or committed, then let performInstall keep the restored
         // Available state instead of overwriting it with a failure.
@@ -597,10 +768,16 @@ internal class AppUpdateManager(
                 val cancelled = synchronized(installLock) {
                     val stale = installGeneration != generation
                     abandonSession(sessionId)
-                    if (!stale) clearPending()
+                    if (!stale) clearPending(keepApk = true)
                     stale || error is InstallCancelledException
                 }
-                throw if (cancelled) InstallCancelledException() else InstallException()
+                if (cancelled) throw InstallCancelledException()
+                // A session that cannot be written or committed is the same stripped-box breakage:
+                // hand the APK to the device's installer instead of failing the download. The release
+                // travels with the request: clearPending above dropped it so the APK would survive.
+                if (requestHandOff(info)) return
+                deleteStagedApk()
+                throw InstallException()
             }
             // The commit succeeded; the receiver owns the outcome even if close() reported an error.
             Log.w(TAG, "install committed; waiting for callback: ${error.javaClass.simpleName}")
@@ -611,12 +788,21 @@ internal class AppUpdateManager(
         runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
     }
 
-    private fun clearPending() {
+    private fun clearPending(keepApk: Boolean = false) {
         pendingSessionId = null
         pendingRelease = null
         confirmationTimeout?.cancel()
         confirmationTimeout = null
         _confirmation.value = null
+        _handOff.value = null
+        if (!keepApk) deleteStagedApk()
+    }
+
+    private fun deleteStagedApk() {
+        synchronized(installLock) {
+            pendingApk?.let { runCatching { it.delete() } }
+            pendingApk = null
+        }
     }
 
     private fun cleanupStaleUpdateFiles() {

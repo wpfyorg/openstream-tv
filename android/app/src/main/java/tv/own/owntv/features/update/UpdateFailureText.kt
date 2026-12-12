@@ -16,6 +16,7 @@ internal fun updateFailureText(failure: AppUpdateManager.Failure): String = when
     AppUpdateManager.Failure.EmptyDownload -> stringResource(R.string.update_empty_download)
     AppUpdateManager.Failure.DownloadNetwork -> stringResource(R.string.update_failed_download)
     AppUpdateManager.Failure.Install -> stringResource(R.string.update_install_failed)
+    AppUpdateManager.Failure.NoInstaller -> stringResource(R.string.ost_update_no_installer)
     is AppUpdateManager.Failure.NotEnoughSpace -> stringResource(
         R.string.update_not_enough_space,
         Formatter.formatShortFileSize(LocalContext.current, failure.requiredBytes),

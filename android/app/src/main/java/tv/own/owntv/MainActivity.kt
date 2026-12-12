@@ -148,6 +148,11 @@ open class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         handOff.onActivityResumed()
+        // Back from the "install unknown apps" screen, the device installer, or a translucent
+        // resolver that never stopped this Activity: continue or clear the install the user already
+        // asked for. onStart alone misses the resolver case, where cancelling returns through
+        // onResume with no start in between. A completed update restarts the process instead.
+        updates.onForeground()
     }
 
     /** Every screen this activity opens (a trailer in YouTube, a system settings page) is a hand-off. */
@@ -204,6 +209,19 @@ open class MainActivity : ComponentActivity() {
                     if (confirmation != null) {
                         val launched = runCatching { startActivity(confirmation) }.isSuccess
                         updates.onConfirmationLaunched(launched)
+                    }
+                }
+            }
+        }
+        // The same rule for the fallback: when the box has no installer confirmation activity, the
+        // APK goes to whichever app installs packages here, and this Activity is what opens it.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                updates.handOff.collect { apk ->
+                    if (apk != null) {
+                        updates.onHandOffFinished(
+                            tv.own.owntv.features.update.UpdateInstaller.openExternalInstaller(this@MainActivity, apk),
+                        )
                     }
                 }
             }
