@@ -28,7 +28,7 @@ internal fun EventTime.itemTag(): Any? =
         timeline.getWindow(windowIndex, Timeline.Window()).mediaItem.localConfiguration?.tag
     else null
 
-/** Installed only in debug. All offsets use Media3's elapsed-realtime clock, not host/log arrival time. */
+/** Installed only in debug or diagnostic builds. All offsets use Media3's elapsed-realtime clock, not host/log arrival time. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NativeStartupAnalytics : AnalyticsListener {
     private var current: NativeStartupWindow? = null

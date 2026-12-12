@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,8 @@ fun MiniPlayer(
     entryFocusRequester: FocusRequester? = null,
     /** Back while the mini player holds focus — the shell returns focus to wherever it came from. */
     onBack: (() -> Unit)? = null,
+    /** Settings, search or an exit dialog owns Back: do not intercept it while that is on screen. */
+    shellOwnsBack: Boolean = false,
 ) {
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val meta by player.currentMeta.collectAsStateWithLifecycle()
@@ -82,12 +85,20 @@ fun MiniPlayer(
     // video. The controls stay composed (and focusable) even when hidden, so pressing toward the
     // mini-player lands focus on a button and reveals them.
     var focused by remember { mutableStateOf(false) }
-    val controlsAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniControls")
-    // Back from inside the window hands focus back to the control the user came from — without this
-    // entering the mini player stranded you, which is half of why it was unreachable in the first place.
-    if (focused && onBack != null) BackHandler { onBack() }
+    // The pill stays visible at rest so the exit verbs are discoverable; focus only brightens it.
+    // The title stays focus-only, because it would otherwise sit over the picture permanently.
+    val controlsAlpha by animateFloatAsState(if (focused) 1f else 0.55f, label = "miniControls")
+    val titleAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "miniTitle")
+    // Back leaves focus first, then closes the mini player: an unfocused Back is how you get out of
+    // PiP without hunting for a control that only appears once the window already has focus.
+    BackHandler(enabled = !shellOwnsBack || focused) {
+        if (focused) (onBack ?: onClose).invoke() else onClose()
+    }
     // Small windows show the four verbs that matter and park the window ones behind the "more" tile.
     var windowCluster by remember { mutableStateOf(false) }
+    // Leaving the window collapses the "more" cluster, so focus never returns to a tile that hides
+    // the fullscreen and close buttons.
+    LaunchedEffect(focused) { if (!focused) windowCluster = false }
     val accent = hudAccent
 
     BoxWithConstraints(modifier = modifier.onFocusChanged { focused = it.hasFocus }.focusGroup()) {
@@ -99,6 +110,7 @@ fun MiniPlayer(
         if (focused) {
             Box(Modifier.matchParentSize().border(2.dp, accent, RoundedCornerShape(14.dp)))
         }
+
 
         // Progress along the TOP edge — the bottom belongs to the pill and its shadow. Live streams
         // have no duration, so the hairline simply isn't there.
@@ -116,7 +128,7 @@ fun MiniPlayer(
         }
 
         Row(
-            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().alpha(controlsAlpha)
+            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().alpha(titleAlpha)
                 .background(Brush.verticalGradient(listOf(hudShade(0.6f), Color.Transparent)))
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         ) {
@@ -173,6 +185,8 @@ fun MiniPlayer(
                     if (showAudioMode) MiniBtn(OwnTVIcon.HEADPHONES, onClick = onAudioMode)
                     MiniBtn(OwnTVIcon.ZOOM, onClick = onCycleSize)
                     MiniBtn(OwnTVIcon.PIP, onClick = onCyclePosition)
+                    MiniBtn(OwnTVIcon.EXPAND, onClick = onExpand)
+                    MiniBtn(OwnTVIcon.CLOSE, onClick = onClose)
                     MiniBtn(OwnTVIcon.MORE, active = true) { windowCluster = false }
                 }
                 else -> {

@@ -92,6 +92,13 @@ internal enum class ProviderActionTone { PRIMARY, DANGER }
 @Composable
 internal fun providerActions(row: ProviderRow, vm: ProviderManagerViewModel): List<ProviderAction> {
     if (!row.supported) return emptyList()
+    val signOutAction = ProviderAction(
+        label = stringResource(R.string.ost_providers_sign_out),
+        onClick = { vm.logout(row.provider) },
+        tone = ProviderActionTone.DANGER,
+    )
+    // A beta provider cannot be signed in to, but an existing session must still be signable-out.
+    if (row.beta) return if (row.signedIn) listOf(signOutAction) else emptyList()
     if (!row.signedIn) {
         return listOf(
             ProviderAction(
@@ -102,7 +109,6 @@ internal fun providerActions(row: ProviderRow, vm: ProviderManagerViewModel): Li
         )
     }
     val makeActive = stringResource(R.string.ost_providers_make_active)
-    val signOut = stringResource(R.string.ost_providers_sign_out)
     return buildList {
         if (!row.active) {
             add(
@@ -113,13 +119,7 @@ internal fun providerActions(row: ProviderRow, vm: ProviderManagerViewModel): Li
                 ),
             )
         }
-        add(
-            ProviderAction(
-                label = signOut,
-                onClick = { vm.logout(row.provider) },
-                tone = ProviderActionTone.DANGER,
-            ),
-        )
+        add(signOutAction)
     }
 }
 
@@ -139,6 +139,8 @@ internal fun providerName(provider: ProviderId): String = stringResource(
 
 @Composable
 internal fun statusLine(row: ProviderRow): String = when {
+    row.active && row.beta -> stringResource(R.string.ost_providers_active_beta)
+    row.beta -> stringResource(R.string.ost_providers_beta_soon)
     !row.supported -> stringResource(R.string.ost_providers_not_available)
     row.active -> row.accountHint?.let { stringResource(R.string.ost_providers_active_with, it) }
         ?: stringResource(R.string.ost_providers_active)

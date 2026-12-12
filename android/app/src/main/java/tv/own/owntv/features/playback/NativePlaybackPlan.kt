@@ -429,8 +429,8 @@ internal class NativeHlsDataSourceFactory(
  * without reporting it to Player.Listener. The controller still owns the one-time recovery.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class JioTvPlusHlsLoadErrorPolicy(
-    private val onPlaylistRefused: (JioTvPlusHlsLoadErrorPolicy, Int) -> Unit,
+internal class JioHlsLoadErrorPolicy(
+    private val onPlaylistRefused: (JioHlsLoadErrorPolicy, Int) -> Unit,
 ) : DefaultLoadErrorHandlingPolicy() {
     private val reported = AtomicBoolean(false)
 

@@ -18,8 +18,10 @@ internal fun stillLaunchTheme(icon: tv.own.owntv.core.brand.AppIcon): Int = when
     tv.own.owntv.core.brand.AppIcon.COBALT -> R.style.Theme_OwnTV_Starting_Cobalt_Still
     tv.own.owntv.core.brand.AppIcon.TOMATO -> R.style.Theme_OwnTV_Starting_Tomato_Still
     tv.own.owntv.core.brand.AppIcon.BOARD -> R.style.Theme_OwnTV_Starting_Board_Still
-    tv.own.owntv.core.brand.AppIcon.EGGSHELL -> R.style.Theme_OwnTV_Starting_Eggshell_Still
+    // Core maps EGGSHELL to MainActivity, whose icon, banner and launch theme are Pixel in this build
+    // (see the manifest), so the still launch screen must carry the Pixel mark too.
+    tv.own.owntv.core.brand.AppIcon.EGGSHELL,
+    tv.own.owntv.core.brand.AppIcon.PIXEL -> R.style.Theme_OwnTV_Starting_Pixel_Still
     tv.own.owntv.core.brand.AppIcon.OLIVE -> R.style.Theme_OwnTV_Starting_Olive_Still
     tv.own.owntv.core.brand.AppIcon.OLIVE_CREAM -> R.style.Theme_OwnTV_Starting_OliveCream_Still
-    tv.own.owntv.core.brand.AppIcon.PIXEL -> R.style.Theme_OwnTV_Starting_Pixel_Still
 }

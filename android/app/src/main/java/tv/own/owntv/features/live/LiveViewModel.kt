@@ -1397,6 +1397,17 @@ class LiveViewModel internal constructor(
         .flatMapLatest { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    /**
+     * True while a provider switch is waiting for its first projected source. The channel list is
+     * genuinely empty then, but it is syncing rather than empty, so Live shows a spinner instead of
+     * "No channels here" (the sentinel source list the query uses would otherwise render instantly
+     * as a finished empty page until projection commits).
+     */
+    val sourcePending: StateFlow<Boolean> = ctx
+        .map { it.sourceSwitchPending }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val count: StateFlow<Int> = combine(_selected, ctx, hiddenCategoryIds, sealedCategoryIds) { key, c, hidden, sealed -> countFlow(key, c, hidden, sealed) }
         .flatMapLatest { it.throttleLatest() } // Cap live COUNT re-runs during bulk sync
         .combine(combine(addonPlaylist, addonFilters, ::Pair)) { count, (addon, filters) ->
@@ -2291,6 +2302,33 @@ class LiveViewModel internal constructor(
      * What happens after resolution — immediate playback, the guarded background rebuild of the
      * bounded window, and the CH+/- anchor that covers the gap — is [LiveZapList.directTune].
      */
+    /**
+     * Resolve a dialled channel number outside the player. Mirrors [tuneByNumber]'s lineup source,
+     * saved Jio account view and revalidation, but does not require a channel to already be playing;
+     * the caller opens playback with [watchFullscreen] so zap navigation is initialised too.
+     */
+    suspend fun channelByNumber(number: Int): ChannelEntity? {
+        if (sourceSelection.addonSelected.value) return null
+        val selection = ctx.value
+        if (selection.sourceIds.isEmpty()) return null
+        val generation = providerSessions.state.value.revision
+        val rows = withContext(Dispatchers.IO) {
+            channelDao.findByNumber(selection.sourceIds, number)
+        }
+        android.util.Log.d("OSTVDial", "lookup n=$number sources=${selection.sourceIds} rows=${rows.size}")
+        // A dialled number is explicit: the saved Jio account view filters browsing, but an imported
+        // session's snapshot can lag the catalogue, and silently refusing a dial reads as a dead remote.
+        val row = rows.firstOrNull { candidate ->
+            isVisibleToActiveProfile(candidate) && isProviderPlayable(providerOf(candidate))
+        } ?: return null
+        if (ctx.value != selection || providerSessions.state.value.revision != generation) return null
+        if (row.sourceId !in ctx.value.sourceIds) return null
+        // A lookup that began on a playlist must not return after the user switched to an add-on.
+        // Read the profile marker directly: the derived boolean can trail one dispatch behind.
+        if (sourceSelection.addonProfileId.value != null) return null
+        return row
+    }
+
     suspend fun tuneByNumber(number: Int): DirectTuneResult {
         val current = playingChannel ?: return DirectTuneResult.NotFound(number)
         if (isAddonRow(current)) return tuneAddonByNumber(number, current)
@@ -2305,7 +2343,8 @@ class LiveViewModel internal constructor(
             val lookup = withContext(Dispatchers.IO) {
                 // Use the same saved view as Live/Guide, even when the browse pager isn't collected.
                 // This reads local derived evidence only; dialling a number makes no plan request.
-                val jio = selection.jioSourceId?.let { source ->
+                val requireAccountView = jioView.value?.view == tv.own.owntv.providers.jiotv.JioTvChannelView.AVAILABLE
+        val jio = selection.jioSourceId?.let { source ->
                     val active = providerSessions.activeProviderSession()?.takeIf { it.revision == generation &&
                         it.provider == tv.own.owntv.providers.ProviderId.JIOTV } ?: return@let null
                     val store = jioPlans.store

@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -61,9 +62,12 @@ internal fun ProviderManagerTv(
     var actionProvider by remember { mutableStateOf<ProviderId?>(null) }
     var loginProvider by remember { mutableStateOf<ProviderId?>(null) }
     var loginWasOpen by remember { mutableStateOf(false) }
+    // The row holding the highlight, so a row that disables itself after the fact can be replaced.
+    var focusedRow by remember { mutableStateOf<ProviderId?>(null) }
     val selected = state.rows.firstOrNull { it.provider == actionProvider && it.supported }
     val actions = selected?.let { providerActions(it, vm) }.orEmpty()
     val firstSupported = state.rows.firstOrNull { it.supported }
+    val focusableRows = state.rows.filter { it.supported && (!it.beta || it.signedIn) }
 
     // Closing the signed-in provider popup hands focus back to its row only after the dialog window
     // has actually torn down: a synchronous request inside onDismiss is silently dropped while the
@@ -71,7 +75,11 @@ internal fun ProviderManagerTv(
     val dismissActionPopup: (ProviderId) -> Unit = { provider ->
         val offset = listScroll.value
         actionProvider = null
-        scope.launch { restoreAfterDialogClose(rowFocus[provider], listScroll, offset) }
+        // Signing out of a beta provider disables its own row (a new sign-in stays off, so the row no
+        // longer takes clicks), and a disabled row takes no focus either: the restore then lands on
+        // the first row that still can instead of leaving the remote with no highlight.
+        val fallback = focusableRows.firstOrNull { it.provider != provider }?.provider?.let { rowFocus.getValue(it) }
+        scope.launch { restoreAfterDialogClose(rowFocus[provider], listScroll, offset, fallback = fallback) }
     }
 
     LaunchedEffect(firstSupported?.provider) {
@@ -89,6 +97,18 @@ internal fun ProviderManagerTv(
         loginWasOpen = false
         restoreAfterDialogClose(loginProvider?.let { rowFocus[it] }, listScroll, listScroll.value)
     }
+    // Sign-out is asynchronous: the popup's restore can land on the beta row before the row disables
+    // itself a moment later, and a disabled row takes no focus. The restore has finished by then, so
+    // watch the focusable set instead of the one-shot restore and move the highlight when the row
+    // holding it drops out.
+    val focusableProviders = focusableRows.map { it.provider }
+    LaunchedEffect(focusableProviders, focusedRow) {
+        val held = focusedRow ?: return@LaunchedEffect
+        if (held in focusableProviders) return@LaunchedEffect
+        val target = focusableProviders.firstOrNull() ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(60)
+        runCatching { rowFocus.getValue(target).requestFocus() }
+    }
     BackHandler(enabled = state.login == null) {
         val provider = actionProvider
         if (provider != null) dismissActionPopup(provider) else onExit()
@@ -103,7 +123,7 @@ internal fun ProviderManagerTv(
                 icon = OwnTVIcon.PERSON,
                 title = providerName(row.provider),
                 value = SettingValue.Action(statusLine(row)),
-                enabled = row.supported,
+                enabled = row.supported && (!row.beta || row.signedIn),
                 desc = listOfNotNull(row.accountHint, state.mutationNotice?.takeIf { it.provider == row.provider }?.let { mutationFailureText(it) }).joinToString(" · ").ifBlank { null },
                 onClick = {
                     if (!row.signedIn) {
@@ -111,7 +131,8 @@ internal fun ProviderManagerTv(
                         vm.startLogin(row.provider)
                     } else actionProvider = row.provider
                 },
-                modifier = Modifier.focusRequester(rowFocus.getValue(row.provider)),
+                modifier = Modifier.focusRequester(rowFocus.getValue(row.provider))
+                    .onFocusChanged { if (it.hasFocus) focusedRow = row.provider },
                 leading = { ProviderLogo(row.provider, 32.mpx) },
             )
         }

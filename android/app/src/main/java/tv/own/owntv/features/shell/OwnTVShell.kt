@@ -1,13 +1,18 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package tv.own.owntv.features.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,6 +32,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -41,6 +47,7 @@ import androidx.compose.ui.input.key.type
 import tv.own.owntv.core.epg.displayLogoUrl
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -167,6 +174,10 @@ fun OwnTVShell(
     var showAvatarPicker by remember { mutableStateOf(false) }
     var showAvatarChooser by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    // Direct tune from anywhere: digits accumulate, then the last number tunes after a pause.
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    val dialKeys = rememberDialNumberKeys(scope)
+    val dialHud by dialKeys.hud
     // Held by the Activity-scoped ShellViewModel, so a recreation (a script-family language switch)
     // does not close a film that is playing.
     val shellVm = org.koin.androidx.compose.koinViewModel<ShellViewModel>()
@@ -1115,6 +1126,21 @@ fun OwnTVShell(
     var shortcutKeyCode by remember { mutableStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
     var shortcutLongFired by remember { mutableStateOf(false) }
     var shortcutHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // A Back press that cleared the dial card is ours end to end: its release must not also reach the
+    // navigator below and open the exit dialog for the same press.
+    var dialBackConsumed by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedSection, showExit, showAvatarPicker, showAvatarChooser, showPlaylistPicker, playerMode) {
+        // A successful dial opens the player itself and then holds its resolved card for 1400 ms; the
+        // playerMode change must not cancel the timer that keeps the card up. Pending digits are still
+        // abandoned for Settings, a dialog, or a player the viewer opened any other way.
+        if (dialKeys.hud.value !is DialHud.Resolved) {
+            if (selectedSection == MainSection.SETTINGS || showExit || showAvatarPicker ||
+                showAvatarChooser || showPlaylistPicker || playerMode != PlayerMode.NONE
+            ) {
+                dialKeys.clear()
+            }
+        }
+    }
     val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
         !showPlaylistPicker
     // Media keys (the third way in) act on the docked window wherever focus is — but only if nothing nearer
@@ -1138,9 +1164,35 @@ fun OwnTVShell(
                     // A key pressed on the rail is the user using it, however focus got there.
                     if (railHasFocus) railFocused = true
                 }
+                val dialEnabled = playerMode == PlayerMode.NONE &&
+                    selectedSection != MainSection.SETTINGS &&
+                    !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker &&
+                    !imeVisible &&
+                    tv.own.owntv.player.numberKeysTune(directTuneEnabled, playerRemoteOptions)
+                if (dialKeys.handle(e, dialEnabled, onTune = onTune@{ number ->
+                        val channel = runCatching { liveVm.channelByNumber(number) }.getOrNull()
+                            ?: return@onTune null
+                        // A refused tune is "no channel". A channel handed to another app is still a
+                        // match for the dial — it just has no player here to open.
+                        if (!liveVm.watchFullscreen(channel, emptyList())) return@onTune null
+                        // Fullscreen only for playback this app draws. Provider and protected channels
+                        // never leave the app (playChannel keeps a DRM channel in-app whatever the
+                        // setting says); an unprotected playlist channel with external playback on is
+                        // handed over, so mounting the player on it would show a stream that left.
+                        if ((!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel) ||
+                                channel.drmConfig != null) &&
+                            selectedSection != MainSection.SETTINGS
+                        ) openFullscreen(MainSection.LIVE_TV)
+                        channel.name
+                    }
+                )) return@onPreviewKeyEvent true
                 if (e.key != Key.Back) return@onPreviewKeyEvent false
                 when (e.type) {
                     KeyEventType.KeyDown -> {
+                        if (dialKeys.clearOnBack()) {
+                            dialBackConsumed = true
+                            return@onPreviewKeyEvent true
+                        }
                         if (longPressBackArmed && backHoldJob == null) {
                             backLongFired = false
                             backHoldJob = scope.launch {
@@ -1152,6 +1204,10 @@ fun OwnTVShell(
                         false
                     }
                     KeyEventType.KeyUp -> {
+                        if (dialBackConsumed) {
+                            dialBackConsumed = false
+                            return@onPreviewKeyEvent true
+                        }
                         backHoldJob?.cancel()
                         backHoldJob = null
                         val fired = backLongFired
@@ -2246,6 +2302,8 @@ fun OwnTVShell(
                     player = dockedEngine,
                     onExpand = expandPlayer,
                     onClose = exitPlayer,
+                    shellOwnsBack = selectedSection == MainSection.SETTINGS || showExit ||
+                        showAvatarPicker || showAvatarChooser || showPlaylistPicker,
                     onCycleSize = { scope.launch { settingsRepo.setMiniPlayerSizePct(tv.own.owntv.core.player.MiniPlayerSize.next(miniSizePct)) } },
                     onCyclePosition = { scope.launch { settingsRepo.setMiniPlayerPosition(miniPos.next().name) } },
                     onAudioMode = toAudioMode,
@@ -2256,9 +2314,93 @@ fun OwnTVShell(
                 )
             }
         }
+        // Digits being dialled, and a short "no channel" notice when the number does not resolve.
+
         // Source-switch feedback must also be visible when no player is open.
         tv.own.owntv.ui.components.InAppToast(localSubToast)
       }
+
+        dialHud?.let { hud ->
+            if (playerMode == PlayerMode.NONE || hud is DialHud.Resolved) {
+                val typing = hud as? DialHud.Typing
+                val resolved = hud as? DialHud.Resolved
+                val noMatch = hud as? DialHud.NoMatch
+                val digits = typing?.digits ?: resolved?.digits ?: noMatch?.digits.orEmpty()
+                val name = when {
+                    resolved != null -> resolved.name
+                    typing != null -> stringResource(R.string.ost_dial_keep_typing)
+                    else -> stringResource(R.string.ost_dial_no_channel, noMatch?.number ?: 0)
+                }
+                val meta = when {
+                    resolved != null -> stringResource(R.string.ost_dial_meta_resolved, resolved.digits.toIntOrNull() ?: 0)
+                    typing != null -> stringResource(R.string.ost_dial_meta_typing)
+                    else -> stringResource(R.string.ost_dial_meta_clear)
+                }
+                val shape = RoundedCornerShape(20.mpx)
+                Column(
+                    Modifier.align(Alignment.TopStart)
+                        .padding(start = 95.mpx, top = 85.mpx)
+                        .width(296.mpx)
+                        .shadow(28.dp, shape)
+                        .clip(shape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.mpx, Color.White.copy(alpha = 0.25f), shape)
+                        .padding(24.mpx),
+                    verticalArrangement = Arrangement.spacedBy(12.mpx),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.mpx), modifier = Modifier.fillMaxWidth()) {
+                        repeat(4) { slot ->
+                            val shapeSlot = RoundedCornerShape(12.mpx)
+                            Box(
+                                Modifier.size(56.mpx, 72.mpx)
+                                    .clip(shapeSlot)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(1.mpx, Color.White.copy(alpha = 0.15f), shapeSlot),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val digit = digits.getOrNull(slot)
+                                if (digit != null) {
+                                    androidx.tv.material3.Text(
+                                        digit.toString(),
+                                        style = tv.own.owntv.ui.theme.stageText(44, 600),
+                                        color = Color(0xFFFAFAFA),
+                                    )
+                                } else if (typing != null && slot == digits.length && digits.length < 4) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomCenter).padding(bottom = 12.mpx)
+                                            .size(16.mpx, 3.mpx)
+                                            .background(Color(0xFFEF4444), RoundedCornerShape(999.mpx)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.mpx)) {
+                        androidx.tv.material3.Text(
+                            name,
+                            style = tv.own.owntv.ui.theme.stageText(13, 600),
+                            color = if (noMatch != null) Color(0xFFFF8A7A) else Color(0xFFFAFAFA),
+                            maxLines = 1,
+                        )
+                        androidx.tv.material3.Text(
+                            meta,
+                            style = tv.own.owntv.ui.theme.stageText(12, 400),
+                            color = Color(0xFFA3A3A3),
+                            maxLines = 1,
+                        )
+                    }
+                    if (noMatch == null) {
+                        Box(Modifier.fillMaxWidth().height(2.mpx).clip(RoundedCornerShape(999.mpx)).background(Color.White.copy(alpha = 0.18f))) {
+                            val fraction = when {
+                                resolved != null -> 1f
+                                else -> digits.length / 4f
+                            }.coerceIn(0f, 1f)
+                            Box(Modifier.fillMaxWidth(fraction).height(2.mpx).background(Color(0xFFEF4444)))
+                        }
+                    }
+                }
+            }
+        }
 
     // The Settings PIN before a long-press change, when the Settings lock asks for it.
     tv.own.owntv.features.settings.lock.MenuChangeGateHost()

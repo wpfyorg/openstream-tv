@@ -436,18 +436,11 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         when (step) {
             TransferStep.MENU -> {
-                StageSettingsNote(
-                    stringResource(R.string.ost_transfer_title),
-                    stringResource(R.string.ost_transfer_intro),
-                )
-                StageSettingsNote(
-                    stringResource(R.string.ost_transfer_import),
-                    stringResource(R.string.ost_transfer_warning),
-                )
+                // The title already says what this is; the two rows are the page.
                 StageSettingRow(
                     icon = OwnTVIcon.SHARE,
                     title = stringResource(R.string.ost_transfer_export),
-                    desc = stringResource(R.string.ost_transfer_settings_summary),
+                    desc = null,
                     value = SettingValue.Opens(null),
                     onClick = {
                         if (state.exportSaving) return@StageSettingRow
@@ -466,7 +459,7 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 StageSettingRow(
                     icon = OwnTVIcon.DOWNLOADS,
                     title = stringResource(R.string.ost_transfer_import),
-                    desc = stringResource(R.string.ost_transfer_import_heading),
+                    desc = null,
                     value = SettingValue.Opens(null),
                     onClick = {
                         if (state.exportSaving) return@StageSettingRow
@@ -481,6 +474,12 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         vm.clearImportFile()
                         vm.abandonExport()
                     },
+                )
+                Text(
+                    stringResource(R.string.ost_transfer_warning),
+                    style = stageText(15, 500),
+                    color = StageColors.Dim,
+                    modifier = Modifier.padding(horizontal = 22.mpx, vertical = 10.mpx),
                 )
             }
 
@@ -569,7 +568,6 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         label = stringResource(R.string.ost_transfer_passphrase_confirm),
                         value = confirm,
                         onValueChange = { confirm = it },
-                        placeholder = stringResource(R.string.ost_transfer_passphrase_confirm),
                         password = true,
                         keyboardType = KeyboardType.Password,
                         actionFocus = exportActionFocus,
@@ -580,11 +578,10 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         ExportPassphraseProblem.MISMATCH -> stringResource(R.string.ost_transfer_error_match)
                         ExportPassphraseProblem.NONE -> null
                     }
-                    Text(
-                        exportValidationText ?: stringResource(R.string.ost_transfer_export_validation_hint),
-                        style = stageText(15, 500),
-                        color = StageColors.Muted,
-                    )
+                    // The placeholder already states the rule; only a real problem gets a line.
+                    exportValidationText?.let {
+                        Text(it, style = stageText(15, 500), color = StageColors.Muted)
+                    }
                     StageButton(
                         modifier = Modifier.focusRequester(exportActionFocus),
                         enabled = !state.discoveryLoading,
@@ -615,10 +612,6 @@ fun ProviderTransferScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     stringResource(R.string.ost_transfer_import_heading),
                     style = stageText(26, 700),
                     color = StageColors.Text,
-                )
-                StageSettingsNote(
-                    stringResource(R.string.ost_transfer_import),
-                    stringResource(R.string.ost_transfer_warning),
                 )
                 StageButton(
                     text = stringResource(

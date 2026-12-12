@@ -1,10 +1,10 @@
 package tv.own.owntv.features.live
 
-import android.database.Cursor
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
+import androidx.room.useReaderConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tv.own.owntv.core.database.entity.ChannelEntity
@@ -80,10 +80,16 @@ internal class FavoriteFirstLivePagingSource(
         val offset = params.key ?: 0
         val limit = FAVORITE_FIRST_PAGE_SIZE
         return try {
+            // Core builds Room with a BundledSQLiteDriver, so the SupportSQLiteOpenHelper-based
+            // RoomDatabase.query() throws here and every page used to fail silently as an empty list.
+            // Run the raw SQL through the database's own driver connection instead.
             val rows = withContext(Dispatchers.IO) {
-                val sql = query + " LIMIT ? OFFSET ?"
-                val args = (queryArgs + listOf(limit, offset)).toTypedArray()
-                database.query(sql, args).use { cursor -> readChannels(cursor) }
+                database.useReaderConnection { transactor ->
+                    transactor.usePrepared(query + " LIMIT ? OFFSET ?") { statement ->
+                        bind(statement, queryArgs + listOf(limit, offset))
+                        readChannels(statement)
+                    }
+                }
             }
             if (invalid) return PagingSource.LoadResult.Invalid()
             val previous = (offset - FAVORITE_FIRST_PAGE_SIZE).takeIf { it >= 0 }
@@ -96,62 +102,79 @@ internal class FavoriteFirstLivePagingSource(
         }
     }
 
-    private fun readChannels(cursor: Cursor): List<ChannelEntity> {
-        val id = cursor.getColumnIndexOrThrow("id")
-        val sourceId = cursor.getColumnIndexOrThrow("sourceId")
-        val categoryId = cursor.getColumnIndexOrThrow("categoryId")
-        val name = cursor.getColumnIndexOrThrow("name")
-        val logoUrl = cursor.getColumnIndexOrThrow("logoUrl")
-        val streamUrl = cursor.getColumnIndexOrThrow("streamUrl")
-        val epgChannelId = cursor.getColumnIndexOrThrow("epgChannelId")
-        val number = cursor.getColumnIndexOrThrow("number")
-        val remoteId = cursor.getColumnIndexOrThrow("remoteId")
-        val sortOrder = cursor.getColumnIndexOrThrow("sortOrder")
-        val catchup = cursor.getColumnIndexOrThrow("catchup")
-        val catchupDays = cursor.getColumnIndexOrThrow("catchupDays")
-        val catchupSource = cursor.getColumnIndexOrThrow("catchupSource")
-        val catchupType = cursor.getColumnIndexOrThrow("catchupType")
-        val httpHeaders = cursor.getColumnIndexOrThrow("httpHeaders")
-        val drmConfig = cursor.getColumnIndexOrThrow("drmConfig")
-        val manifestType = cursor.getColumnIndexOrThrow("manifestType")
-        val directSource = cursor.getColumnIndexOrThrow("directSource")
-        val contentHash = cursor.getColumnIndexOrThrow("contentHash")
-        val correction = cursor.getColumnIndexOrThrow("catchupCorrectionMin")
-        val providerName = cursor.getColumnIndexOrThrow("providerName")
-        return buildList(cursor.count) {
-            while (cursor.moveToNext()) {
+    private fun bind(statement: androidx.sqlite.SQLiteStatement, args: List<Any>) {
+        args.forEachIndexed { index, value ->
+            val position = index + 1
+            when (value) {
+                is Long -> statement.bindLong(position, value)
+                is Int -> statement.bindLong(position, value.toLong())
+                is String -> statement.bindText(position, value)
+                else -> statement.bindText(position, value.toString())
+            }
+        }
+    }
+
+    private fun readChannels(statement: androidx.sqlite.SQLiteStatement): List<ChannelEntity> {
+        val columns = (0 until statement.getColumnCount()).associateBy { statement.getColumnName(it) }
+        fun index(name: String): Int = columns.getValue(name)
+        val id = index("id")
+        val sourceId = index("sourceId")
+        val categoryId = index("categoryId")
+        val name = index("name")
+        val logoUrl = index("logoUrl")
+        val streamUrl = index("streamUrl")
+        val epgChannelId = index("epgChannelId")
+        val number = index("number")
+        val remoteId = index("remoteId")
+        val sortOrder = index("sortOrder")
+        val catchup = index("catchup")
+        val catchupDays = index("catchupDays")
+        val catchupSource = index("catchupSource")
+        val catchupType = index("catchupType")
+        val httpHeaders = index("httpHeaders")
+        val drmConfig = index("drmConfig")
+        val manifestType = index("manifestType")
+        val directSource = index("directSource")
+        val contentHash = index("contentHash")
+        val correction = index("catchupCorrectionMin")
+        val providerName = index("providerName")
+        return buildList {
+            while (statement.step()) {
                 add(
                     ChannelEntity(
-                        id = cursor.getLong(id),
-                        sourceId = cursor.getLong(sourceId),
-                        categoryId = cursor.nullableLong(categoryId),
-                        name = cursor.getString(name),
-                        logoUrl = cursor.nullableString(logoUrl),
-                        streamUrl = cursor.getString(streamUrl),
-                        epgChannelId = cursor.nullableString(epgChannelId),
-                        number = cursor.nullableInt(number),
-                        remoteId = cursor.nullableString(remoteId),
-                        sortOrder = cursor.getInt(sortOrder),
-                        catchup = cursor.getInt(catchup) != 0,
-                        catchupDays = cursor.getInt(catchupDays),
-                        catchupSource = cursor.nullableString(catchupSource),
-                        catchupType = cursor.nullableString(catchupType),
-                        httpHeaders = cursor.nullableString(httpHeaders),
-                        drmConfig = cursor.nullableString(drmConfig),
-                        manifestType = cursor.nullableString(manifestType),
-                        directSource = cursor.nullableString(directSource),
-                        contentHash = cursor.getInt(contentHash),
-                        catchupCorrectionMin = cursor.getInt(correction),
-                        providerName = cursor.nullableString(providerName),
+                        id = statement.getLong(id),
+                        sourceId = statement.getLong(sourceId),
+                        categoryId = statement.nullableLong(categoryId),
+                        name = statement.getText(name),
+                        logoUrl = statement.nullableString(logoUrl),
+                        streamUrl = statement.getText(streamUrl),
+                        epgChannelId = statement.nullableString(epgChannelId),
+                        number = statement.nullableInt(number),
+                        remoteId = statement.nullableString(remoteId),
+                        sortOrder = statement.getLong(sortOrder).toInt(),
+                        catchup = statement.getLong(catchup) != 0L,
+                        catchupDays = statement.getLong(catchupDays).toInt(),
+                        catchupSource = statement.nullableString(catchupSource),
+                        catchupType = statement.nullableString(catchupType),
+                        httpHeaders = statement.nullableString(httpHeaders),
+                        drmConfig = statement.nullableString(drmConfig),
+                        manifestType = statement.nullableString(manifestType),
+                        directSource = statement.nullableString(directSource),
+                        contentHash = statement.getLong(contentHash).toInt(),
+                        catchupCorrectionMin = statement.getLong(correction).toInt(),
+                        providerName = statement.nullableString(providerName),
                     ),
                 )
             }
         }
     }
 
-    private fun Cursor.nullableString(index: Int): String? = if (isNull(index)) null else getString(index)
-    private fun Cursor.nullableLong(index: Int): Long? = if (isNull(index)) null else getLong(index)
-    private fun Cursor.nullableInt(index: Int): Int? = if (isNull(index)) null else getInt(index)
+    private fun androidx.sqlite.SQLiteStatement.nullableString(index: Int): String? =
+        if (isNull(index)) null else getText(index)
+    private fun androidx.sqlite.SQLiteStatement.nullableLong(index: Int): Long? =
+        if (isNull(index)) null else getLong(index)
+    private fun androidx.sqlite.SQLiteStatement.nullableInt(index: Int): Int? =
+        if (isNull(index)) null else getLong(index).toInt()
 }
 
 /** Scoped to the profile's current source order; favourites are compared by profile. */

@@ -271,11 +271,17 @@ internal fun RecentLiveChannelStrip(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(8.mpx))
-        // The resting HUD offers a deliberate peek, not an accidental crop. Down focuses the first
-        // card and expands the grid; it contracts again as soon as focus returns to the toolbar.
+        // The resting HUD shows one complete row. Down focuses the cards and can expand a second row;
+        // it contracts again as soon as focus returns to the toolbar.
         Column(
             Modifier.fillMaxWidth()
-                .height(if (expanded) (if (visibleRows.size > 1) 156 else 74).mpx else 37.mpx)
+                // One row at rest. Expanded reserves a second row only when a second row actually has
+                // cards: an empty second row used to leave a blank band under the visible cards.
+                .height(
+                    if (expanded) {
+                        (if (visibleRows.count { it.isNotEmpty() } > 1) 156 else 74).mpx
+                    } else 37.mpx,
+                )
                 .clipToBounds()
                 // Measure complete cards inside the peek; clip instead of squeezing the logos/text.
                 .wrapContentHeight(Alignment.Top, unbounded = true),
@@ -614,21 +620,14 @@ internal fun BottomBar(
         modifier = modifier
             .fillMaxWidth()
             .playerGlass(18.mpx, PlayerGlassKind.PANEL, topOnly = true)
-            .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = 24.mpx),
+            // With recents the panel ends on the half-card peek: any bottom padding there reads as
+            // an empty strip under the cards.
+            .padding(start = 44.mpx, end = 44.mpx, top = 22.mpx, bottom = if (hasRecents) 0.mpx else 24.mpx),
     ) {
         if (guideHeader != null) {
-            // Only the programme header gets a small contrast wash. The panel material,
-            // transport and video stay unchanged, even with Blur Strength set to zero.
-            val wash = hudShade(NOW_PLAYING_HEADER_WASH_ALPHA)
-            Box(Modifier.fillMaxWidth().drawBehind {
-                val inset = 6.mpx.toPx()
-                drawRoundRect(
-                    color = wash,
-                    topLeft = Offset(-inset, -inset),
-                    size = Size(size.width + 2 * inset, size.height + 2 * inset),
-                    cornerRadius = CornerRadius(inset),
-                )
-            }) { guideHeader() }
+            // The programme header sits directly on the Now Playing panel: one surface, no second
+            // wash box behind the programme name.
+            guideHeader()
             Spacer(Modifier.height(16.mpx))
         }
         // Band A — the instrument. The times are the bar's own end caps now; the separate time row is

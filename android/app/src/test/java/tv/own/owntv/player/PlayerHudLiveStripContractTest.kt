@@ -89,7 +89,8 @@ class PlayerHudLiveStripContractTest {
         // Guard the HUD wiring and the single current focus treatment here.
         val chrome = read("src/main/java/tv/own/owntv/player/PlayerHudChrome.kt")
         assertTrue(chrome.contains("recentLiveRows(channels, expanded)"))
-        assertTrue(chrome.contains(".height(if (expanded)"))
+        assertTrue(chrome.contains("visibleRows.count { it.isNotEmpty() } > 1"))
+        assertTrue(chrome.contains("else 37.mpx"))
         assertFalse(chrome.contains("currentLiveChannelId"))
         assertTrue(chrome.contains("accent = hudFocus(ring = hudAccent)"))
         assertFalse(chrome.contains("channel.url"))

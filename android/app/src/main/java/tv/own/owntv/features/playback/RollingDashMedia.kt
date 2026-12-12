@@ -7,7 +7,7 @@ import okhttp3.Request
 import tv.own.owntv.providers.playback.NativePlayback
 import tv.own.owntv.providers.playback.PlaybackProtocol
 
-/** One ordinary JioTV DASH presentation. Never shared with DRM, another tune, or a redirect origin. */
+/** One JioTV or JioTV+ DASH presentation. Never shared with DRM, another tune, or a redirect origin. */
 internal class RollingDashMedia(
     private val initial: NativePlayback,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },

@@ -58,6 +58,8 @@ import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.StorageBrowser
 import tv.own.owntv.ui.components.detailText
 import tv.own.owntv.ui.components.displayText
+import tv.own.owntv.ui.components.effectiveAppIcon
+import tv.own.owntv.ui.components.launcherIcons
 import tv.own.owntv.ui.format.localizedInteger
 import tv.own.owntv.ui.components.primaryText
 import tv.own.owntv.ui.components.remainderText
@@ -377,7 +379,7 @@ private fun DisplaySizeStep(onNext: () -> Unit, onBack: () -> Unit) {
         )
         // No restart prompt here: nothing is on the home screen yet, and the pick applies as soon as
         // the app is next in the background.
-        val icons = AppIcon.entries
+        val icons = launcherIcons
         val at = icons.indexOf(appIcon).coerceAtLeast(0)
         StageSettingRow(
             icon = OwnTVIcon.SPARKLE,
@@ -444,8 +446,10 @@ private fun DisplaySizeStep(onNext: () -> Unit, onBack: () -> Unit) {
 
 /** The app icon row's value: the first five icon colours, the chosen one ringed, then "+N". */
 @Composable
-private fun AppIconSwatches(icons: List<AppIcon>, chosen: AppIcon) {
+private fun AppIconSwatches(icons: List<AppIcon>, picked: AppIcon) {
     val a = stageAccent
+    // A saved Eggshell choice is the Pixel entry the launcher shows, so the ring follows Pixel.
+    val chosen = effectiveAppIcon(picked)
     val shown = (icons.take(5) + chosen).distinct().take(5)
     Row(horizontalArrangement = Arrangement.spacedBy(8.mpx), verticalAlignment = Alignment.CenterVertically) {
         shown.forEach { icon ->

@@ -686,17 +686,37 @@ fun PlayerHud(
             )
         }
 
-        // The Final Player's Global Scrim: the whole picture is slightly darkened while the HUD is
-        // up, so the chrome stays readable on a bright stadium/scoreboard frame. It is plain
-        // translucency — never a blur — and it disappears with the controls. Drawn before the info
-        // overlay so that overlay keeps its own contrast.
-        if (controlsVisible) Box(Modifier.fillMaxSize().background(hudShade(PLAYER_HUD_SCRIM_ALPHA)))
+        // No global scrim: the picture keeps its own brightness while the HUD is up. The panels and
+        // the top strip carry the contrast the chrome needs; dimming the whole frame made a playing
+        // channel look dark and washed out.
 
-        // Stream technical info — drawn over everything (and kept up even when the controls auto-hide), so
-        // you can read live bitrate/buffer while watching. Toggled from the bottom bar's info button.
+        val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
+        val reportSavedMessage = stringResource(R.string.player_report_saved)
+        val reportAction: () -> Unit = {
+            val meta = player.currentMeta.value
+            val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
+            hudScope.launch {
+                val snapshot = buildString {
+                    appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
+                    appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
+                }
+                PlaybackErrorLog.report(
+                    context = reportContext,
+                    engine = engineChip ?: "?",
+                    live = isLive,
+                    title = meta.title,
+                    snapshot = snapshot,
+                )
+            }
+            engineMsg = reportSavedMessage
+            engineFlash++
+        }
+
+        // Stream technical info from the bottom bar's info button. A modality, not a corner overlay:
+        // on hardware that composites the video behind the app's surface an in-composition panel can
+        // render underneath the picture, so this opens in its own dialog window.
         if (showInfo) {
-            // Sits clear of the taller unified top strip (logo + guide) rather than under a title row.
-            StreamInfoOverlay(player, modifier = Modifier.align(Alignment.TopEnd).padding(top = 112.dp, end = 20.dp))
+            StreamInfoDialog(player, onDismiss = { showInfo = false }, onReport = reportAction)
         }
 
         // Top-left OSD stack: the channel card (briefly on a zap, or the freshly tuned channel) plus the
@@ -736,7 +756,15 @@ fun PlayerHud(
         // stop button one stray D-pad press from the middle of a programme is not a kindness.
         RecordingBadge(modifier = Modifier.align(Alignment.TopEnd))
 
-        if (controlsVisible) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = controlsVisible,
+            enter = androidx.compose.animation.fadeIn() +
+                androidx.compose.animation.slideInVertically(initialOffsetY = { -it / 4 }),
+            exit = androidx.compose.animation.fadeOut() +
+                androidx.compose.animation.slideOutVertically(targetOffsetY = { -it / 4 }),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
             // Feather only the top strip. The Now Playing glass is the sole bottom backdrop;
             // a second scrim under it would darken the picture even at low glass opacity.
             val shade = if (LocalGlass.current.enabled) PLAYER_GLASS_OPACITY_SCALE else 1f
@@ -761,18 +789,33 @@ fun PlayerHud(
                 watchingMs = watchingWallMs?.invoke(),
                 showClock = error == null,
             )
+            }
+        }
 
-            // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
-            // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
-            if (error == null) {
-                val reportDuration = duration.takeIf { it > 0 }?.let { formatTime(it) }
-                val reportSavedMessage = stringResource(R.string.player_report_saved)
+        // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
+        // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
+        if (error == null) {
 
                 PlayerHudControlLayout(
                     transport = {
-                        CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus, loading = shouldShowPlayerLoading(buffering, error != null))
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = controlsVisible,
+                            enter = androidx.compose.animation.fadeIn() +
+                                androidx.compose.animation.scaleIn(initialScale = 0.92f),
+                            exit = androidx.compose.animation.fadeOut() +
+                                androidx.compose.animation.scaleOut(targetScale = 0.92f),
+                        ) {
+                            CenterControls(player, nav, isPlaying, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus, volumeFocus, loading = shouldShowPlayerLoading(buffering, error != null))
+                        }
                     },
                 ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = controlsVisible,
+                        enter = androidx.compose.animation.fadeIn() +
+                            androidx.compose.animation.slideInVertically(initialOffsetY = { it }),
+                        exit = androidx.compose.animation.fadeOut() +
+                            androidx.compose.animation.slideOutVertically(targetOffsetY = { it }),
+                    ) {
                     BottomBar(
                         seekFocus = seekFocus,
                         playFocus = playFocus,
@@ -792,29 +835,7 @@ fun PlayerHud(
                         compatMode = compatMode, onToggleCompatMode = toggleCompat,
                         vodOnExo = vodOnExo, onToggleVodEngine = toggleVod,
                         onInfo = { showInfo = !showInfo }, infoOn = showInfo,
-                        onReport = {
-                            val meta = player.currentMeta.value
-                            // The readout is gathered on the player's own thread now, so the report is
-                            // written from a coroutine. The confirmation still flashes immediately — the user
-                            // pressed a button and must see it acknowledged.
-                            // Read at the press, not per tick.
-                            val reportPosition = tv.own.owntv.ui.components.formatTimestamp(reportResources, position.value)
-                            hudScope.launch {
-                                val snapshot = buildString {
-                                    appendLine(player.streamInfo().joinToString("\n") { (k, v) -> "  $k: $v" })
-                                    appendLine("  position: $reportPosition${reportDuration?.let { " / $it" }.orEmpty()}")
-                                }
-                                PlaybackErrorLog.report(
-                                    context = reportContext,
-                                    engine = engineChip ?: "?",
-                                    live = isLive,
-                                    title = meta.title,
-                                    snapshot = snapshot,
-                                )
-                            }
-                            engineMsg = reportSavedMessage
-                            engineFlash++
-                        },
+                        onReport = reportAction,
                         favorite = favorite, onToggleFavorite = onToggleFavorite,
                         onOpenDialog = { requested ->
                             if (!nativeControlsLimited || requested !in setOf(HudDialog.AUDIO, HudDialog.SUBS, HudDialog.ZOOM)) dialog = requested
@@ -828,9 +849,9 @@ fun PlayerHud(
                         onSelectRecentChannel = onSelectRecentLiveChannel,
                         onBack = onBack,
                     )
+                    }
                 }
             }
-        }
 
         // Next-episode countdown card (VOD queue only) — surfaces the automatic advance with Play now /
         // Cancel. Shown independently of the main controls so it appears even after they auto-hide.

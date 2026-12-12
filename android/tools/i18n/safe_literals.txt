@@ -551,6 +551,7 @@
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	$profile:groups
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	$profile:languages
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	LiveEngine
+1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	OSTVDial
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	OwnTVHome
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	addon-live-filters
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	catch-up '${ch.name}' prog='${programme.title}' -> ${tv.own.owntv.core.network.HttpClient.redactUrl(url)}
@@ -561,6 +562,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	ensurePlaying history record failed channelId=${channel.id} profile=$pid
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	groups
 1	preference-key	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	languages
+1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	lookup n=$number sources=${selection.sourceIds} rows=${rows.size}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	stalker resolve failed channelId=${channel.id}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	zap: tune wait ${delayMs}ms — ${zapWaitReason(lastZapPressMs, now, singleConnection)}
 1	log	app/src/main/java/tv/own/owntv/features/live/LiveZapList.kt	LiveZapList
@@ -653,6 +655,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_scheme_match=${details.keySchemeMatches}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	key_target_matches=${details.keyTargetMatches}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	keys_ready
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	live_window
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	network
 3	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	none
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	play intent wanted=$wanted reason=$reason
@@ -665,6 +668,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	renderedVideoBuffers=$renderedVideoBuffers
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	request_parse_valid=${details.requestParseValid}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	resolution
+1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stalled
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	stream protocol=${protocol.name} drm=${drm?.name ?: "none"}
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unknown
 1	log	app/src/main/java/tv/own/owntv/features/playback/NativePlaybackDiagnostics.kt	unsupported
@@ -1143,7 +1147,8 @@
 14	empty	app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt	\0
 5	empty	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	\0
 2	technical	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	+
-3	technical	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	\0
+4	empty	app/src/main/java/tv/own/owntv/features/shell/DialNumberKeys.kt	\0
+3	empty	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	\0
 1	protocol	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	ass
 1	performance	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	epg-preload
 1	performance	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	shell-composed
@@ -1540,6 +1545,7 @@
 1	protocol	app/src/main/java/tv/own/owntv/player/MediaSpecDisplayText.kt	mpv
 1	empty	app/src/main/java/tv/own/owntv/player/MiniPlayer.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/player/MiniPlayer.kt	miniControls
+1	log	app/src/main/java/tv/own/owntv/player/MiniPlayer.kt	miniTitle
 1	technical	app/src/main/java/tv/own/owntv/player/PlayerClock.kt	EEEdMMM
 9	empty	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	$k: $v
@@ -1556,6 +1562,10 @@
 1	protocol	app/src/main/java/tv/own/owntv/player/PlayerQualityBadge.kt	p
 1	technical	app/src/main/java/tv/own/owntv/player/RecordingBadge.kt	rec
 1	technical	app/src/main/java/tv/own/owntv/player/RecordingBadge.kt	recPulse
+1	regex	app/src/main/java/tv/own/owntv/player/StreamInfoOverlay.kt	dolby
+1	regex	app/src/main/java/tv/own/owntv/player/StreamInfoOverlay.kt	fps
+1	regex	app/src/main/java/tv/own/owntv/player/StreamInfoOverlay.kt	hdr
+1	regex	app/src/main/java/tv/own/owntv/player/StreamInfoOverlay.kt	mbps
 1	technical	app/src/main/java/tv/own/owntv/providers/AndroidKeystoreSessionKeys.kt	AndroidKeyStore
 1	technical	app/src/main/java/tv/own/owntv/providers/AndroidKeystoreSessionKeys.kt	openstream.provider.sessions.v1
 1	technical	app/src/main/java/tv/own/owntv/providers/EncryptedProviderSessionRepository.kt	${file.name}$TEMP_SUFFIX
@@ -2279,7 +2289,6 @@
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	Player
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	RJIL_JioTVPlus
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	User-Agent
-1	regex	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	\\(HTTP (\\d{3})\\)
 1	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	__hdnea__=$token
 2	protocol	app/src/main/java/tv/own/owntv/providers/jiotvplus/JioTvPlusPlaybackSource.kt	accesstoken

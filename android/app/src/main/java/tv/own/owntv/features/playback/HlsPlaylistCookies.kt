@@ -8,7 +8,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 /**
- * JioTV+ playlist-only media cookies. Like the Rust proxy, use a replacement cookie from the
+ * JioTV and JioTV+ playlist-only media cookies. Like the Rust proxy, use a replacement cookie from the
  * upstream response before asking for another playback URL. Scope it to the exact requested
  * playlist of this tune; it is never shared with other renditions, segments, keys or licences.
  */

@@ -200,7 +200,7 @@ private fun PhoneProviderRow(
 @Composable
 private fun PhoneRowActions(row: ProviderRow, vm: ProviderManagerViewModel) {
     when {
-        !row.supported -> Unit
+        !row.supported || (row.beta && !row.signedIn) -> Unit
         !row.signedIn -> PhoneOutlinedButton(
             label = stringResource(R.string.ost_providers_sign_in),
             onClick = { vm.startLogin(row.provider) },

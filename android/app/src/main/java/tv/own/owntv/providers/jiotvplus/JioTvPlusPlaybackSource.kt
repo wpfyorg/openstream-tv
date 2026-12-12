@@ -71,7 +71,7 @@ internal class JioTvPlusPlaybackSource(
                 JioTvPlusPlaybackMarker.PLAYBACK_HTTP_FAILURE,
                 httpStatus(failure),
             )
-            throw PlaybackResolutionException(failureFor(failure))
+            throw PlaybackResolutionException(playbackFailure(httpStatus(failure), session))
         }
         val root = try {
             JSONObject(body)
@@ -79,9 +79,9 @@ internal class JioTvPlusPlaybackSource(
             throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
         }
         val code = intValue(root.opt(KEY_CODE))
-        if (code == 401 || code == 403) {
+        if (code == 401 || code == 403 || code == 419) {
             JioTvPlusPlaybackDiagnostics.providerCode(code)
-            throw PlaybackResolutionException(PlaybackFailure.UNAUTHORIZED)
+            throw PlaybackResolutionException(playbackFailure(code, session))
         }
         val data = root.optJSONObject(KEY_DATA)
             ?: throw PlaybackResolutionException(PlaybackFailure.UNAVAILABLE)
@@ -357,20 +357,20 @@ internal class JioTvPlusPlaybackSource(
         return status == 401 || status == 403 || status == 419
     }
 
-    private fun failureFor(failure: IOException): PlaybackFailure {
-        // The JioTV+ playback gateway also returned 419 before offering a stream on an
-        // existing TV session. Route only this request's rejection through the resolver's
-        // existing one-refresh limit; preview, media, licences and other providers are unchanged.
-        return when (httpStatus(failure)) {
-            401, 403, 419 -> PlaybackFailure.UNAUTHORIZED
-            else -> PlaybackFailure.UNAVAILABLE
+    // JioTV+ /playback/v2 uses 401 for a channel outside the plan (src/extras.rs).
+    // An expired or undated access token may still need the existing single refresh.
+    // This distinction never applies to the token endpoint or the media CDN.
+    private fun playbackFailure(status: Int?, session: ProviderSession): PlaybackFailure = when (status) {
+        401 -> if (session.expiresAtEpochMillis != null && !session.isExpiredAt(clock())) {
+            PlaybackFailure.CHANNEL_DENIED
+        } else {
+            PlaybackFailure.UNAUTHORIZED
         }
+        403, 419 -> PlaybackFailure.UNAUTHORIZED
+        else -> PlaybackFailure.UNAVAILABLE
     }
 
-    private fun httpStatus(failure: IOException): Int? = HTTP_STATUS.find(failure.message.orEmpty())
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.toIntOrNull()
+    private fun httpStatus(failure: IOException): Int? = (failure as? CatalogHttp.CatalogFailure)?.status
 
     private companion object {
         const val PLAYBACK_URL = "https://api-jiotvplus.media.jio.com/playback/v2"
@@ -456,7 +456,6 @@ internal class JioTvPlusPlaybackSource(
         const val QUERY_HDNEA_LEGACY = "__hdnea__"
 
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
-        val HTTP_STATUS = Regex("\\(HTTP (\\d{3})\\)")
 
         fun contentId(channelId: String): String =
             channelId.trim().removePrefix(JIO_TV_PLUS_CHANNEL_PREFIX).trim()
@@ -510,25 +509,26 @@ internal class JioTvPlusPlaybackSource(
     }
 }
 
-/** Fixed, credential-free markers that are available only in debug builds. */
+/** Fixed, credential-free markers that are available only in debug or opt-in diagnostic builds. */
 internal object JioTvPlusPlaybackDiagnostics {
     private const val TAG = "OSTJioTvPlusPlayback"
+    private val enabled = BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC_BUILD
 
     fun marker(marker: JioTvPlusPlaybackMarker) {
-        if (BuildConfig.DEBUG) Log.d(TAG, marker.label)
+        if (enabled) Log.d(TAG, marker.label)
     }
 
     fun httpFailure(marker: JioTvPlusPlaybackMarker, status: Int?) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "${marker.label} status=${status ?: "none"}")
+        if (enabled) Log.d(TAG, "${marker.label} status=${status ?: "none"}")
     }
 
     fun providerCode(code: Int) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "playback response=provider_code code=$code")
+        if (enabled) Log.d(TAG, "playback response=provider_code code=$code")
     }
 
     // These describe offers in the current tune response, not codecs, manifest validity or DRM success.
     fun candidates(hls: Boolean, dash: Boolean, dashLicense: Boolean) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "playback candidates hls=$hls dash=$dash dash_license=$dashLicense")
+        if (enabled) Log.d(TAG, "playback candidates hls=$hls dash=$dash dash_license=$dashLicense")
     }
 }
 

@@ -46,7 +46,7 @@
          carries a translation; every user-visible word is a resource, never a literal. -->
     <string name="ost_addons_title">Add-ons</string>
     <string name="ost_addons_adult_only">Add-ons are available only in an adult profile.</string>
-    <string name="ost_addons_summary">Browse catalogs and direct HTTP(S) streams from Stremio-compatible add-ons you add yourself.</string>
+    <string name="ost_addons_summary">Catalogs and direct streams from Stremio-compatible add-ons.</string>
     <string name="ost_addons_library_title">Installed add-ons</string>
     <string name="ost_addons_library_empty_title">No add-ons installed</string>
     <string name="ost_addons_library_empty_body">Add a manifest URL from a Stremio-compatible add-on to browse its catalogs. Only HTTP and HTTPS add-ons are supported; torrents and external links are shown but not played.</string>
@@ -157,4 +157,10 @@
     <string name="ost_player_quality_fhd">FHD</string>
     <string name="ost_player_quality_uhd">4K</string>
     <string name="ost_player_zap_next">Next</string>
+    <string name="ost_dial_no_channel">No channel %1$d</string>
+    <string name="ost_dial_channel_label">CHANNEL</string>
+    <string name="ost_dial_keep_typing">Keep typing</string>
+    <string name="ost_dial_meta_typing">Tunes after a pause</string>
+    <string name="ost_dial_meta_resolved">#%1$d</string>
+    <string name="ost_dial_meta_clear">BACK to clear</string>
 </resources>

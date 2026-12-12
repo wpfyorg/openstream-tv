@@ -39,6 +39,8 @@ data class ProviderRow(
     val signedIn: Boolean,
     val accountHint: String?,
     val active: Boolean,
+    /** Beta providers are listed but disabled until they are ready for daily use. */
+    val beta: Boolean,
 )
 
 /** The whole Provider Manager screen state: the provider list plus the login flow in progress. */
@@ -591,6 +593,7 @@ class ProviderManagerViewModel(
                         signedIn = summary != null,
                         accountHint = summary?.accountLabel?.let(::maskAccountHint),
                         active = sessions.activeProvider == provider,
+                        beta = provider in BETA_PROVIDERS,
                     )
                 },
                 activeProvider = sessions.activeProvider,
@@ -601,6 +604,16 @@ class ProviderManagerViewModel(
 
     private fun preferredMethod(provider: ProviderId): ProviderLoginMethod? =
         ProviderLoginMethod.entries.firstOrNull { provider.loginCapabilities.supports(it) }
+
+    private companion object {
+        /** Greyed out in the list for now: listed, but not offered as a sign-in target. */
+        val BETA_PROVIDERS = setOf(
+            ProviderId.AIRTEL_XSTREAM,
+            ProviderId.TATA_PLAY,
+            ProviderId.PLAYBOX_TV,
+            ProviderId.VZY,
+        )
+    }
 }
 
 /**

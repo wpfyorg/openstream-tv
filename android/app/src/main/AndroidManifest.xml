@@ -76,10 +76,10 @@
         android:banner="@drawable/owntv_banner_eggshell"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/owntv_icon_eggshell"
+        android:icon="@mipmap/owntv_icon_pixel"
         android:label="@string/ost_app_name"
         android:requestLegacyExternalStorage="true"
-        android:roundIcon="@mipmap/owntv_icon_eggshell"
+        android:roundIcon="@mipmap/owntv_icon_pixel"
         android:supportsRtl="true"
         android:theme="@style/Theme.OwnTV"
         android:usesCleartextTraffic="true">
@@ -115,8 +115,10 @@
         </provider>
 
         <!-- One launcher activity per icon colour (core's AppIcon); AppIconSwitcher keeps exactly one
-             enabled. MainActivity is the default (Eggshell) and keeps its name, so an icon placed before this change still
-             opens the app. Each carries its own icon, banner, launch-screen theme and the MAIN launcher
+             enabled. MainActivity keeps the name core still maps Eggshell to, but carries the Pixel
+             icon, banner and launch theme (the shipped default), so an icon placed before this change
+             still opens the app and the picker offers no Eggshell tile. Each carries its own icon,
+             banner, launch-screen theme and the MAIN launcher
              filters. LEANBACK_LAUNCHER shows it on TV launchers; LAUNCHER on phone/tablet/box home screens.
              The upstream owntv://deep-link filters are deliberately not carried over in PR 1: the scaffold
              has nothing that may act on a playback/open URI, and keeping the scheme would collide with an
@@ -226,15 +228,15 @@
 
         <activity
             android:name=".MainActivity"
-            android:banner="@drawable/owntv_banner_eggshell"
+            android:banner="@drawable/owntv_banner_pixel"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/owntv_icon_eggshell"
+            android:icon="@mipmap/owntv_icon_pixel"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|colorMode"
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
-            android:roundIcon="@mipmap/owntv_icon_eggshell"
-            android:theme="@style/Theme.OwnTV.Starting.Eggshell"
+            android:roundIcon="@mipmap/owntv_icon_pixel"
+            android:theme="@style/Theme.OwnTV.Starting.Pixel"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
