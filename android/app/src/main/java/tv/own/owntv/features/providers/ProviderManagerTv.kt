@@ -64,6 +64,7 @@ internal fun ProviderManagerTv(
     val selected = state.rows.firstOrNull { it.provider == actionProvider && it.supported }
     val actions = selected?.let { providerActions(it, vm) }.orEmpty()
     val firstSupported = state.rows.firstOrNull { it.supported }
+    val focusableRows = state.rows.filter { it.supported && (!it.beta || it.signedIn) }
 
     // Closing the signed-in provider popup hands focus back to its row only after the dialog window
     // has actually torn down: a synchronous request inside onDismiss is silently dropped while the
@@ -71,7 +72,11 @@ internal fun ProviderManagerTv(
     val dismissActionPopup: (ProviderId) -> Unit = { provider ->
         val offset = listScroll.value
         actionProvider = null
-        scope.launch { restoreAfterDialogClose(rowFocus[provider], listScroll, offset) }
+        // Signing out of a beta provider disables its own row (a new sign-in stays off, so the row no
+        // longer takes clicks), and a disabled row takes no focus either: the restore then lands on
+        // the first row that still can instead of leaving the remote with no highlight.
+        val fallback = focusableRows.firstOrNull { it.provider != provider }?.provider?.let { rowFocus.getValue(it) }
+        scope.launch { restoreAfterDialogClose(rowFocus[provider], listScroll, offset, fallback = fallback) }
     }
 
     LaunchedEffect(firstSupported?.provider) {

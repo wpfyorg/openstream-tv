@@ -67,6 +67,8 @@ suspend fun restoreAfterDialogClose(
     opener: FocusRequester?,
     scrollState: ScrollState? = null,
     scrollOffset: Int = 0,
+    /** Tried when [opener] never takes focus — a row that disables as the dialog's action completes. */
+    fallback: FocusRequester? = null,
 ) {
     var landed = opener == null
     var settled = 0
@@ -76,7 +78,12 @@ suspend fun restoreAfterDialogClose(
             // scrollTo takes the scroll mutex, so it also cancels a bringIntoView animation in flight.
             runCatching { scrollState.scrollTo(scrollOffset) }
         }
-        if (!landed) landed = opener != null && runCatching { opener.requestFocus() }.getOrDefault(false)
+        if (!landed) {
+            landed = opener != null && runCatching { opener.requestFocus() }.getOrDefault(false)
+            // Only when the opener itself cannot take focus: a disabled control never will, and a
+            // D-pad with nothing highlighted is worse than a highlight one row away.
+            if (!landed && fallback != null) landed = runCatching { fallback.requestFocus() }.getOrDefault(false)
+        }
         if (landed && ++settled > RESTORE_SETTLE_FRAMES) return
     }
 }
