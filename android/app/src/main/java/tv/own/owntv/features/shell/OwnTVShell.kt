@@ -1126,11 +1126,19 @@ fun OwnTVShell(
     var shortcutKeyCode by remember { mutableStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
     var shortcutLongFired by remember { mutableStateOf(false) }
     var shortcutHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // A Back press that cleared the dial card is ours end to end: its release must not also reach the
+    // navigator below and open the exit dialog for the same press.
+    var dialBackConsumed by remember { mutableStateOf(false) }
     LaunchedEffect(selectedSection, showExit, showAvatarPicker, showAvatarChooser, showPlaylistPicker, playerMode) {
-        if (selectedSection == MainSection.SETTINGS || showExit || showAvatarPicker ||
-            showAvatarChooser || showPlaylistPicker || playerMode != PlayerMode.NONE
-        ) {
-            dialKeys.clear()
+        // A successful dial opens the player itself and then holds its resolved card for 1400 ms; the
+        // playerMode change must not cancel the timer that keeps the card up. Pending digits are still
+        // abandoned for Settings, a dialog, or a player the viewer opened any other way.
+        if (dialKeys.hud.value !is DialHud.Resolved) {
+            if (selectedSection == MainSection.SETTINGS || showExit || showAvatarPicker ||
+                showAvatarChooser || showPlaylistPicker || playerMode != PlayerMode.NONE
+            ) {
+                dialKeys.clear()
+            }
         }
     }
     val longPressBackArmed = playerMode == PlayerMode.MINI && !showExit && !showAvatarPicker &&
@@ -1161,20 +1169,30 @@ fun OwnTVShell(
                     !showExit && !showAvatarPicker && !showAvatarChooser && !showPlaylistPicker &&
                     !imeVisible &&
                     tv.own.owntv.player.numberKeysTune(directTuneEnabled, playerRemoteOptions)
-                if (dialKeys.handle(e, dialEnabled, onTune = { number ->
+                if (dialKeys.handle(e, dialEnabled, onTune = onTune@{ number ->
                         val channel = runCatching { liveVm.channelByNumber(number) }.getOrNull()
-                        val started = channel != null &&
-                            liveVm.watchFullscreen(channel, emptyList()) &&
-                            (!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel)) &&
+                            ?: return@onTune null
+                        // A refused tune is "no channel". A channel handed to another app is still a
+                        // match for the dial — it just has no player here to open.
+                        if (!liveVm.watchFullscreen(channel, emptyList())) return@onTune null
+                        // Fullscreen only for playback this app draws. Provider and protected channels
+                        // never leave the app (playChannel keeps a DRM channel in-app whatever the
+                        // setting says); an unprotected playlist channel with external playback on is
+                        // handed over, so mounting the player on it would show a stream that left.
+                        if ((!liveVm.externalPlayerOn.value || liveVm.isProviderChannel(channel) ||
+                                channel.drmConfig != null) &&
                             selectedSection != MainSection.SETTINGS
-                        if (started) openFullscreen(MainSection.LIVE_TV)
-                        if (started) channel?.name else null
+                        ) openFullscreen(MainSection.LIVE_TV)
+                        channel.name
                     }
                 )) return@onPreviewKeyEvent true
                 if (e.key != Key.Back) return@onPreviewKeyEvent false
                 when (e.type) {
                     KeyEventType.KeyDown -> {
-                        if (dialKeys.clearOnBack()) return@onPreviewKeyEvent true
+                        if (dialKeys.clearOnBack()) {
+                            dialBackConsumed = true
+                            return@onPreviewKeyEvent true
+                        }
                         if (longPressBackArmed && backHoldJob == null) {
                             backLongFired = false
                             backHoldJob = scope.launch {
@@ -1186,6 +1204,10 @@ fun OwnTVShell(
                         false
                     }
                     KeyEventType.KeyUp -> {
+                        if (dialBackConsumed) {
+                            dialBackConsumed = false
+                            return@onPreviewKeyEvent true
+                        }
                         backHoldJob?.cancel()
                         backHoldJob = null
                         val fired = backLongFired

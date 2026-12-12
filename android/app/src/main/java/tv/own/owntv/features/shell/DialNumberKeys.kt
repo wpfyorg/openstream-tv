@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** The channel-number card's state, matching the three concept variants. */
@@ -53,6 +54,10 @@ internal class DialNumberKeys(private val scope: CoroutineScope) {
             buffer = ""
             if (number != null && number > 0) {
                 val name = onTune(number)
+                // A newer digit cancelled this timer while the lookup was running, and the caller's
+                // runCatching turned that cancellation into a null result: stop before writing the old
+                // digits back over the newer Typing card.
+                ensureActive()
                 if (name != null) {
                     hud.value = DialHud.Resolved(digits, name)
                     delay(1400)
