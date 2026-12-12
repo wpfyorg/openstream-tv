@@ -115,8 +115,10 @@
         </provider>
 
         <!-- One launcher activity per icon colour (core's AppIcon); AppIconSwitcher keeps exactly one
-             enabled. MainActivity is the default (Eggshell) and keeps its name, so an icon placed before this change still
-             opens the app. Each carries its own icon, banner, launch-screen theme and the MAIN launcher
+             enabled. MainActivity keeps the name core still maps Eggshell to, but carries the Pixel
+             icon, banner and launch theme (the shipped default), so an icon placed before this change
+             still opens the app and the picker offers no Eggshell tile. Each carries its own icon,
+             banner, launch-screen theme and the MAIN launcher
              filters. LEANBACK_LAUNCHER shows it on TV launchers; LAUNCHER on phone/tablet/box home screens.
              The upstream owntv://deep-link filters are deliberately not carried over in PR 1: the scaffold
              has nothing that may act on a playback/open URI, and keeping the scheme would collide with an

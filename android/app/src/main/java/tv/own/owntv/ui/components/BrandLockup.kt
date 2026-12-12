@@ -25,18 +25,26 @@ import tv.own.owntv.core.brand.AppIconSwitcher
 import tv.own.owntv.ui.theme.LocalStagePalette
 
 /**
+ * [AppIconSwitcher.applied] as this build draws it. Core keeps [AppIcon.EGGSHELL] on the legacy
+ * `MainActivity` entry, which now ships the Pixel icon, banner and launch theme, so the retired cream
+ * tile can never reach a home screen.
+ */
+fun effectiveAppIcon(applied: AppIcon): AppIcon = if (applied == AppIcon.EGGSHELL) AppIcon.PIXEL else applied
+
+/**
+ * The colours a pick can actually change. [AppIcon.EGGSHELL] is left out because its launcher entry
+ * is the Pixel one (see [effectiveAppIcon]): offering it would only ever restart into Pixel.
+ */
+val launcherIcons: List<AppIcon> = AppIcon.entries.filter { it != AppIcon.EGGSHELL }
+
+/**
  * The icon colour the launcher shows right now. The in-app logo follows it, not the saved choice, so
  * logo and home-screen icon change together after the restart.
  */
 @Composable
 fun rememberAppliedIcon(): AppIcon {
     val context = LocalContext.current
-    return remember(context) {
-        // The shipped default is Pixel. Installs whose alias is still the legacy Eggshell component
-        // draw the Pixel mark, so the app never shows the retired cream tile.
-        val applied = AppIconSwitcher.applied(context)
-        if (applied == AppIcon.EGGSHELL) AppIcon.PIXEL else applied
-    }
+    return remember(context) { effectiveAppIcon(AppIconSwitcher.applied(context)) }
 }
 
 /**

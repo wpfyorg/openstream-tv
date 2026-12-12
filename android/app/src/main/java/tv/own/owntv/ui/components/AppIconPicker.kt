@@ -46,9 +46,13 @@ fun AppIconPicker(
     firstFocus: FocusRequester? = null,
 ) {
     var focusedIcon by remember { mutableStateOf<AppIcon?>(null) }
+    // A saved Eggshell choice is the Pixel entry the launcher really shows, so the ring must sit on
+    // Pixel rather than on a tile that is no longer offered.
+    val shown = effectiveAppIcon(selected)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        // Two rows of five (the 8 colours, Signal, Pixel): ten tiles in one row are wider than the panel.
-        AppIcon.entries.chunked(5).forEachIndexed { row, icons ->
+        // Two rows of five (the eight colours including Signal and Pixel): ten tiles in one row are
+        // wider than the panel.
+        launcherIcons.chunked(5).forEachIndexed { row, icons ->
             if (row > 0) Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 icons.forEach { icon ->
@@ -57,10 +61,10 @@ fun AppIconPicker(
                         radius = 20.dp,
                         modifier = Modifier
                             .size(84.dp)
-                            .then(if (icon == selected && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier),
+                            .then(if (icon == shown && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier),
                         focusStyle = tv.own.owntv.ui.stage.StageFocus.FX,
                         // The chosen icon keeps an accent ring while focus is elsewhere.
-                        idle = if (icon == selected) Modifier.border(3.mpx, tv.own.owntv.ui.theme.stageAccent.accent, RoundedCornerShape(20.dp)) else Modifier,
+                        idle = if (icon == shown) Modifier.border(3.mpx, tv.own.owntv.ui.theme.stageAccent.accent, RoundedCornerShape(20.dp)) else Modifier,
                         contentAlignment = Alignment.Center,
                     ) { focused ->
                         LaunchedEffect(focused) { if (focused) focusedIcon = icon }
@@ -71,7 +75,7 @@ fun AppIconPicker(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            stringResource((focusedIcon ?: selected).label),
+            stringResource((focusedIcon ?: shown).label),
             style = tv.own.owntv.ui.theme.stageText(19, 500),
             color = tv.own.owntv.ui.theme.StageColors.Text,
             textAlign = TextAlign.Center,
@@ -80,16 +84,13 @@ fun AppIconPicker(
 }
 
 /**
- * Settings → App icon: one panel. It shows the six tiles, and after a pick that differs from the
+ * Settings → App icon: one panel. It shows the colour tiles, and after a pick that differs from the
  * launcher's icon the same panel turns into the restart question, so popups never chain.
  */
 @Composable
 fun AppIconSettingsDialog(chosen: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val applied = remember(context) {
-        val current = AppIconSwitcher.applied(context)
-        if (current == tv.own.owntv.core.brand.AppIcon.EGGSHELL) tv.own.owntv.core.brand.AppIcon.PIXEL else current
-    }
+    val applied = remember(context) { effectiveAppIcon(AppIconSwitcher.applied(context)) }
     var picked by remember { mutableStateOf<AppIcon?>(null) }
     val tileFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { tileFocus.requestFocus() } }
