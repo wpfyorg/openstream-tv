@@ -420,7 +420,53 @@ class ScaffoldContractTest {
         val dialog = read("src/main/java/tv/own/owntv/features/update/UpdateDialog.kt")
         assertTrue(dialog.contains("val installing = state is AppUpdateManager.State.Installing"))
         assertTrue(dialog.contains("dismissOnBackPress = !installing"))
-        assertTrue(dialog.contains("onDismiss = { if (!installing) onDismiss() }"))
+        assertTrue(dialog.contains("onDismiss = { if (!installing) dismiss() }"))
+        // Closing while Android waits for the install grant must not leave the permission text
+        // pinned to the update card, and the card itself must not drop a staged APK it still needs.
+        assertTrue(dialog.contains("manager.deferInstallPermission()"))
+        // The startup card is a notification: it only hides itself. If it deferred or reset the
+        // manager while the About dialog owned the permission request, returning from the
+        // permission screen could no longer resume the install.
+        val toast = read("src/main/java/tv/own/owntv/features/update/UpdateStatusToast.kt")
+        assertFalse(toast.contains("manager.reset()"))
+        assertFalse(toast.contains("manager.deferInstallPermission()"))
+        assertTrue(toast.contains("onDone()"))
+        // The card's own callback is the host's, so the reset must not live there either.
+        val shell = read("src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt")
+        assertFalse(shell.contains("onDone = { showStartupToast = false; updateManager.reset() }"))
+        assertTrue(shell.contains("onDone = { showStartupToast = false }"))
+    }
+
+    @Test
+    fun `a box without a system installer hands the update to its own installer`() {
+        val manager = read("src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt")
+        // The per-app "install unknown apps" grant is asked for before the download, not discovered
+        // from a session failure whose message names nothing the user can act on.
+        assertTrue(manager.contains("State.NeedsInstallPermission"))
+        assertTrue(manager.contains("canRequestPackageInstalls"))
+        // A missing confirmation activity, or a session service that refuses to create a session,
+        // switches to the device installer instead of failing the download.
+        assertTrue(manager.contains("fun onHandOffFinished("))
+        assertTrue(manager.contains("fun deferInstallPermission("))
+        assertTrue(manager.contains("requestHandOff"))
+        assertTrue(manager.contains("val handOff: StateFlow<File?>"))
+        // The hand-off is launched by the Activity, like the session confirmation.
+        assertFalse(manager.contains("context.startActivity("))
+
+        val installer = read("src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt")
+        assertTrue(installer.contains("Intent.ACTION_VIEW"))
+        assertTrue(installer.contains("APK_MIME_TYPE"))
+        assertTrue(installer.contains("FLAG_GRANT_READ_URI_PERMISSION"))
+        assertTrue(installer.contains("com.android.packageinstaller"))
+
+        val activity = read("src/main/java/tv/own/owntv/MainActivity.kt")
+        assertTrue(activity.contains("updates.handOff.collect"))
+        assertTrue(activity.contains("updates.onHandOffFinished("))
+        // onResume, not onStart: a cancelled translucent resolver resumes without starting again.
+        assertTrue(activity.contains("updates.onForeground()"))
+
+        // Package visibility: the APK VIEW intent must be declared to be resolvable on Android 11+.
+        assertTrue(manifest.contains("application/vnd.android.package-archive"))
     }
 
     @Test

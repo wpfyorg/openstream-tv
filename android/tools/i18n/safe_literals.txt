@@ -1486,11 +1486,15 @@
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install confirmation was not opened before the foreground window expired
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install refused status=$status
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install result did not arrive after the confirmation was opened
+1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	install session unavailable: ${error.javaClass.simpleName}
+1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	no installer confirmation activity; using the device installer
 1	technical	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	openstream-native-update
 1	file-path	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	openstream-native-update.apk
+1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	the device installer
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update cancelled by user
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update check failed: ${error.javaClass.simpleName}
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update download failed: ${error.javaClass.simpleName}
+1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update handed to ${opened.packageName ?: "the device installer"}
 1	log	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	update installed
 1	file-path	app/src/main/java/tv/own/owntv/features/update/AppUpdateManager.kt	updates
 4	empty	app/src/main/java/tv/own/owntv/features/update/UpdateDialog.kt	\0
@@ -1501,6 +1505,15 @@
 2	technical	app/src/main/java/tv/own/owntv/features/update/UpdateDialog.kt	-
 2	technical	app/src/main/java/tv/own/owntv/features/update/UpdateDialog.kt	•
 1	protocol	app/src/main/java/tv/own/owntv/features/update/UpdateInstallReceiver.kt	$packageName.features.update.INSTALL_STATUS
+1	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	${context.packageName}.fileprovider
+1	compiler	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	DEPRECATION
+1	mime	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	application/vnd.android.package-archive
+2	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	com.android.packageinstaller
+1	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	com.android.packageinstaller.InstallStart
+1	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	com.android.packageinstaller.PackageInstallerActivity
+1	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	com.google.android.packageinstaller
+1	technical	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	com.google.android.packageinstaller.PackageInstallerActivity
+1	uri	app/src/main/java/tv/own/owntv/features/update/UpdateInstaller.kt	package:$packageName
 1	protocol	app/src/main/java/tv/own/owntv/features/update/UpdateReleaseParser.kt	$PREFIX$version-${flavor.assetToken}.apk
 1	protocol	app/src/main/java/tv/own/owntv/features/update/UpdateReleaseParser.kt	$major.$minor.$patch
 1	uri	app/src/main/java/tv/own/owntv/features/update/UpdateReleaseParser.kt	/$OPENSTREAM_RELEASE_REPO/releases/download/

@@ -167,6 +167,8 @@ Open **More › Settings** to search all settings and pin the toggles you use mo
 
 Open **Settings › App › Check for updates**, or **Settings › About**. The app checks this repository's stable releases, downloads the exact APK for the device, verifies the package name, signing certificate and version, then hands it to Android's installer. Android shows the install confirmation; nothing installs silently.
 
+The first update asks Android for permission to install from OpenStream TV: choose **Allow installs** and turn on **Install unknown apps** for the app. If the TV box has no system installer of its own, the app hands the verified APK to the installer that does exist on the device instead of waiting for one that never opens.
+
 The first native build must be sideloaded. After that the app updates in place only when the new APK is signed with the same certificate. Debug builds can check for releases but cannot replace themselves with a signed release. The Downloader code points at the latest release's ARM alias; if that release does not include it, use the v1.8.0 APK above.
 
 ---
@@ -191,6 +193,7 @@ The first native build must be sideloaded. After that the app updates in place o
 | Recording is **Missed** | The channel was unavailable, the app was stopped, or the window had already passed | Open the recording to read the reason. Retry it if the programme is still available. |
 | A completed recording says its file is missing | The file was moved or deleted outside the app | Delete the row. Keep recordings inside the app folder for in-app playback. |
 | Update says it cannot install | The installed build is debug-signed or signed with a different key | Sideload the signed release once. After that, same-key updates install in place. |
+| Update is stuck, or the install confirmation never appears | The TV box has no system installer for Android to open, or installs from OpenStream TV are not allowed yet | Choose **Allow installs** when the update asks. If it still does not open, use **Device installer** in the update dialog to hand the APK to another installer app on the device, or sideload the release from GitHub. |
 | Playback is black or stalls | Provider stream or network problem | Try another channel, check the connection, and see [Fix video stuck on loading](../fix-video-stuck-loading/index.md). |
 
 ---

@@ -2520,7 +2520,11 @@ fun OwnTVShell(
         } else if (showStartupToast && selectedSection != MainSection.SETTINGS && playerMode == PlayerMode.NONE) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
                 UpdateStatusToast(
-                    onDone = { showStartupToast = false; updateManager.reset() },
+                    // The card is a notification: hiding it must not touch the manager. The About
+                    // dialog can own the same state (a permission request is waiting for the user
+                    // to come back from Android settings), and resetting it here would cancel that
+                    // install before onForeground() could resume it.
+                    onDone = { showStartupToast = false },
                     onViewChangelog = { showChangelog = true },
                 )
             }

@@ -43,15 +43,23 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
     val state by manager.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
 
-    // Transient outcomes hide themselves; an available update keeps the card up.
+    // Transient outcomes hide themselves; an available update keeps the card up. The card never
+    // changes the manager's state: the update dialog can own the same state at the same time (a
+    // check from More › About with the startup card still up), and deferring or resetting it here
+    // would cancel that dialog's install between the permission screen and returning from it.
     LaunchedEffect(state) {
         when (state) {
             AppUpdateManager.State.UpToDate, AppUpdateManager.State.NoNativeRelease -> {
                 delay(2_000)
-                manager.reset()
                 onDone()
             }
-            is AppUpdateManager.State.Failed -> { delay(2_500); manager.reset(); onDone() }
+            is AppUpdateManager.State.Failed,
+            is AppUpdateManager.State.NeedsInstallPermission,
+            is AppUpdateManager.State.InstallerOpened,
+            -> {
+                delay(2_500)
+                onDone()
+            }
             is AppUpdateManager.State.Available -> runCatching { focus.requestFocus() }
             is AppUpdateManager.State.Installing -> runCatching { focus.requestFocus() }
             AppUpdateManager.State.Idle -> onDone()
@@ -107,6 +115,14 @@ fun UpdateStatusToast(onDone: () -> Unit, onViewChangelog: () -> Unit, modifier:
                 Spacer(Modifier.width(14.mpx))
                 Text(stringResource(R.string.update_downloading, s.percent), style = stageText(17, 500), color = StageColors.Muted)
             }
+            is AppUpdateManager.State.NeedsInstallPermission -> Text(
+                stringResource(R.string.ost_update_permission_body),
+                style = stageText(17, 500), color = StageColors.Muted,
+            )
+            is AppUpdateManager.State.InstallerOpened -> Text(
+                stringResource(R.string.ost_update_installer_open_short),
+                style = stageText(17, 500), color = StageColors.Muted,
+            )
             is AppUpdateManager.State.Installing -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OwnTVSpinner(sizeDp = 18)
